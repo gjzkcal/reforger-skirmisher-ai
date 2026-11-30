@@ -62,7 +62,7 @@ bash tools/test.sh run SETTINGS     # ケースを選ぶ。複数は + でつな
 ### 専用サーバーで流す
 
 ```
-SKM_SERVER_DIR=<専用サーバーのフォルダ> bash tools/test.sh server
+SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/test.sh server
 ```
 
 AI の処理はサーバーで動くので、AI の動きを確かめるテストは、専用サーバーで流せる。プレイヤーがいなくても、分隊は休止せず、命じた場所へ歩く (2026-11-30 に確かめた)。

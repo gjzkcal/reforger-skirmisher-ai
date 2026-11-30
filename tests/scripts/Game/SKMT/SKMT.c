@@ -142,12 +142,13 @@ class SKMT_Runner
 			if (parts.Count() == 2)
 			{
 				pos = Vector(parts[0].ToFloat(), 0, parts[1].ToFloat());
-				found = true;
+				// 数字でない値は、ToFloat が 0 を返すので、原点 (海の中) になる。数字かどうかを調べる代わりに、
+				// 陸の上かどうかで見る。海の上の座標を渡した場合も、同じ扱いで弾ける
+				found = IsOnLand(pos);
 			}
-			else
-			{
-				SKMT_Log.Line("SITE,ignored -skmtSite (expected x,z): " + p);
-			}
+
+			if (!found)
+				SKMT_Log.Line("SITE,ignored -skmtSite (expected x,z on land): " + p);
 		}
 
 		if (!found)
@@ -159,7 +160,7 @@ class SKMT_Runner
 			// 専用サーバーでは、カメラの位置の水平の成分が、原点 (0, 0) になる。高さには値が入るので、
 			// 長さでは見分けられない。原点は海の中 (地面が海面より下) なので、陸の上かどうかで見分ける
 			// (2026-11-30。長さで見分けていたときは、分隊を海の底に出していた)
-			found = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]) > 1;
+			found = IsOnLand(pos);
 		}
 
 		if (!found)
@@ -174,6 +175,13 @@ class SKMT_Runner
 		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
 		SKMT_Log.Line(string.Format("SITE,source=%1,pos=%2", source, pos));
 		return pos;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 地面が、海面より上にあるか
+	protected bool IsOnLand(vector pos)
+	{
+		return GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]) > 1;
 	}
 
 	//------------------------------------------------------------------------------------------------
