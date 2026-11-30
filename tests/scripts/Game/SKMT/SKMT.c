@@ -118,6 +118,37 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! ケースで物を出す場所。起動パラメータ -skmtSite=x,z があればそこ、なければカメラの位置
+	// 専用サーバーは画面を描かないので、カメラの位置に頼れない。位置が取れなければ、陸の上の決まった場所を使う
+	// (専用サーバーでカメラの位置が何になるかは、確かめていない。原点になると見ている。原点は海の中)
+	protected vector GetSite()
+	{
+		vector pos;
+		string p;
+		if (System.GetCLIParam("skmtSite", p) && !p.IsEmpty())
+		{
+			array<string> parts = {};
+			p.Split(",", parts, true);
+			if (parts.Count() >= 2)
+				pos = Vector(parts[0].ToFloat(), 0, parts[1].ToFloat());
+		}
+
+		if (pos.Length() < 1)
+		{
+			vector cam[4];
+			GetGame().GetWorld().GetCurrentCamera(cam);
+			pos = cam[3];
+		}
+
+		// Arland の飛行場の近くの道路の上 (2026-11-29 に、分隊が歩けることを確かめた場所)
+		if (pos.Length() < 1)
+			pos = Vector(2751, 0, 1304);
+
+		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+		return pos;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 設定の読み込み。値をそのまま出し、期待との比較は tools/test.sh がする
 	protected void CaseSettings()
 	{
@@ -130,10 +161,7 @@ class SKMT_Runner
 	// 分隊ごとの状態の入れ物。分隊を1つ出し、状態が取れて、最初は平時で露呈していないことを見る
 	protected void CaseState()
 	{
-		vector cam[4];
-		GetGame().GetWorld().GetCurrentCamera(cam);
-		vector pos = cam[3];
-		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+		vector pos = GetSite();
 
 		EntitySpawnParams params = new EntitySpawnParams();
 		params.TransformMode = ETransformMode.WORLD;

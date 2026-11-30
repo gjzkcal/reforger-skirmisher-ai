@@ -3,3 +3,6 @@ resourceDatabase.rdb
 
 # 自動テストのログ。PC のパスが入ることがある
 tests/data/
+
+# 専用サーバーでのテストのプロファイル (ログなど)
+tests/profile/

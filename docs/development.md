@@ -58,6 +58,17 @@ bash tools/test.sh run              # すべてのケースを流す。ゲーム
 bash tools/test.sh run SETTINGS     # ケースを選ぶ。複数は + でつなぐ
 ```
 
+専用サーバーでも流せる。AI の処理はサーバーで動くので、AI の動きを確かめるテストは、こちらで足りる。
+
+```
+SKM_SERVER_DIR=<専用サーバーのフォルダ> bash tools/test.sh server
+```
+
+- 専用サーバー (Arma Reforger Server) は、Steam のライブラリの「ツール」か、SteamCMD で入れる。診断版の実行ファイル `ArmaReforgerServerDiag.exe` が、一緒に入っている
+- ウィンドウは開かない。起動からテストの開始までが、ゲーム本体より速い
+- ログは、`tests/profile/` に出る (Git の管理からは外してある)
+- ワールドを `-server` で直接開く。サーバーの設定ファイル (`-config`) は、使えない。`-config` での起動は、Workshop に上がっている Mod しか読み込まず、手元の Mod を渡すと「-config cannot be used together with addons!」で止まる
+
 - テストは、`tests/scripts/Game/SKMT/SKMT.c` にある。起動パラメータ `-skmtSuite` があるときだけ動き、結果を `SKMT,` で始まる行でログに出す
 - `tools/test.sh` は、ゲームのログからその行を拾って表示し、`tests/data/` に保存する (Git の管理からは外してある)
 - ミッションヘッダーを渡して試すときは、環境変数 `SKMT_HEADER` に、ヘッダーのリソースの名前を入れる
@@ -95,7 +106,7 @@ bash tools/test.sh run SETTINGS     # ケースを選ぶ。複数は + でつな
 }
 ```
 
-この書き方で、専用サーバーから読み込めるかは、まだ確かめていない。
+この書き方で、専用サーバーから読み込めるかは、まだ確かめていない。サーバーの設定ファイルを使う起動は、Workshop に上がっている Mod しか読み込まないので、この Mod を Workshop に上げてから確かめる。項目を書いた設定ファイルが、設定ファイルとして正しいと判定されるところまでは、確かめた (2026-11-30)。
 
 ## ログ
 
