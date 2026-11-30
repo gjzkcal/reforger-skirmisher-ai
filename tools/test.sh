@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Mod とテストをコンパイルだけする (compile。Workbench)、またはゲームの診断版で自動テストを流す (run)。
+# Mod とテストをコンパイルだけする (compile。Workbench)、ゲーム本体の診断版で自動テストを流す (run)、
+# または専用サーバーの診断版で自動テストを流す (server)。
 # 使い方: bash tools/test.sh compile
 #         bash tools/test.sh run [組: ALL か、ケース名を + でつないだもの] [上限の分]
 #         bash tools/test.sh server [組] [上限の分]   専用サーバーの診断版で流す (SKM_SERVER_DIR が要る)
@@ -9,6 +10,7 @@
 #   SKM_SERVER_DIR 専用サーバー (Arma Reforger Server) のフォルダ (server だけで使う)
 #   SKMT_HEADER    -MissionHeader に渡すミッションヘッダー (設定の読み込みのテスト用)
 #   SKMT_EXPECT    結果に含まれているはずの文字列。なければ失敗にする
+#   SKMT_SITE      テストで物を出す場所 (x,z)。なければ、カメラの位置か、テストが持つ既定の場所
 # 注意: compile と run は、Steam にログインした状態で動く。同じ Steam のアカウントで別の Arma を動かしていると、
 #       起動できない。server は、ログに Steam へのログインの記録が出ない (2026-11-30 に確かめた)。
 # NOTE: server では、サーバーの設定ファイル (-config) を使わない。-config は、手元の Mod と一緒に使えないため
@@ -49,10 +51,11 @@ BEFORE=$(ls -t "$LOGROOT" 2> /dev/null | head -1)
 cd "$(dirname "$EXE")" || exit 1
 HEADER=()
 [ -n "${SKMT_HEADER:-}" ] && HEADER=(-MissionHeader "$SKMT_HEADER")
+[ -n "${SKMT_SITE:-}" ] && HEADER+=("-skmtSite=$SKMT_SITE")
 if [ "$MODE" = "compile" ]; then
   "$EXE" -addonsDir "$ADDONS" -gproj "$GPROJ" -wbModule=ScriptEditor -exitAfterInit > /dev/null 2>&1 &
 elif [ "$MODE" = "server" ]; then
-  # -maxFPS: 専用サーバーは、上限を付けないと、CPU を使い切る
+  # -maxFPS: 公式の手引きが、専用サーバーでは上限を付けるよう勧めている (上限なしの場合と、比べてはいない)
   "$EXE" -gproj "$GPROJ" -addonsDir "$ADDONS" -profile "$(cygpath -w "$PROFILE")" -server "worlds/GameMaster/GM_Arland.ent" -maxFPS 60 -skmtAutoExit "-skmtSuite=$SUITE" "${HEADER[@]}" > /dev/null 2>&1 &
 else
   # -forceUpdate: 1.9 から、ウィンドウが裏にあると処理が止まるため

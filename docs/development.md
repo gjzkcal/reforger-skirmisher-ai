@@ -24,8 +24,9 @@ Mod を手元で動かす方法と、自動テストの流し方。
 
 - Arma Reforger (Steam 版)。診断版の実行ファイル `ArmaReforgerSteamDiag.exe` が、本体と一緒に入っている
 - 自動テストとコンパイルの確認には、Arma Reforger Tools (Steam のライブラリの「ツール」にある) と、Git Bash
+- 専用サーバーで自動テストを流すには、Arma Reforger Server (Steam のライブラリの「ツール」か、SteamCMD で入れる)
 
-ゲームを Steam の標準の場所以外に入れている場合は、環境変数 `SKM_GAME_DIR` に、ゲームのフォルダを設定する。Tools は `SKM_TOOLS_DIR`。
+ゲームを Steam の標準の場所以外に入れている場合は、環境変数 `SKM_GAME_DIR` に、ゲームのフォルダを設定する。Tools は `SKM_TOOLS_DIR`。専用サーバーには、標準の場所がないので、`SKM_SERVER_DIR` に、必ず設定する。
 
 ## 遊んで確かめる
 
@@ -58,16 +59,21 @@ bash tools/test.sh run              # すべてのケースを流す。ゲーム
 bash tools/test.sh run SETTINGS     # ケースを選ぶ。複数は + でつなぐ
 ```
 
-専用サーバーでも流せる。AI の処理はサーバーで動くので、AI の動きを確かめるテストは、こちらで足りる。
+### 専用サーバーで流す
 
 ```
 SKM_SERVER_DIR=<専用サーバーのフォルダ> bash tools/test.sh server
 ```
 
-- 専用サーバー (Arma Reforger Server) は、Steam のライブラリの「ツール」か、SteamCMD で入れる。診断版の実行ファイル `ArmaReforgerServerDiag.exe` が、一緒に入っている
-- ウィンドウは開かない。起動からテストの開始までが、ゲーム本体より速い
+AI の処理はサーバーで動くので、AI の動きを確かめるテストは、専用サーバーで流せる。プレイヤーがいなくても、分隊は休止せず、命じた場所へ歩く (2026-11-30 に確かめた)。
+
+- 診断版の実行ファイル `ArmaReforgerServerDiag.exe` を使う。専用サーバーと一緒に入っている
+- ウィンドウは開かない。Steam にログインしないので、同じ Steam のアカウントで、別の PC のゲームが動いていても流せる
 - ログは、`tests/profile/` に出る (Git の管理からは外してある)
 - ワールドを `-server` で直接開く。サーバーの設定ファイル (`-config`) は、使えない。`-config` での起動は、Workshop に上がっている Mod しか読み込まず、手元の Mod を渡すと「-config cannot be used together with addons!」で止まる
+- 専用サーバーには、カメラがない。テストは、物を出す場所として、決まった場所 (Arland の飛行場の近く) を使う。別の場所にするときは、環境変数 `SKMT_SITE` に `x,z` を入れる
+
+### テストの作り
 
 - テストは、`tests/scripts/Game/SKMT/SKMT.c` にある。起動パラメータ `-skmtSuite` があるときだけ動き、結果を `SKMT,` で始まる行でログに出す
 - `tools/test.sh` は、ゲームのログからその行を拾って表示し、`tests/data/` に保存する (Git の管理からは外してある)
