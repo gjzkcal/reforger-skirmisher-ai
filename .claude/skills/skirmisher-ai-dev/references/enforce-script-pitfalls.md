@@ -67,6 +67,24 @@ modded class SCR_AIGroupUtilityComponent
 - ベクトルは `vector`。成分は `v[0]`、`v[1]`、`v[2]` (X、高さ、Z)
 - 後で呼ぶ処理は、`GetGame().GetCallqueue().CallLater(メソッド, ミリ秒, 繰り返すか)`
 
+## バッチファイル (`.bat`) で、括弧の中にパスを展開しない
+
+2026-11-30。
+
+```bat
+rem 悪い例: 「\Steam\steamapps\common\Arma の使い方が誤っています。」で止まる
+if not exist "%GAME%\ArmaReforgerSteamDiag.exe" (
+  echo   %GAME%
+)
+
+rem 良い例
+if not exist "%GAME%\ArmaReforgerSteamDiag.exe" goto :notfound
+```
+
+ゲームの既定の場所は `C:\Program Files (x86)\...` で、`)` を含む。`( )` で囲んだ処理の中で、このパスを展開すると、そこで囲みが終わったと解釈される。cmd は、実行する前に囲みの中をまとめて読むので、条件が成り立たない場合でも、止まる。
+
+起動用のファイルは、書いた PC で、実際に起動して確かめる。`(x86)` を含むパスで、見つかる場合と、見つからない場合の両方を通す。
+
 ## Workbench と、ゲームの起動
 
 - コンパイルの確認は、Workbench を `-wbModule=ScriptEditor -exitAfterInit` で起動する。ログに「Can't compile」がなければ成功
