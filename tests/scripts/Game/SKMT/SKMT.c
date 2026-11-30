@@ -48,6 +48,7 @@ class SKMT_Runner
 	protected int m_iWatchedS;
 	protected bool m_bEnemyHoldsFire;
 	protected bool m_bSawEnemy;
+	protected bool m_bPilotLeft;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -477,6 +478,7 @@ class SKMT_Runner
 		m_iMinInVehicle = m_iBoarded;
 		m_iWatchedS = 0;
 		m_bSawEnemy = false;
+		m_bPilotLeft = false;
 		SKMT_Log.Line(string.Format("BOARDED,agents=%1,in=%2", m_Group.GetAgentsCount(), m_iBoarded));
 		if (m_iBoarded == 0)
 		{
@@ -596,7 +598,12 @@ class SKMT_Runner
 		if (!m_Group || !m_Vehicle)
 		{
 			SKMT_Log.Line(string.Format("VEHICLE,case=%1,boarded=%2,inEnd=0,inMin=%3,agentsEnd=0,endedAt=%4", m_aCases[m_iIndex], m_iBoarded, m_iMinInVehicle, m_iWatchedS));
-			Finish();
+			// 敵が撃たないケースでは、起きないはず。判定できないまま、通ったことにしない
+			if (m_bEnemyHoldsFire)
+				Fail("group or vehicle gone");
+			else
+				Finish();
+
 			return;
 		}
 
@@ -630,8 +637,12 @@ class SKMT_Runner
 
 		// 降りた理由を切り分けるために、本体が「車両が使えない」と見る2つの条件も出す
 		SKMT_Log.Line(string.Format("VEHICLEWATCH,t=%1,in=%2,agents=%3,enemies=%4,onFire=%5,canMove=%6,sees=%7,seen=%8,dist=%9", m_iWatchedS, inVehicle, m_Group.GetAgentsCount(), enemies, SCR_AIVehicleUsability.VehicleIsOnFire(m_Vehicle), SCR_AIVehicleUsability.VehicleCanMove(m_Vehicle), KnowsEnemy(m_Group), KnowsEnemy(m_EnemyGroup), Math.Round(enemyDistance)));
+		string seats = DescribeSeats();
 		if (inVehicle > 0)
-			SKMT_Log.Line("VEHICLESEATS," + DescribeSeats());
+			SKMT_Log.Line("VEHICLESEATS," + seats);
+
+		if (!seats.Contains("pilot"))
+			m_bPilotLeft = true;
 
 		if (m_iWatchedS < CONTACT_WATCH_S)
 		{
@@ -652,8 +663,9 @@ class SKMT_Runner
 		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT";
 		if (!m_bEnemyHoldsFire || !unarmed)
 			Finish();
-		else if (modOn && m_iMinInVehicle < 1)
-			Fail("the crew left an unarmed vehicle before being shot");
+		// 人数ではなく、運転席で見る。運ばれている歩兵が残っていても、乗組員が降りていれば、失敗
+		else if (modOn && m_bPilotLeft)
+			Fail("the driver left an unarmed vehicle before being shot");
 		else if (!modOn && m_iMinInVehicle != 0)
 			Fail("vanilla is expected to empty an unarmed vehicle on contact");
 		else
