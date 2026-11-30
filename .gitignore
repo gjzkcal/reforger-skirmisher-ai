@@ -1,2 +1,5 @@
 # Workbench とゲームが自動で作る、リソースの一覧のキャッシュ
 resourceDatabase.rdb
+
+# 自動テストのログ。PC のパスが入ることがある
+tests/data/

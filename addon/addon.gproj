@@ -1,0 +1,8 @@
+GameProject {
+ ID "SkirmisherAI"
+ GUID "6B2E8D41A7C35F90"
+ TITLE "Skirmisher AI"
+ Dependencies {
+  "58D0FB3206B6F859"
+ }
+}

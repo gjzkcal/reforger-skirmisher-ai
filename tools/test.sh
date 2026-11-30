@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Mod とテストをコンパイルだけする (compile。Workbench)、またはゲームの診断版で自動テストを流す (run)。
+# 使い方: bash tools/test.sh compile
+#         bash tools/test.sh run [組: ALL か、ケース名を + でつないだもの] [上限の分]
+# 環境変数:
+#   SKM_GAME_DIR   ゲーム本体のフォルダ (既定は Steam の標準の場所)
+#   SKM_TOOLS_DIR  Arma Reforger Tools のフォルダ (compile だけで使う)
+#   SKMT_HEADER    -MissionHeader に渡すミッションヘッダー (設定の読み込みのテスト用)
+#   SKMT_EXPECT    結果に含まれているはずの文字列。なければ失敗にする
+# 注意: 同じ Steam のアカウントで別の Arma を動かしていると、起動できない。
+set -u
+MODE="${1:-compile}"
+SUITE="${2:-ALL}"
+LIMIT_MIN="${3:-10}"
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_WIN="$(cygpath -w "$REPO")"
+GAMEDIR="${SKM_GAME_DIR:-/c/Program Files (x86)/Steam/steamapps/common/Arma Reforger}"
+TOOLSDIR="${SKM_TOOLS_DIR:-/c/Program Files (x86)/Steam/steamapps/common/Arma Reforger Tools}"
+# Mod の本体 (addon/) は、テストのプロジェクトが依存する先として、リポジトリの直下から探させる
+ADDONS="$(cygpath -w "$GAMEDIR/addons"),$REPO_WIN"
+GPROJ="$REPO_WIN\\tests\\addon.gproj"
+DOCS="$USERPROFILE/OneDrive/Documents/My Games"
+[ -d "$DOCS" ] || DOCS="$USERPROFILE/Documents/My Games"
+
+if [ "$MODE" = "compile" ]; then
+  EXE="$TOOLSDIR/Workbench/ArmaReforgerWorkbenchSteamDiag.exe"
+  LOGROOT="$DOCS/ArmaReforgerWorkbench/logs"
+else
+  EXE="$GAMEDIR/ArmaReforgerSteamDiag.exe"
+  LOGROOT="$DOCS/ArmaReforger/logs"
+fi
+[ -f "$EXE" ] || { echo "実行ファイルが見つからない: $EXE"; exit 1; }
+
+BEFORE=$(ls -t "$LOGROOT" 2> /dev/null | head -1)
+cd "$(dirname "$EXE")" || exit 1
+if [ "$MODE" = "compile" ]; then
+  "$EXE" -addonsDir "$ADDONS" -gproj "$GPROJ" -wbModule=ScriptEditor -exitAfterInit > /dev/null 2>&1 &
+else
+  HEADER=()
+  [ -n "${SKMT_HEADER:-}" ] && HEADER=(-MissionHeader "$SKMT_HEADER")
+  # -forceUpdate: 1.9 から、ウィンドウが裏にあると処理が止まるため
+  "$EXE" -gproj "$GPROJ" -addonsDir "$ADDONS" -world "worlds/GameMaster/GM_Arland.ent" -window -noSound -forceUpdate -skmtAutoExit "-skmtSuite=$SUITE" "${HEADER[@]}" > /dev/null 2>&1 &
+fi
+PID=$!
+
+# 止めるのは、ここで起動したプロセスだけにする。名前 (taskkill /IM) で止めると、
+# 同じ名前で別に開いている Workbench やゲームまで落とし、保存していない編集を失わせる
+stop() {
+  local winpid
+  winpid=$(cat "/proc/$PID/winpid" 2> /dev/null)
+  if [ -n "$winpid" ]; then
+    taskkill //F //PID "$winpid" > /dev/null 2>&1
+  else
+    kill "$PID" 2> /dev/null
+  fi
+}
+# 途中でやめた (Ctrl+C など) ときに、起動したプロセスを残さない。残ると、次の起動とぶつかる
+trap 'stop; exit 130' INT TERM
+
+# 新しいログができて、ゲームのスクリプトが読まれる (またはコンパイルに失敗する) まで待つ
+LOG=""
+for ((i = 0; i < 120; i++)); do
+  sleep 2
+  NEWEST=$(ls -t "$LOGROOT" 2> /dev/null | head -1)
+  [ -n "$NEWEST" ] && [ "$NEWEST" != "$BEFORE" ] && LOG="$LOGROOT/$NEWEST/console.log"
+  [ -n "$LOG" ] && grep -q "Module: Game;\|Can't compile" "$LOG" 2> /dev/null && break
+done
+if [ -z "$LOG" ]; then
+  echo "新しいログが見つからない"
+  stop
+  exit 1
+fi
+
+fail() {
+  echo "$1"
+  grep -n -A3 "SCRIPT    (E)" "$LOG" | head -40
+  stop
+  exit 1
+}
+
+grep -q "Can't compile" "$LOG" && fail "コンパイル失敗:"
+# プロジェクトが読めていないと、本体だけがコンパイルされて、成功に見えてしまう
+grep -q "SkirmisherAITests" "$LOG" || fail "テストのプロジェクトが読み込まれていない:"
+grep -q "under name SkirmisherAI$" "$LOG" || fail "Mod の本体が読み込まれていない:"
+
+if [ "$MODE" = "compile" ]; then
+  # -exitAfterInit で自分から終わるが、固まったときに待ち続けないよう、上限を付ける
+  for ((i = 0; i < 90; i++)); do
+    kill -0 "$PID" 2> /dev/null || break
+    sleep 2
+  done
+  if kill -0 "$PID" 2> /dev/null; then
+    echo "Workbench が終了しない"
+    stop
+    exit 1
+  fi
+  # コンパイルが通ったときの終了コードは 0 (2026-11-30 に確かめた)
+  wait "$PID" || { echo "Workbench が異常終了した"; exit 1; }
+  echo "コンパイル成功"
+  exit 0
+fi
+
+for ((i = 0; i < LIMIT_MIN * 6; i++)); do
+  grep -q "SKMT,END" "$LOG" && break
+  kill -0 "$PID" 2> /dev/null || break
+  sleep 10
+done
+sleep 5
+stop
+
+mkdir -p "$REPO/tests/data"
+OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-$SUITE.log"
+grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Wrong GUID" "$LOG" > "$OUT"
+grep "SKM,\|SKMT," "$OUT" | sed 's/^.*\(SKMT\?,\)/\1/'
+grep -q "SKMT,END" "$OUT" || { echo "END まで進まなかった"; exit 1; }
+grep -q "VIRTUAL MACHINE EXCEPTION" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
+grep -q "SKMT,FAIL" "$OUT" && { echo "失敗したケースがある"; exit 1; }
+if [ -n "${SKMT_EXPECT:-}" ]; then
+  grep -qF "$SKMT_EXPECT" "$OUT" || { echo "期待した行がない: $SKMT_EXPECT"; exit 1; }
+  echo "期待どおり: $SKMT_EXPECT"
+fi
+exit 0
