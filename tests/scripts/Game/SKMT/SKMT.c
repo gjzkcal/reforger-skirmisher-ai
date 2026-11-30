@@ -47,6 +47,7 @@ class SKMT_Runner
 	protected int m_iMinInVehicle;
 	protected int m_iWatchedS;
 	protected bool m_bEnemyHoldsFire;
+	protected bool m_bSawEnemy;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -475,6 +476,7 @@ class SKMT_Runner
 		m_iBoarded = CountInVehicle();
 		m_iMinInVehicle = m_iBoarded;
 		m_iWatchedS = 0;
+		m_bSawEnemy = false;
 		SKMT_Log.Line(string.Format("BOARDED,agents=%1,in=%2", m_Group.GetAgentsCount(), m_iBoarded));
 		if (m_iBoarded == 0)
 		{
@@ -508,6 +510,11 @@ class SKMT_Runner
 			Fail("no enemy group");
 			return;
 		}
+
+		// 出した直後に指定する。後から指定すると、近くに出したときに、指定の前に撃ち始める
+		SCR_AIGroupUtilityComponent enemyUtility = SCR_AIGroupUtilityComponent.Cast(m_EnemyGroup.FindComponent(SCR_AIGroupUtilityComponent));
+		if (m_bEnemyHoldsFire && enemyUtility)
+			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 
 		GetGame().GetCallqueue().CallLater(WatchContact, CONTACT_STEP_S * 1000);
 	}
@@ -572,7 +579,14 @@ class SKMT_Runner
 		}
 
 		SKMT_Log.Line(string.Format("VEHICLEFIRE,case=%1,boarded=%2,inEnd=%3,inMin=%4,fireEnd=%5,vehicleMoved=%6", m_aCases[m_iIndex], m_iBoarded, inVehicle, m_iMinInVehicle, state, Math.Round(moved)));
-		Finish();
+		// 着火しかけからは、Mod が有効でも降りる。それより軽い煙では、有効なら全員が残り、無効 (本体のまま) なら全員が降りる
+		bool expectStay = SKM_Settings.Get().m_bVehicle && m_eFireState < SCR_EBurningState.SMOKING_IGNITING;
+		if (expectStay && m_iMinInVehicle < m_iBoarded)
+			Fail("the squad left a vehicle that is only smoking");
+		else if (!expectStay && inVehicle != 0)
+			Fail("the squad stayed in a vehicle that it is expected to leave");
+		else
+			Finish();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -595,10 +609,6 @@ class SKMT_Runner
 			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Vehicle.GetOrigin()));
 			if (wp)
 				m_EnemyGroup.AddWaypoint(wp);
-
-			SCR_AIGroupUtilityComponent enemyUtility = SCR_AIGroupUtilityComponent.Cast(m_EnemyGroup.FindComponent(SCR_AIGroupUtilityComponent));
-			if (m_bEnemyHoldsFire && enemyUtility)
-				enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 		}
 
 		int inVehicle = CountInVehicle();
@@ -615,6 +625,9 @@ class SKMT_Runner
 				enemyDistance = vector.DistanceXZ(enemyLeader.GetOrigin(), m_Vehicle.GetOrigin());
 		}
 
+		if (KnowsEnemy(m_Group))
+			m_bSawEnemy = true;
+
 		// 降りた理由を切り分けるために、本体が「車両が使えない」と見る2つの条件も出す
 		SKMT_Log.Line(string.Format("VEHICLEWATCH,t=%1,in=%2,agents=%3,enemies=%4,onFire=%5,canMove=%6,sees=%7,seen=%8,dist=%9", m_iWatchedS, inVehicle, m_Group.GetAgentsCount(), enemies, SCR_AIVehicleUsability.VehicleIsOnFire(m_Vehicle), SCR_AIVehicleUsability.VehicleCanMove(m_Vehicle), KnowsEnemy(m_Group), KnowsEnemy(m_EnemyGroup), Math.Round(enemyDistance)));
 		if (inVehicle > 0)
@@ -627,7 +640,24 @@ class SKMT_Runner
 		}
 
 		SKMT_Log.Line(string.Format("VEHICLE,case=%1,boarded=%2,inEnd=%3,inMin=%4,agentsEnd=%5", m_aCases[m_iIndex], m_iBoarded, inVehicle, m_iMinInVehicle, m_Group.GetAgentsCount()));
-		Finish();
+		if (!m_bSawEnemy)
+		{
+			Fail("the squad never noticed the enemy");
+			return;
+		}
+
+		// 判定するのは、敵が撃たないケースだけ。撃たれるケースは、倒れる人数と時点がばらつくので、値を出すだけにする。
+		// 本体のままの動き (車両の機能が無効) も判定する。本体の更新で動きが変わったことに、気づけるようにするため
+		bool modOn = SKM_Settings.Get().m_bVehicle;
+		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT";
+		if (!m_bEnemyHoldsFire || !unarmed)
+			Finish();
+		else if (modOn && m_iMinInVehicle < 1)
+			Fail("the crew left an unarmed vehicle before being shot");
+		else if (!modOn && m_iMinInVehicle != 0)
+			Fail("vanilla is expected to empty an unarmed vehicle on contact");
+		else
+			Finish();
 	}
 
 	//------------------------------------------------------------------------------------------------

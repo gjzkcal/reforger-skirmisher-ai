@@ -132,10 +132,10 @@ stop
 
 mkdir -p "$REPO/tests/data"
 OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-$SUITE.log"
-grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Wrong GUID" "$LOG" > "$OUT"
+grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Virtual Machine Exception\|Wrong GUID" "$LOG" > "$OUT"
 grep "SKM,\|SKMT," "$OUT" | sed 's/^.*\(SKMT\?,\)/\1/'
 grep -q "SKMT,END" "$OUT" || { echo "END まで進まなかった"; exit 1; }
-grep -q "VIRTUAL MACHINE EXCEPTION" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
+grep -qi "virtual machine exception" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
 grep -q "SKMT,FAIL" "$OUT" && { echo "失敗したケースがある"; exit 1; }
 if [ -n "${SKMT_EXPECT:-}" ]; then
   grep -qF "$SKMT_EXPECT" "$OUT" || { echo "期待した行がない: $SKMT_EXPECT"; exit 1; }

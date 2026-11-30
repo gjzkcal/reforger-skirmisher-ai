@@ -6,7 +6,7 @@ class SKM_VehicleCrewHold
 {
 	protected SCR_AIVehicleCombatActivity m_Activity;
 	protected SCR_AIGroupVehicle m_Vehicle;
-	protected ref array<SCR_DamageManagerComponent> m_aWatched = {};
+	protected ref array<SCR_DamageManagerComponent> m_aWatchedCrew = {};
 
 	//------------------------------------------------------------------------------------------------
 	//! この車両の乗組員を、今は降ろさずに留めるか
@@ -23,14 +23,23 @@ class SKM_VehicleCrewHold
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 武器によるダメージか。ぶつけた、出血が続いている、などでは「撃たれた」と見ない
+	static bool IsFromWeapon(EDamageType type)
+	{
+		return type == EDamageType.KINETIC
+			|| type == EDamageType.FRAGMENTATION
+			|| type == EDamageType.PROCESSED_FRAGMENTATION
+			|| type == EDamageType.EXPLOSIVE
+			|| type == EDamageType.INCENDIARY;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	void SKM_VehicleCrewHold(SCR_AIVehicleCombatActivity activity, SCR_AIGroupVehicle vehicle, notnull array<AIAgent> crew)
 	{
 		m_Activity = activity;
 		m_Vehicle = vehicle;
-
-		IEntity vehicleEntity = vehicle.GetEntity();
-		if (vehicleEntity)
-			Watch(vehicleEntity);
+		// 車体が撃たれたことは、車両の記録が見ている
+		vehicle.SKM_GetOnShot().Insert(OnVehicleShot);
 
 		// 屋根や装甲のない車両では、車体に当たらずに、乗組員だけが撃たれることがある
 		foreach (AIAgent agent : crew)
@@ -39,8 +48,15 @@ class SKM_VehicleCrewHold
 				continue;
 
 			IEntity soldier = agent.GetControlledEntity();
-			if (soldier)
-				Watch(soldier);
+			if (!soldier)
+				continue;
+
+			SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(soldier);
+			if (!damageManager)
+				continue;
+
+			damageManager.GetOnDamage().Insert(OnCrewDamage);
+			m_aWatchedCrew.Insert(damageManager);
 		}
 
 		SKM_Log.Line(string.Format("VEHICLE,HOLD,crew=%1", crew.Count()));
@@ -53,52 +69,34 @@ class SKM_VehicleCrewHold
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void Watch(notnull IEntity entity)
-	{
-		SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(entity);
-		if (!damageManager)
-			return;
-
-		damageManager.GetOnDamage().Insert(OnDamage);
-		m_aWatched.Insert(damageManager);
-	}
-
-	//------------------------------------------------------------------------------------------------
 	protected void Unwatch()
 	{
-		foreach (SCR_DamageManagerComponent damageManager : m_aWatched)
+		if (m_Vehicle)
+			m_Vehicle.SKM_GetOnShot().Remove(OnVehicleShot);
+
+		foreach (SCR_DamageManagerComponent damageManager : m_aWatchedCrew)
 		{
 			if (damageManager)
-				damageManager.GetOnDamage().Remove(OnDamage);
+				damageManager.GetOnDamage().Remove(OnCrewDamage);
 		}
 
-		m_aWatched.Clear();
+		m_aWatchedCrew.Clear();
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void OnDamage(BaseDamageContext damageContext)
+	protected void OnCrewDamage(BaseDamageContext damageContext)
 	{
-		if (!IsFromWeapon(damageContext.damageType))
-			return;
+		// 車両の記録に伝える。そこから、OnVehicleShot が呼ばれる
+		if (IsFromWeapon(damageContext.damageType) && m_Vehicle)
+			m_Vehicle.SKM_SetShot();
+	}
 
+	//------------------------------------------------------------------------------------------------
+	protected void OnVehicleShot()
+	{
 		Unwatch();
-		if (!m_Vehicle)
-			return;
-
-		m_Vehicle.SKM_SetShot();
 		SKM_Log.Line("VEHICLE,RELEASE,reason=shot");
-		if (m_Activity)
+		if (m_Activity && m_Vehicle)
 			m_Activity.SKM_OnHeldVehicleShot(m_Vehicle);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! 武器によるダメージか。ぶつけた、出血が続いている、などでは「撃たれた」と見ない
-	protected bool IsFromWeapon(EDamageType type)
-	{
-		return type == EDamageType.KINETIC
-			|| type == EDamageType.FRAGMENTATION
-			|| type == EDamageType.PROCESSED_FRAGMENTATION
-			|| type == EDamageType.EXPLOSIVE
-			|| type == EDamageType.INCENDIARY;
 	}
 }

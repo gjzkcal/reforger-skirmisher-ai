@@ -27,10 +27,7 @@ modded class SCR_AIVehicleCombatActivity
 	//! 留めていた車両が撃たれた。元の処理に戻して、乗組員を降ろす
 	void SKM_OnHeldVehicleShot(SCR_AIGroupVehicle vehicle)
 	{
-		// 分隊が戦闘をやめていれば、何もしない。次に敵を認識したときに、元の処理が働く
-		if (GetActionState() != EAIActionState.RUNNING)
-			return;
-
+		// 分隊が戦闘をやめたときは、OnActionDeselected が、留める処理を消している。ここに来るのは、戦闘の間だけ
 		VehicleUsageLogic(vehicle);
 	}
 
