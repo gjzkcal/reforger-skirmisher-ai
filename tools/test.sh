@@ -25,11 +25,9 @@ DOCS="$USERPROFILE/OneDrive/Documents/My Games"
 
 if [ "$MODE" = "compile" ]; then
   EXE="$TOOLSDIR/Workbench/ArmaReforgerWorkbenchSteamDiag.exe"
-  IMAGE="ArmaReforgerWorkbenchSteamDiag.exe"
   LOGROOT="$DOCS/ArmaReforgerWorkbench/logs"
 else
   EXE="$GAMEDIR/ArmaReforgerSteamDiag.exe"
-  IMAGE="ArmaReforgerSteamDiag.exe"
   LOGROOT="$DOCS/ArmaReforger/logs"
 fi
 [ -f "$EXE" ] || { echo "実行ファイルが見つからない: $EXE"; exit 1; }
@@ -46,6 +44,18 @@ else
 fi
 PID=$!
 
+# 止めるのは、ここで起動したプロセスだけにする。名前 (taskkill /IM) で止めると、
+# 同じ名前で別に開いている Workbench やゲームまで落とし、保存していない編集を失わせる
+stop() {
+  local winpid
+  winpid=$(cat "/proc/$PID/winpid" 2> /dev/null)
+  if [ -n "$winpid" ]; then
+    taskkill //F //PID "$winpid" > /dev/null 2>&1
+  else
+    kill "$PID" 2> /dev/null
+  fi
+}
+
 # 新しいログができて、ゲームのスクリプトが読まれる (またはコンパイルに失敗する) まで待つ
 LOG=""
 for ((i = 0; i < 120; i++)); do
@@ -59,7 +69,7 @@ done
 fail() {
   echo "$1"
   grep -n -A3 "SCRIPT    (E)" "$LOG" | head -40
-  taskkill //F //IM "$IMAGE" > /dev/null 2>&1
+  stop
   exit 1
 }
 
@@ -69,7 +79,8 @@ grep -q "SkirmisherAITests" "$LOG" || fail "テストのプロジェクトが読
 grep -q "under name SkirmisherAI$" "$LOG" || fail "Mod の本体が読み込まれていない:"
 
 if [ "$MODE" = "compile" ]; then
-  wait "$PID"
+  # コンパイルが通ったときの終了コードは 0 (2026-11-30 に確かめた)
+  wait "$PID" || { echo "Workbench が異常終了した"; exit 1; }
   echo "コンパイル成功"
   exit 0
 fi
@@ -80,7 +91,7 @@ for ((i = 0; i < LIMIT_MIN * 6; i++)); do
   sleep 10
 done
 sleep 5
-taskkill //F //IM "$IMAGE" > /dev/null 2>&1
+stop
 
 mkdir -p "$REPO/tests/data"
 OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-$SUITE.log"
@@ -88,6 +99,7 @@ grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Wrong GUID" "$LOG" 
 grep "SKM,\|SKMT," "$OUT" | sed 's/^.*\(SKMT\?,\)/\1/'
 grep -q "SKMT,END" "$OUT" || { echo "END まで進まなかった"; exit 1; }
 grep -q "VIRTUAL MACHINE EXCEPTION" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
+grep -q "SKMT,FAIL" "$OUT" && { echo "失敗したケースがある"; exit 1; }
 if [ -n "${SKMT_EXPECT:-}" ]; then
   grep -qF "$SKMT_EXPECT" "$OUT" || { echo "期待した行がない: $SKMT_EXPECT"; exit 1; }
   echo "期待どおり: $SKMT_EXPECT"

@@ -36,6 +36,13 @@ class SKMT_Runner
 	//------------------------------------------------------------------------------------------------
 	protected void Begin()
 	{
+		// AI の処理はサーバーでだけ動かす方針。クライアントで分隊を出すと、サーバーと食い違う
+		if (!Replication.IsServer())
+		{
+			SKMT_Log.Line("SKIP,not server");
+			return;
+		}
+
 		string suite;
 		System.GetCLIParam("skmtSuite", suite);
 		if (suite.IsEmpty() || suite == "ALL")
@@ -67,14 +74,22 @@ class SKMT_Runner
 		else if (name == "STATE")
 			CaseState();
 		else
-			Finish("unknown case");
+			Fail("unknown case");
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void Finish(string note = "")
+	protected void Finish()
 	{
-		SKMT_Log.Line(string.Format("FINISH,%1,%2", m_aCases[m_iIndex], note));
+		SKMT_Log.Line("FINISH," + m_aCases[m_iIndex]);
 		GetGame().GetCallqueue().CallLater(Next, 1000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ケースを失敗として終える。tools/test.sh が FAIL の行を見て、全体を失敗にする
+	protected void Fail(string reason)
+	{
+		SKMT_Log.Line(string.Format("FAIL,%1,%2", m_aCases[m_iIndex], reason));
+		Finish();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -131,7 +146,7 @@ class SKMT_Runner
 		m_Group = SCR_AIGroup.Cast(ent);
 		if (!m_Group)
 		{
-			Finish("no group");
+			Fail("no group");
 			return;
 		}
 
@@ -144,21 +159,32 @@ class SKMT_Runner
 	{
 		if (!m_Group)
 		{
-			Finish("group gone");
+			Fail("group gone");
 			return;
 		}
 
 		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
 		if (!utility)
 		{
-			Finish("no utility component");
+			Fail("no utility component");
 			return;
 		}
 
 		SKM_SquadState state = utility.SKM_GetState();
+		if (!state)
+		{
+			Fail("no state");
+			return;
+		}
+
 		bool same = state == utility.SKM_GetState();
-		SKMT_Log.Line(string.Format("STATE,agents=%1,hasState=%2,same=%3,stage=%4,exposed=%5", m_Group.GetAgentsCount(), state != null, same, state.GetStage(), state.IsExposed()));
-		Finish();
+		SKMT_Log.Line(string.Format("STATE,agents=%1,same=%2,stage=%3,exposed=%4", m_Group.GetAgentsCount(), same, state.GetStage(), state.IsExposed()));
+		if (!same)
+			Fail("state is recreated on every call");
+		else if (state.GetStage() != SKM_EAlertStage.CALM || state.IsExposed())
+			Fail("a new squad must start calm and unexposed");
+		else
+			Finish();
 	}
 }
 
