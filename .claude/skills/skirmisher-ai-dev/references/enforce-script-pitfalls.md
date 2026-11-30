@@ -1,0 +1,77 @@
+# Enforce Script と Workbench の落とし穴
+
+実際につまずいて、原因を確かめたもの。日付は、確かめた日。
+
+## 設定の項目 (`[Attribute]`) に、初期値を書かない
+
+2026-11-30。
+
+```c
+// 悪い例: 設定のファイルに m_bVoice 0 と書いても、1 のままになる
+[Attribute(defvalue: "1")]
+bool m_bVoice = true;
+
+// 良い例
+[Attribute(defvalue: "1")]
+bool m_bVoice;
+```
+
+設定のファイル (`.conf`) やミッションヘッダーから読んだ値が、フィールドの初期値で上書きされる。
+
+`new` で作ったときは、`[Attribute]` の `defvalue` が入らない。`new` で作る場合の既定値は、作った後に代入する (`SKM_Settings.CreateDefault` を参照)。
+
+## リソースは、GUID つきで参照する
+
+2026-11-29。
+
+```c
+// 悪い例: 「Wrong GUID/name for resource」で読めない
+static const ResourceName COST = "Configs/SKM/Roads.conf";
+
+// 良い例
+static const ResourceName COST = "{7B1E4C9A2D5F6031}Configs/SKM/Roads.conf";
+```
+
+- GUID は、リソースの隣の `.meta` に書かれている。Workbench でリソースを作ると、自動で付く
+- 手で書いたリソースには、`.meta` も手で書く。書式は、既存の `.meta` を写す。GUID は、16桁の16進数で、他と重ならない値にする
+- `.meta` がないリソースは、起動時に「resource not registered ... Setting null GUID」という警告が出る
+
+## `modded class` の書き方
+
+```c
+modded class SCR_AIGroupUtilityComponent
+{
+	protected ref SKM_SquadState m_SKM_State;
+
+	override void SomeMethod()
+	{
+		super.SomeMethod();
+		// 足す処理
+	}
+}
+```
+
+- ゲーム本体のクラスを、元のファイルに触れずに書き換える。メンバーやメソッドを足すことも、既存のメソッドを `override` することもできる
+- 複数の Mod が同じクラスを書き換えると、鎖のようにつながる。`super` を呼ばないと、他の Mod の書き換えが働かなくなる
+- 足すメンバーやメソッドの名前には、`SKM_` を入れる。他の Mod と名前が重なると、コンパイルが通らなくなるため
+- `proto` の付いたメソッドは、エンジン側の実装で、書き換えられない
+- `const` の値は、書き換えられない。値を変えたいときは、その値を使っているメソッドのほうを `override` する
+- 未確認: `private` のメソッドとメンバーに、書き換えた側から触れられるか。触れられない前提で設計し、必要になったら、コンパイルして確かめる
+
+## 文法で、C# や Java と違うところ
+
+- 三項演算子 (`a ? b : c`) は、ない。`if` で書く
+- `string.Format` の引数は、9個まで。それ以上は、2回に分けてつなぐ
+- オブジェクトを持つメンバーには、`ref` を付ける。付けないと、参照が残らず、消える
+- 配列は `array<T>`、オブジェクトの配列は `array<ref T>`。空の配列は `{}` で作れる
+- ベクトルは `vector`。成分は `v[0]`、`v[1]`、`v[2]` (X、高さ、Z)
+- 後で呼ぶ処理は、`GetGame().GetCallqueue().CallLater(メソッド, ミリ秒, 繰り返すか)`
+
+## Workbench と、ゲームの起動
+
+- コンパイルの確認は、Workbench を `-wbModule=ScriptEditor -exitAfterInit` で起動する。ログに「Can't compile」がなければ成功
+- プロジェクトのパスが間違っていても、ゲーム本体だけがコンパイルされて、成功に見える。ログに、自分のプロジェクトの名前が出ているかを、あわせて見る (`tools/test.sh` が見ている)
+- ゲームの診断版 (`ArmaReforgerSteamDiag.exe`) は、`-gproj` でプロジェクトを、`-world` でワールドを直接開ける。`-addonsDir` に、ゲームの `addons` を渡さないと、本体が見つからない
+- 1.9 から、ウィンドウが裏にあると、処理が止まる。自動で流すときは、`-forceUpdate` を付ける
+- `-world` で直接開くと、ミッションヘッダーがゲームに設定されない。ミッションヘッダーを試すときは、`-MissionHeader` で渡して、スクリプトの側で読む
+- 同じ Steam のアカウントで、別の Arma が動いていると、起動できない
