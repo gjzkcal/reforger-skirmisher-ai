@@ -15,6 +15,11 @@ reviews:
     enabled: true
     drafts: false
 
+  # 指摘が片付いたことを、PR の一覧で承認の印として見分けられるようにする。
+  # main のルールは承認を求めていないので、印が付くだけでマージは止まらない
+  auto_approvals:
+    enabled: true
+
   path_filters:
     # Workbench が作るリソースの登録情報。人が読んで直すものではない
     - "!**/*.meta"

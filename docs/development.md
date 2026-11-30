@@ -1,0 +1,104 @@
+# 開発の手引き
+
+Mod を手元で動かす方法と、自動テストの流し方。
+
+## フォルダの構成
+
+| フォルダ | 内容 |
+|---|---|
+| `addon/` | Mod の本体。Workshop に上げるのは、ここだけ |
+| `tests/` | 自動テスト用のプロジェクト。`addon/` に依存する。公開しない |
+| `tools/` | 起動とテストのためのスクリプト |
+| `docs/` | 開発者向けの文書 |
+
+`addon/scripts/Game/SKM/` の中は、次のように分ける。
+
+| フォルダ | 内容 |
+|---|---|
+| `Core/` | 設定、ログ、分隊ごとの状態 |
+| `Patches/` | ゲーム本体のクラスの書き換え (`modded class`)。1クラス1ファイルで、ファイル名は書き換えるクラスの名前にする |
+
+ゲーム本体のクラスを書き換えるときは、元の処理 (`super`) を必ず呼び、その前後に条件を足す。丸ごとの置き換えは、他の Mod とぶつかるので避ける。自分で足すクラスには、接頭辞 `SKM_` を付ける。
+
+## 要るもの
+
+- Arma Reforger (Steam 版)。診断版の実行ファイル `ArmaReforgerSteamDiag.exe` が、本体と一緒に入っている
+- 自動テストとコンパイルの確認には、Arma Reforger Tools (Steam のライブラリの「ツール」にある) と、Git Bash
+
+ゲームを Steam の標準の場所以外に入れている場合は、環境変数 `SKM_GAME_DIR` に、ゲームのフォルダを設定する。Tools は `SKM_TOOLS_DIR`。
+
+## 遊んで確かめる
+
+1. このリポジトリを取得する
+
+   ```
+   git clone https://github.com/gjzkcal/reforger-skirmisher-ai.git
+   ```
+
+   取得済みなら、`git pull` で最新にする。
+
+2. `tools\play.bat` をダブルクリックする
+
+ゲームの診断版が、この Mod を読み込んだ状態で起動し、Game Master のワールド (Arland) が開く。Game Master の操作で、分隊や車両を置いて、動きを見る。
+
+Workshop に上げる必要も、Workbench を開く必要もない。
+
+注意。
+
+- 同じ Steam のアカウントで、別の端末の Arma を動かしていると、起動できない
+- 診断版は、通常版と見た目や操作が同じだが、開発用の表示 (`Win + Alt` で開く診断のメニュー) が使える
+
+## 自動テスト
+
+Git Bash で、リポジトリの直下から実行する。
+
+```
+bash tools/test.sh compile          # コンパイルだけ。ウィンドウは開かない
+bash tools/test.sh run              # すべてのケースを流す。ゲームのウィンドウが開き、終わると閉じる
+bash tools/test.sh run SETTINGS     # ケースを選ぶ。複数は + でつなぐ
+```
+
+- テストは、`tests/scripts/Game/SKMT/SKMT.c` にある。起動パラメータ `-skmtSuite` があるときだけ動き、結果を `SKMT,` で始まる行でログに出す
+- `tools/test.sh` は、ゲームのログからその行を拾って表示し、`tests/data/` に保存する (Git の管理からは外してある)
+- ミッションヘッダーを渡して試すときは、環境変数 `SKMT_HEADER` に、ヘッダーのリソースの名前を入れる
+
+  ```
+  SKMT_HEADER='{6B2E8D41A7C35FA0}Configs/SKMT/Header_VoiceOff.conf' bash tools/test.sh run SETTINGS
+  ```
+
+- 結果に含まれているはずの行を、環境変数 `SKMT_EXPECT` に入れると、なかったときに失敗になる
+
+  ```
+  SKMT_EXPECT='SKMT,SETTINGS,vehicle=1,voice=1,movement=1,engagement=1' bash tools/test.sh run SETTINGS
+  ```
+
+## 設定
+
+機能のまとまりごとに、有効と無効を切り替えられる。設定は、ミッションヘッダーの `m_SKM_Settings` に持つ。書かなければ、すべて有効。
+
+| 項目 | 内容 |
+|---|---|
+| `m_bVehicle` | 車両の乗組員が、戦えなくなるまで車両に留まる |
+| `m_bVoice` | 敵に位置を知られるまで、声を出さない |
+| `m_bMovement` | 接敵が予想される分隊が、道路を離れて、身を隠せる場所を通る |
+| `m_bEngagement` | 隠れてから撃ち始める。見えない相手に撃たれたら、隠れて探す |
+
+専用サーバーでは、サーバーの設定ファイル (`config.json`) の `missionHeader` に書く想定。
+
+```json
+"missionHeader": {
+  "m_SKM_Settings": {
+    "m_bVoice": 0
+  }
+}
+```
+
+この書き方で、専用サーバーから読み込めるかは、まだ確かめていない。
+
+## ログ
+
+Mod が出すログは、`SKM,` で始まる。ゲームの開始時に、読み込んだ設定を出す。
+
+```
+SKM,START,vehicle=1,voice=1,movement=1,engagement=1
+```

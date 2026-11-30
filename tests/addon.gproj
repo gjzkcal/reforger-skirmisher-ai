@@ -1,0 +1,9 @@
+GameProject {
+ ID "SkirmisherAITests"
+ GUID "6B2E8D41A7C35F91"
+ TITLE "Skirmisher AI Tests (local, do not publish)"
+ Dependencies {
+  "58D0FB3206B6F859"
+  "6B2E8D41A7C35F90"
+ }
+}
