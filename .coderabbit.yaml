@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# コミット・PR・コメントが日本語なので、レビューも日本語で受け取る
+language: ja-JP
+
+reviews:
+  profile: chill
+  # 読むのは少人数なので、要約と指摘だけにして飾りを出さない
+  poem: false
+  sequence_diagrams: false
+  suggested_labels: false
+  auto_apply_labels: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    # Workbench が作るリソースの登録情報。人が読んで直すものではない
+    - "!**/*.meta"
+    - "!**/resourceDatabase.rdb"
+
+  path_instructions:
+    - path: "**/*.c"
+      instructions: |
+        拡張子は .c だが、C 言語ではない。Arma Reforger (Enfusion エンジン) の Enforce Script で、文法は C# や Java に近い。
+        C 言語としての指摘 (ヘッダー、ポインタ、メモリの解放、main 関数など) はしない。
+        - `modded class` は、ゲーム本体のクラスを書き換える仕組み。書き換えたメソッドで `super` を呼んでいるかを見る。
+          呼ばずに丸ごと置き換えている場合は、他の Mod とぶつかるので、理由のコメントがあるかを見る。
+        - ゲーム本体のクラスやメソッドが実在するか、引数が正しいかは、このリポジトリの中の情報では確かめられない。
+          推測での指摘はしない。
+        - AI の処理はサーバーでだけ動かす方針。クライアントでも走る書き方になっていれば指摘する。
+        - 兵士ごと、フレームごとに重い処理 (遮蔽物の検索、トレース、エンティティの検索) を呼んでいれば指摘する。
+          分隊ごとにまとめ、結果を使い回す方針。
+        - 自分で足すクラスには、接頭辞 `SKM_` を付ける。
+        - コメントは「なぜそうしたか」だけを書く方針。コードを読めば分かることを説明するコメントの追加は提案しない。
+          コメントは日本語で書く。
+    - path: "**/*.{et,conf,bt}"
+      instructions: |
+        Workbench が読み書きする、ゲームの設定のファイル。書式や並びの好みは指摘しない。
+        ゲーム本体の prefab や Behavior Tree を、同じパスで上書きするファイルが足されていれば指摘する
+        (他の Mod と後勝ちでぶつかるので、上書きは避ける方針)。
