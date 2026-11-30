@@ -55,6 +55,8 @@ stop() {
     kill "$PID" 2> /dev/null
   fi
 }
+# 途中でやめた (Ctrl+C など) ときに、起動したプロセスを残さない。残ると、次の起動とぶつかる
+trap 'stop; exit 130' INT TERM
 
 # 新しいログができて、ゲームのスクリプトが読まれる (またはコンパイルに失敗する) まで待つ
 LOG=""
@@ -64,7 +66,11 @@ for ((i = 0; i < 120; i++)); do
   [ -n "$NEWEST" ] && [ "$NEWEST" != "$BEFORE" ] && LOG="$LOGROOT/$NEWEST/console.log"
   [ -n "$LOG" ] && grep -q "Module: Game;\|Can't compile" "$LOG" 2> /dev/null && break
 done
-[ -z "$LOG" ] && echo "新しいログが見つからない" && exit 1
+if [ -z "$LOG" ]; then
+  echo "新しいログが見つからない"
+  stop
+  exit 1
+fi
 
 fail() {
   echo "$1"
@@ -79,6 +85,16 @@ grep -q "SkirmisherAITests" "$LOG" || fail "テストのプロジェクトが読
 grep -q "under name SkirmisherAI$" "$LOG" || fail "Mod の本体が読み込まれていない:"
 
 if [ "$MODE" = "compile" ]; then
+  # -exitAfterInit で自分から終わるが、固まったときに待ち続けないよう、上限を付ける
+  for ((i = 0; i < 90; i++)); do
+    kill -0 "$PID" 2> /dev/null || break
+    sleep 2
+  done
+  if kill -0 "$PID" 2> /dev/null; then
+    echo "Workbench が終了しない"
+    stop
+    exit 1
+  fi
   # コンパイルが通ったときの終了コードは 0 (2026-11-30 に確かめた)
   wait "$PID" || { echo "Workbench が異常終了した"; exit 1; }
   echo "コンパイル成功"
