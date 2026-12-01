@@ -648,8 +648,11 @@ class SKMT_Runner
 		// 着火しかけからは、Mod が有効でも降りる。それより軽い煙では、有効なら全員が残り、無効 (本体のまま) なら全員が降りる
 		// 降車の命令は、Mod が有効でも、車両の状態に関わらず、通す
 		bool expectStay = SKM_Settings.Get().m_bVehicle && m_eFireState < SCR_EBurningState.SMOKING_IGNITING && !m_bOrderGetOut;
-		if (state != m_eFireState)
-			Fail("the fire state changed during the case");
+		// 段階の一致までは求めない。煙は、時間がたつと弱まる。見るのは、降りる基準 (着火しかけ) のどちら側にいるか
+		bool wasBelow = m_eFireState < SCR_EBurningState.SMOKING_IGNITING;
+		bool isBelow = state < SCR_EBurningState.SMOKING_IGNITING;
+		if (state == SCR_EBurningState.NONE || wasBelow != isBelow)
+			Fail("the fire state left the range that the case is about");
 		else if (expectStay && m_iMinInVehicle < m_iBoarded)
 			Fail("the squad left a vehicle that is only smoking");
 		// 残っただけでは足りない。煙の出ている車両を、使い続けられることまで見る
@@ -821,6 +824,14 @@ class SKMT_Runner
 			return false;
 		}
 
+		// 負傷のケースでは、運転手が運転席にいて、負傷の状態であることを、先に確かめる。
+		// 治療のために降りた後だと、「運転手がいない」という別の理由で、留めない判断になり、負傷の判定を見たことにならない
+		if (m_bDriverWounded && !IsWoundedAgent(groupVehicle.GetDriver()))
+		{
+			Fail("the driver is not seated and wounded when the decision is read");
+			return false;
+		}
+
 		bool hold = SKM_VehicleCrewHold.ShouldHold(groupVehicle);
 		bool shot = usage.SKM_WasShot();
 		SKMT_Log.Line(string.Format("HOLDCHECK,shouldHold=%1,wasShot=%2", hold, shot));
@@ -851,6 +862,20 @@ class SKMT_Runner
 		}
 
 		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsWoundedAgent(IEntity soldier)
+	{
+		if (!soldier)
+			return false;
+
+		AIControlComponent control = AIControlComponent.Cast(soldier.FindComponent(AIControlComponent));
+		if (!control)
+			return false;
+
+		SCR_ChimeraAIAgent agent = SCR_ChimeraAIAgent.Cast(control.GetControlAIAgent());
+		return agent && agent.m_InfoComponent && agent.m_InfoComponent.HasUnitState(EUnitState.WOUNDED);
 	}
 
 	//------------------------------------------------------------------------------------------------
