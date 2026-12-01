@@ -6,6 +6,7 @@ class SKM_VehicleCrewHold
 {
 	protected SCR_AIVehicleCombatActivity m_Activity;
 	protected SCR_AIGroupVehicle m_Vehicle;
+	protected SCR_AIVehicleUsageComponent m_Usage;
 
 	//------------------------------------------------------------------------------------------------
 	//! この車両の乗組員を、今は降ろさずに留めるか
@@ -18,7 +19,8 @@ class SKM_VehicleCrewHold
 		if (vehicle.HasWeapon())
 			return false;
 
-		return !vehicle.SKM_WasShot();
+		SCR_AIVehicleUsageComponent usage = vehicle.GetVehicleUsageComponent();
+		return usage && !usage.SKM_WasShot();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -33,23 +35,15 @@ class SKM_VehicleCrewHold
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 車両に乗っている兵士が撃たれたことを、その分隊の、車両の記録に残す
-	static void MarkShot(AIAgent agent, IEntity vehicleEntity)
+	//! 車両に乗っている兵士が撃たれたことを、車両の記録に残す。兵士がどの分隊かは、問わない
+	static void MarkShot(IEntity vehicleEntity)
 	{
-		if (!agent || !vehicleEntity)
+		if (!vehicleEntity)
 			return;
 
-		SCR_AIGroup group = SCR_AIGroup.Cast(agent.GetParentGroup());
-		if (!group)
-			return;
-
-		SCR_AIGroupUtilityComponent utility = group.GetGroupUtilityComponent();
-		if (!utility || !utility.m_VehicleMgr)
-			return;
-
-		SCR_AIGroupVehicle vehicle = utility.m_VehicleMgr.FindVehicle(vehicleEntity);
-		if (vehicle)
-			vehicle.SKM_SetShot();
+		SCR_AIVehicleUsageComponent usage = SCR_AIVehicleUsageComponent.Cast(vehicleEntity.FindComponent(SCR_AIVehicleUsageComponent));
+		if (usage)
+			usage.SKM_SetShot();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -57,9 +51,10 @@ class SKM_VehicleCrewHold
 	{
 		m_Activity = activity;
 		m_Vehicle = vehicle;
-		// 車体が撃たれたことは、車両の記録が、乗っている兵士が撃たれたことは、兵士の戦闘のコンポーネントが見ていて、
-		// どちらも、車両の記録に集まる
-		vehicle.SKM_GetOnShot().Insert(OnVehicleShot);
+		// 車体の被弾も、乗っている兵士の被弾も、車両の記録 (SCR_AIVehicleUsageComponent) に集まる
+		m_Usage = vehicle.GetVehicleUsageComponent();
+		if (m_Usage)
+			m_Usage.SKM_GetOnShot().Insert(OnVehicleShot);
 
 		SKM_Log.Line(string.Format("VEHICLE,HOLD,crew=%1", crew.Count()));
 	}
@@ -73,8 +68,8 @@ class SKM_VehicleCrewHold
 	//------------------------------------------------------------------------------------------------
 	protected void Unwatch()
 	{
-		if (m_Vehicle)
-			m_Vehicle.SKM_GetOnShot().Remove(OnVehicleShot);
+		if (m_Usage)
+			m_Usage.SKM_GetOnShot().Remove(OnVehicleShot);
 	}
 
 	//------------------------------------------------------------------------------------------------

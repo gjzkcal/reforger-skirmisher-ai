@@ -2,29 +2,6 @@
 modded class SCR_AIGroupVehicle
 {
 	protected bool m_SKM_bTreatAsArmed;
-	protected bool m_SKM_bShot;
-	protected SCR_DamageManagerComponent m_SKM_DamageManager;
-	protected ref ScriptInvokerVoid m_SKM_OnShot;
-
-	//------------------------------------------------------------------------------------------------
-	void SCR_AIGroupVehicle(notnull SCR_AIVehicleUsageComponent vehicleUsageComp)
-	{
-		// 撃たれたことは、分隊が戦闘の行動を選んでいない間も、記録する。
-		// 戦闘の行動は、敵を 20秒見失うと外れる。その間に撃たれた車両を、次の戦闘で「まだ撃たれていない」と見ないため
-		if (!m_Vehicle || !SKM_Settings.Get().m_bVehicle)
-			return;
-
-		m_SKM_DamageManager = SCR_DamageManagerComponent.GetDamageManager(m_Vehicle);
-		if (m_SKM_DamageManager)
-			m_SKM_DamageManager.GetOnDamage().Insert(SKM_OnVehicleDamage);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	void ~SCR_AIGroupVehicle()
-	{
-		if (m_SKM_DamageManager)
-			m_SKM_DamageManager.GetOnDamage().Remove(SKM_OnVehicleDamage);
-	}
 
 	//------------------------------------------------------------------------------------------------
 	// NOTE: 本体の VehicleUsageLogic は、乗組員を降ろす処理と、運ばれている歩兵を降ろす処理を、1つのメソッドに持つ。
@@ -59,41 +36,5 @@ modded class SCR_AIGroupVehicle
 	void SKM_SetTreatAsArmed(bool treatAsArmed)
 	{
 		m_SKM_bTreatAsArmed = treatAsArmed;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! 車両か、乗っている兵士が、撃たれたことがあるか。
-	//! 一度撃たれた車両は、敵に狙われる的として扱い、その後は、本体と同じく、戦闘が始まった時点で乗組員を降ろす。
-	//! 修理や、乗組員の交代では、戻さない
-	bool SKM_WasShot()
-	{
-		return m_SKM_bShot;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	void SKM_SetShot()
-	{
-		if (m_SKM_bShot)
-			return;
-
-		m_SKM_bShot = true;
-		if (m_SKM_OnShot)
-			m_SKM_OnShot.Invoke();
-	}
-
-	//------------------------------------------------------------------------------------------------
-	ScriptInvokerVoid SKM_GetOnShot()
-	{
-		if (!m_SKM_OnShot)
-			m_SKM_OnShot = new ScriptInvokerVoid();
-
-		return m_SKM_OnShot;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected void SKM_OnVehicleDamage(BaseDamageContext damageContext)
-	{
-		if (SKM_VehicleCrewHold.IsFromWeapon(damageContext.damageType))
-			SKM_SetShot();
 	}
 }

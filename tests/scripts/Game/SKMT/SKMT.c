@@ -49,6 +49,7 @@ class SKMT_Runner
 	protected bool m_bEnemyHoldsFire;
 	protected bool m_bSawEnemy;
 	protected bool m_bPilotLeft;
+	protected bool m_bShotEarlier;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -119,6 +120,8 @@ class SKMT_Runner
 			CaseVehicle(VEHICLE_UNARMED, false, SCR_EBurningState.SMOKING_IGNITING);
 		else if (name == "VEHICLE_UNARMED_UNSHOT")
 			CaseVehicle(VEHICLE_UNARMED, true);
+		else if (name == "VEHICLE_SHOT_EARLIER")
+			CaseVehicle(VEHICLE_UNARMED, true, SCR_EBurningState.NONE, true);
 		else if (name == "VEHICLE_ARMED_UNSHOT")
 			CaseVehicle(VEHICLE_ARMED, true);
 		else
@@ -420,11 +423,14 @@ class SKMT_Runner
 	// 値を出すだけで、残った人数では失敗にしない。本体のままの動きと、この Mod の動きを、同じケースで比べるため
 	// enemyHoldsFire: 敵に、撃たせない。「敵に気づいたが、まだ撃たれていない」場面を作る。
 	// 撃たせると、気づくのとほぼ同時に撃たれるので、気づいただけで降りたのか、撃たれて降りたのかを、見分けられない
+	// shotEarlier: 敵を出す前に、運ばれている歩兵の1人に、弾のダメージを与える。分隊が戦闘の行動を選んでいない間の被弾が、
+	// 次の戦闘に引き継がれるかを見る。運転手ではなく歩兵にするのは、乗組員でない兵士の被弾も数えることを見るため
 	// fireState: NONE 以外なら、敵を出す代わりに、車体をその火の段階にして、分隊に移動を命じる。
 	// 本体が「使えない車両」から降ろす判定は、分隊が移動を組み立てるときに働く (SCR_AILeaveStaticVehicles)
-	protected void CaseVehicle(ResourceName vehicleRes, bool enemyHoldsFire = false, SCR_EBurningState fireState = SCR_EBurningState.NONE)
+	protected void CaseVehicle(ResourceName vehicleRes, bool enemyHoldsFire = false, SCR_EBurningState fireState = SCR_EBurningState.NONE, bool shotEarlier = false)
 	{
 		m_bEnemyHoldsFire = enemyHoldsFire;
+		m_bShotEarlier = shotEarlier;
 		m_eFireState = fireState;
 		vector site = GetSite();
 		m_Vehicle = SpawnAt(vehicleRes, site);
@@ -489,6 +495,12 @@ class SKMT_Runner
 		if (m_eFireState != SCR_EBurningState.NONE)
 		{
 			StartFire();
+			return;
+		}
+
+		if (m_bShotEarlier && !ShootPassenger())
+		{
+			Fail("no passenger to shoot");
 			return;
 		}
 
@@ -660,11 +672,13 @@ class SKMT_Runner
 		// 判定するのは、敵が撃たないケースだけ。撃たれるケースは、倒れる人数と時点がばらつくので、値を出すだけにする。
 		// 本体のままの動き (車両の機能が無効) も判定する。本体の更新で動きが変わったことに、気づけるようにするため
 		bool modOn = SKM_Settings.Get().m_bVehicle;
-		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT";
+		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT" || m_bShotEarlier;
 		if (!m_bEnemyHoldsFire || !unarmed)
 			Finish();
 		// 人数ではなく、運転席で見る。運ばれている歩兵が残っていても、乗組員が降りていれば、失敗
-		else if (modOn && m_bPilotLeft)
+		else if (modOn && m_bShotEarlier && !m_bPilotLeft)
+			Fail("the driver stayed although the vehicle had been shot earlier");
+		else if (modOn && !m_bShotEarlier && m_bPilotLeft)
 			Fail("the driver left an unarmed vehicle before being shot");
 		else if (!modOn && m_iMinInVehicle != 0)
 			Fail("vanilla is expected to empty an unarmed vehicle on contact");
@@ -716,6 +730,36 @@ class SKMT_Runner
 		}
 
 		return text;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 車内の、運転席でない兵士の1人に、小さな弾のダメージを与える
+	protected bool ShootPassenger()
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			ChimeraCharacter character = ChimeraCharacter.Cast(agent.GetControlledEntity());
+			if (!character || !character.IsInVehicle())
+				continue;
+
+			CompartmentAccessComponent access = character.GetCompartmentAccessComponent();
+			if (!access || PilotCompartmentSlot.Cast(access.GetCompartment()))
+				continue;
+
+			SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(character);
+			if (!damageManager)
+				continue;
+
+			vector hitPosDirNorm[3];
+			SCR_DamageContext context = new SCR_DamageContext(EDamageType.KINETIC, 1, hitPosDirNorm, character, damageManager.GetDefaultHitZone(), null, null, -1, -1);
+			damageManager.HandleDamage(context);
+			SKMT_Log.Line("SHOTEARLIER,passenger");
+			return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------

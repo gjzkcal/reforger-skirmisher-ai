@@ -12,6 +12,6 @@ modded class SCR_AICombatComponent
 			return;
 
 		if (SKM_VehicleCrewHold.IsFromWeapon(damageContext.damageType))
-			SKM_VehicleCrewHold.MarkShot(GetAiAgent(), m_CurrentVehicle);
+			SKM_VehicleCrewHold.MarkShot(m_CurrentVehicle);
 	}
 }
