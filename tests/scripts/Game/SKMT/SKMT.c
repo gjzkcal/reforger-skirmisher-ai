@@ -492,6 +492,13 @@ class SKMT_Runner
 			return;
 		}
 
+		// 運転手がいないまま進めると、運転席が空いていることを「運転手が降りた」と読んで、判定を誤る
+		if (!DescribeSeats().Contains("pilot"))
+		{
+			Fail("no driver boarded");
+			return;
+		}
+
 		if (m_eFireState != SCR_EBurningState.NONE)
 		{
 			StartFire();
