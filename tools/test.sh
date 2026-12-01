@@ -10,6 +10,7 @@
 #   SKM_SERVER_DIR 専用サーバー (Arma Reforger Server) のフォルダ (server だけで使う)
 #   SKMT_HEADER    -MissionHeader に渡すミッションヘッダー (設定の読み込みのテスト用)
 #   SKMT_EXPECT    結果に含まれているはずの文字列。なければ失敗にする
+#   SKMT_CONTACT   車両のケースで、敵を出す距離 (m)。なければ、テストが持つ既定の距離
 #   SKMT_SITE      テストで物を出す場所 (x,z)。なければ、カメラの位置か、テストが持つ既定の場所
 # 注意: compile と run は、Steam にログインした状態で動く。同じ Steam のアカウントで別の Arma を動かしていると、
 #       起動できない。server は、ログに Steam へのログインの記録が出ない (2026-11-30 に確かめた)。
@@ -52,6 +53,7 @@ cd "$(dirname "$EXE")" || exit 1
 HEADER=()
 [ -n "${SKMT_HEADER:-}" ] && HEADER=(-MissionHeader "$SKMT_HEADER")
 [ -n "${SKMT_SITE:-}" ] && HEADER+=("-skmtSite=$SKMT_SITE")
+[ -n "${SKMT_CONTACT:-}" ] && HEADER+=("-skmtContact=$SKMT_CONTACT")
 if [ "$MODE" = "compile" ]; then
   "$EXE" -addonsDir "$ADDONS" -gproj "$GPROJ" -wbModule=ScriptEditor -exitAfterInit > /dev/null 2>&1 &
 elif [ "$MODE" = "server" ]; then
@@ -130,10 +132,10 @@ stop
 
 mkdir -p "$REPO/tests/data"
 OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-$SUITE.log"
-grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Wrong GUID" "$LOG" > "$OUT"
+grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Virtual Machine Exception\|Wrong GUID" "$LOG" > "$OUT"
 grep "SKM,\|SKMT," "$OUT" | sed 's/^.*\(SKMT\?,\)/\1/'
 grep -q "SKMT,END" "$OUT" || { echo "END まで進まなかった"; exit 1; }
-grep -q "VIRTUAL MACHINE EXCEPTION" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
+grep -qi "virtual machine exception" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
 grep -q "SKMT,FAIL" "$OUT" && { echo "失敗したケースがある"; exit 1; }
 if [ -n "${SKMT_EXPECT:-}" ]; then
   grep -qF "$SKMT_EXPECT" "$OUT" || { echo "期待した行がない: $SKMT_EXPECT"; exit 1; }

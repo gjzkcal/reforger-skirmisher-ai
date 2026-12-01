@@ -14,6 +14,22 @@ class SKMT_Runner
 	static const ResourceName GROUP_US = "{84E5BBAB25EA23E5}Prefabs/Groups/BLUFOR/Group_US_FireTeam.et";
 	static const ResourceName WP_MOVE = "{750A8D1695BD6998}Prefabs/AI/Waypoints/AIWaypoint_Move.et";
 
+	static const ResourceName GROUP_USSR = "{30ED11AA4F0D41E5}Prefabs/Groups/OPFOR/Group_USSR_FireGroup.et";
+	static const ResourceName WP_GETIN = "{B049D4C74FBC0C4D}Prefabs/AI/Waypoints/AIWaypoint_GetInNearest.et";
+	static const ResourceName VEHICLE_UNARMED = "{259EE7B78C51B624}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469.et";
+	static const ResourceName VEHICLE_ARMED = "{0B4DEA8078B78A9B}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469_PKM.et";
+
+	// 本体が「危険」と見る距離 (200 m。SCR_AIVehicleCombatActivity) の内側から、敵を車両へ歩かせる。
+	// 立ち止まった敵を 80 m と 120 m に置いたときは、60秒たっても、互いに認識しないことが多かった (2026-11-30)
+	static const float CONTACT_DISTANCE_M = 150;
+	// 乗車のウェイポイントは、乗った後に 30秒留まってから終わる (AIWaypoint_GetInNearest の m_holdingTime)
+	static const int BOARD_WAIT_MS = 45000;
+	static const int CONTACT_WATCH_S = 90;
+	// 敵の兵士が出そろうのを待ってから、歩かせる
+	static const int ENEMY_MOVE_AT_S = 10;
+	static const int CONTACT_STEP_S = 5;
+	static const int FIRE_WATCH_S = 40;
+
 	static const float MOVE_DISTANCE_M = 60;
 	static const float MOVE_MIN_M = 15;
 	static const int MOVE_WAIT_MS = 25000;
@@ -25,6 +41,17 @@ class SKMT_Runner
 	protected ref array<IEntity> m_aSpawned = {};
 	protected SCR_AIGroup m_Group;
 	protected vector m_vMoveStart;
+	protected SCR_AIGroup m_EnemyGroup;
+	protected IEntity m_Vehicle;
+	protected int m_iBoarded;
+	protected int m_iMinInVehicle;
+	protected int m_iWatchedS;
+	protected bool m_bEnemyHoldsFire;
+	protected bool m_bSawEnemy;
+	protected bool m_bPilotLeft;
+	protected bool m_bShotEarlier;
+	protected SCR_EBurningState m_eFireState;
+	protected vector m_vVehicleStart;
 
 	//------------------------------------------------------------------------------------------------
 	static void Start()
@@ -81,6 +108,22 @@ class SKMT_Runner
 			CaseState();
 		else if (name == "MOVE")
 			CaseMove();
+		else if (name == "VEHICLE_UNARMED")
+			CaseVehicle(VEHICLE_UNARMED);
+		else if (name == "VEHICLE_ARMED")
+			CaseVehicle(VEHICLE_ARMED);
+		else if (name == "VEHICLE_SMOKE")
+			CaseVehicle(VEHICLE_UNARMED, false, SCR_EBurningState.SMOKING_LIGHT);
+		else if (name == "VEHICLE_HEAVYSMOKE")
+			CaseVehicle(VEHICLE_UNARMED, false, SCR_EBurningState.SMOKING_HEAVY);
+		else if (name == "VEHICLE_IGNITING")
+			CaseVehicle(VEHICLE_UNARMED, false, SCR_EBurningState.SMOKING_IGNITING);
+		else if (name == "VEHICLE_UNARMED_UNSHOT")
+			CaseVehicle(VEHICLE_UNARMED, true);
+		else if (name == "VEHICLE_SHOT_EARLIER")
+			CaseVehicle(VEHICLE_UNARMED, true, SCR_EBurningState.NONE, true);
+		else if (name == "VEHICLE_ARMED_UNSHOT")
+			CaseVehicle(VEHICLE_ARMED, true);
 		else
 			Fail("unknown case");
 	}
@@ -103,17 +146,8 @@ class SKMT_Runner
 	//------------------------------------------------------------------------------------------------
 	protected void Cleanup()
 	{
-		if (m_Group)
-		{
-			array<AIAgent> agents = {};
-			m_Group.GetAgents(agents);
-			foreach (AIAgent agent : agents)
-			{
-				IEntity ent = agent.GetControlledEntity();
-				if (ent)
-					SCR_EntityHelper.DeleteEntityAndChildren(ent);
-			}
-		}
+		DeleteSoldiers(m_Group);
+		DeleteSoldiers(m_EnemyGroup);
 
 		foreach (IEntity e : m_aSpawned)
 		{
@@ -123,6 +157,58 @@ class SKMT_Runner
 
 		m_aSpawned.Clear();
 		m_Group = null;
+		m_EnemyGroup = null;
+		m_Vehicle = null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void DeleteSoldiers(SCR_AIGroup group)
+	{
+		if (!group)
+			return;
+
+		array<AIAgent> agents = {};
+		group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			IEntity ent = agent.GetControlledEntity();
+			if (ent)
+				SCR_EntityHelper.DeleteEntityAndChildren(ent);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void KeepAwake(SCR_AIGroup group)
+	{
+		if (!group)
+			return;
+
+		array<AIAgent> agents = {};
+		group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			agent.PreventMaxLOD();
+			agent.SetPermanentLOD(0);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! start から distance だけ離れた、陸の上の点を探す (海に向かわせると、着けない)
+	protected bool FindLandPoint(vector start, float distance, out vector point)
+	{
+		// 東西南北に、ぴったりは置かない。本体の制圧射撃の処理 (SCR_AISuppressionVolumeBox.GetOutsideEdgePos) が、
+		// 相手への向きの z が 0 のときに、ゼロ除算の例外を出す。診断版のサーバーは、そこで止まったままになる
+		// (1.9.0.37、2026-11-30。敵を真東の 40 m に置いて踏んだ)
+		array<vector> dirs = {Vector(0.8, 0, 0.6), Vector(-0.8, 0, -0.6), Vector(-0.6, 0, 0.8), Vector(0.6, 0, -0.8)};
+		foreach (vector dir : dirs)
+		{
+			point = start + dir * distance;
+			point[1] = GetGame().GetWorld().GetSurfaceY(point[0], point[2]);
+			if (point[1] > 1)
+				return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -294,23 +380,9 @@ class SKMT_Runner
 		}
 
 		m_vMoveStart = leader.GetOrigin();
-		// 陸の上にある方向を選ぶ (海に向かわせると、着けない)
-		array<vector> dirs = {Vector(1, 0, 0), Vector(-1, 0, 0), Vector(0, 0, 1), Vector(0, 0, -1)};
 		vector target;
-		bool found;
-		foreach (vector dir : dirs)
-		{
-			target = m_vMoveStart + dir * MOVE_DISTANCE_M;
-			target[1] = GetGame().GetWorld().GetSurfaceY(target[0], target[2]);
-			if (target[1] > 1)
-			{
-				found = true;
-				break;
-			}
-		}
-
 		AIWaypoint wp;
-		if (found)
+		if (FindLandPoint(m_vMoveStart, MOVE_DISTANCE_M, target))
 			wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
 
 		if (!wp)
@@ -344,6 +416,373 @@ class SKMT_Runner
 			Fail("the squad did not move");
 		else
 			Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 車両に乗った分隊が、敵と出会ったときに、何人が車内に残るか。
+	// 値を出すだけで、残った人数では失敗にしない。本体のままの動きと、この Mod の動きを、同じケースで比べるため
+	// enemyHoldsFire: 敵に、撃たせない。「敵に気づいたが、まだ撃たれていない」場面を作る。
+	// 撃たせると、気づくのとほぼ同時に撃たれるので、気づいただけで降りたのか、撃たれて降りたのかを、見分けられない
+	// shotEarlier: 敵を出す前に、運ばれている歩兵の1人に、弾のダメージを与える。分隊が戦闘の行動を選んでいない間の被弾が、
+	// 次の戦闘に引き継がれるかを見る。運転手ではなく歩兵にするのは、乗組員でない兵士の被弾も数えることを見るため
+	// fireState: NONE 以外なら、敵を出す代わりに、車体をその火の段階にして、分隊に移動を命じる。
+	// 本体が「使えない車両」から降ろす判定は、分隊が移動を組み立てるときに働く (SCR_AILeaveStaticVehicles)
+	protected void CaseVehicle(ResourceName vehicleRes, bool enemyHoldsFire = false, SCR_EBurningState fireState = SCR_EBurningState.NONE, bool shotEarlier = false)
+	{
+		m_bEnemyHoldsFire = enemyHoldsFire;
+		m_bShotEarlier = shotEarlier;
+		m_eFireState = fireState;
+		vector site = GetSite();
+		m_Vehicle = SpawnAt(vehicleRes, site);
+		if (!m_Vehicle)
+		{
+			Fail("no vehicle");
+			return;
+		}
+
+		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, site + Vector(6, 0, 0)));
+		if (!m_Group)
+		{
+			Fail("no group");
+			return;
+		}
+
+		GetGame().GetCallqueue().CallLater(StartBoarding, 6000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void StartBoarding()
+	{
+		if (!m_Group || !m_Vehicle)
+		{
+			Fail("group or vehicle gone");
+			return;
+		}
+
+		KeepAwake(m_Group);
+		AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_GETIN, m_Vehicle.GetOrigin()));
+		if (!wp)
+		{
+			Fail("no waypoint");
+			return;
+		}
+
+		m_Group.AddWaypoint(wp);
+		GetGame().GetCallqueue().CallLater(StartContact, BOARD_WAIT_MS);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void StartContact()
+	{
+		if (!m_Group || !m_Vehicle)
+		{
+			Fail("group or vehicle gone");
+			return;
+		}
+
+		m_iBoarded = CountInVehicle();
+		m_iMinInVehicle = m_iBoarded;
+		m_iWatchedS = 0;
+		m_bSawEnemy = false;
+		m_bPilotLeft = false;
+		SKMT_Log.Line(string.Format("BOARDED,agents=%1,in=%2", m_Group.GetAgentsCount(), m_iBoarded));
+		if (m_iBoarded == 0)
+		{
+			Fail("nobody boarded");
+			return;
+		}
+
+		// 運転手がいないまま進めると、運転席が空いていることを「運転手が降りた」と読んで、判定を誤る
+		if (!DescribeSeats().Contains("pilot"))
+		{
+			Fail("no driver boarded");
+			return;
+		}
+
+		if (m_eFireState != SCR_EBurningState.NONE)
+		{
+			StartFire();
+			return;
+		}
+
+		if (m_bShotEarlier && !ShootPassenger())
+		{
+			Fail("no passenger to shoot");
+			return;
+		}
+
+		float distance = CONTACT_DISTANCE_M;
+		string p;
+		if (System.GetCLIParam("skmtContact", p) && p.ToFloat() > 0)
+			distance = p.ToFloat();
+
+		TimeAndWeatherManagerEntity weather = ChimeraWorld.CastFrom(GetGame().GetWorld()).GetTimeAndWeatherManager();
+		float hour = -1;
+		if (weather)
+			hour = weather.GetTimeOfTheDay();
+
+		SKMT_Log.Line(string.Format("CONTACT,distance=%1,hour=%2", distance, hour));
+		vector enemyPos;
+		if (FindLandPoint(m_Vehicle.GetOrigin(), distance, enemyPos))
+			m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
+
+		if (!m_EnemyGroup)
+		{
+			Fail("no enemy group");
+			return;
+		}
+
+		// 出した直後に指定する。後から指定すると、近くに出したときに、指定の前に撃ち始める
+		SCR_AIGroupUtilityComponent enemyUtility = SCR_AIGroupUtilityComponent.Cast(m_EnemyGroup.FindComponent(SCR_AIGroupUtilityComponent));
+		if (m_bEnemyHoldsFire && enemyUtility)
+			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+
+		GetGame().GetCallqueue().CallLater(WatchContact, CONTACT_STEP_S * 1000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void StartFire()
+	{
+		SCR_FlammableHitZone hull;
+		SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(m_Vehicle);
+		if (damageManager)
+			hull = SCR_FlammableHitZone.Cast(damageManager.GetDefaultHitZone());
+
+		if (!hull)
+		{
+			Fail("no flammable hull");
+			return;
+		}
+
+		hull.SetFireState(m_eFireState);
+		m_vVehicleStart = m_Vehicle.GetOrigin();
+		vector target;
+		AIWaypoint wp;
+		if (FindLandPoint(m_vVehicleStart, MOVE_DISTANCE_M, target))
+			wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
+
+		if (!wp)
+		{
+			Fail("no waypoint");
+			return;
+		}
+
+		wp.SetCompletionRadius(5);
+		m_Group.AddWaypoint(wp);
+		GetGame().GetCallqueue().CallLater(WatchFire, CONTACT_STEP_S * 1000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void WatchFire()
+	{
+		if (!m_Group || !m_Vehicle)
+		{
+			Fail("group or vehicle gone");
+			return;
+		}
+
+		m_iWatchedS += CONTACT_STEP_S;
+		int inVehicle = CountInVehicle();
+		if (inVehicle < m_iMinInVehicle)
+			m_iMinInVehicle = inVehicle;
+
+		SCR_EBurningState state;
+		SCR_FlammableHitZone hull = SCR_FlammableHitZone.Cast(SCR_DamageManagerComponent.GetDamageManager(m_Vehicle).GetDefaultHitZone());
+		if (hull)
+			state = hull.GetFireState();
+
+		float moved = vector.DistanceXZ(m_vVehicleStart, m_Vehicle.GetOrigin());
+		SKMT_Log.Line(string.Format("VEHICLEFIREWATCH,t=%1,in=%2,agents=%3,fire=%4,vehicleMoved=%5", m_iWatchedS, inVehicle, m_Group.GetAgentsCount(), state, Math.Round(moved)));
+		if (m_iWatchedS < FIRE_WATCH_S)
+		{
+			GetGame().GetCallqueue().CallLater(WatchFire, CONTACT_STEP_S * 1000);
+			return;
+		}
+
+		SKMT_Log.Line(string.Format("VEHICLEFIRE,case=%1,boarded=%2,inEnd=%3,inMin=%4,fireEnd=%5,vehicleMoved=%6", m_aCases[m_iIndex], m_iBoarded, inVehicle, m_iMinInVehicle, state, Math.Round(moved)));
+		// 着火しかけからは、Mod が有効でも降りる。それより軽い煙では、有効なら全員が残り、無効 (本体のまま) なら全員が降りる
+		bool expectStay = SKM_Settings.Get().m_bVehicle && m_eFireState < SCR_EBurningState.SMOKING_IGNITING;
+		if (expectStay && m_iMinInVehicle < m_iBoarded)
+			Fail("the squad left a vehicle that is only smoking");
+		else if (!expectStay && inVehicle != 0)
+			Fail("the squad stayed in a vehicle that it is expected to leave");
+		else
+			Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void WatchContact()
+	{
+		// 全員が倒れると、分隊のエンティティが消える。交戦の結果であって、テストの失敗ではない
+		if (!m_Group || !m_Vehicle)
+		{
+			SKMT_Log.Line(string.Format("VEHICLE,case=%1,boarded=%2,inEnd=0,inMin=%3,agentsEnd=0,endedAt=%4", m_aCases[m_iIndex], m_iBoarded, m_iMinInVehicle, m_iWatchedS));
+			// 敵が撃たないケースでは、起きないはず。判定できないまま、通ったことにしない
+			if (m_bEnemyHoldsFire)
+				Fail("group or vehicle gone");
+			else
+				Finish();
+
+			return;
+		}
+
+		// 敵の兵士は、分隊を出してから少し後に出そろうので、毎回かける (2回目からは、何も変わらない)
+		KeepAwake(m_EnemyGroup);
+
+		m_iWatchedS += CONTACT_STEP_S;
+		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup)
+		{
+			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Vehicle.GetOrigin()));
+			if (wp)
+				m_EnemyGroup.AddWaypoint(wp);
+		}
+
+		int inVehicle = CountInVehicle();
+		if (inVehicle < m_iMinInVehicle)
+			m_iMinInVehicle = inVehicle;
+
+		int enemies;
+		float enemyDistance = -1;
+		if (m_EnemyGroup)
+		{
+			enemies = m_EnemyGroup.GetAgentsCount();
+			IEntity enemyLeader = m_EnemyGroup.GetLeaderEntity();
+			if (enemyLeader)
+				enemyDistance = vector.DistanceXZ(enemyLeader.GetOrigin(), m_Vehicle.GetOrigin());
+		}
+
+		if (KnowsEnemy(m_Group))
+			m_bSawEnemy = true;
+
+		// 降りた理由を切り分けるために、本体が「車両が使えない」と見る2つの条件も出す
+		SKMT_Log.Line(string.Format("VEHICLEWATCH,t=%1,in=%2,agents=%3,enemies=%4,onFire=%5,canMove=%6,sees=%7,seen=%8,dist=%9", m_iWatchedS, inVehicle, m_Group.GetAgentsCount(), enemies, SCR_AIVehicleUsability.VehicleIsOnFire(m_Vehicle), SCR_AIVehicleUsability.VehicleCanMove(m_Vehicle), KnowsEnemy(m_Group), KnowsEnemy(m_EnemyGroup), Math.Round(enemyDistance)));
+		string seats = DescribeSeats();
+		if (inVehicle > 0)
+			SKMT_Log.Line("VEHICLESEATS," + seats);
+
+		if (!seats.Contains("pilot"))
+			m_bPilotLeft = true;
+
+		if (m_iWatchedS < CONTACT_WATCH_S)
+		{
+			GetGame().GetCallqueue().CallLater(WatchContact, CONTACT_STEP_S * 1000);
+			return;
+		}
+
+		SKMT_Log.Line(string.Format("VEHICLE,case=%1,boarded=%2,inEnd=%3,inMin=%4,agentsEnd=%5", m_aCases[m_iIndex], m_iBoarded, inVehicle, m_iMinInVehicle, m_Group.GetAgentsCount()));
+		if (!m_bSawEnemy)
+		{
+			Fail("the squad never noticed the enemy");
+			return;
+		}
+
+		// 判定するのは、敵が撃たないケースだけ。撃たれるケースは、倒れる人数と時点がばらつくので、値を出すだけにする。
+		// 本体のままの動き (車両の機能が無効) も判定する。本体の更新で動きが変わったことに、気づけるようにするため
+		bool modOn = SKM_Settings.Get().m_bVehicle;
+		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT" || m_bShotEarlier;
+		if (!m_bEnemyHoldsFire || !unarmed)
+			Finish();
+		// 人数ではなく、運転席で見る。運ばれている歩兵が残っていても、乗組員が降りていれば、失敗
+		else if (modOn && m_bShotEarlier && !m_bPilotLeft)
+			Fail("the driver stayed although the vehicle had been shot earlier");
+		else if (modOn && !m_bShotEarlier && m_bPilotLeft)
+			Fail("the driver left an unarmed vehicle before being shot");
+		else if (!modOn && m_iMinInVehicle != 0)
+			Fail("vanilla is expected to empty an unarmed vehicle on contact");
+		else
+			Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊が、敵のまとまりを1つでも知っているか。降車が起きないときに、交戦が始まっていないだけかを見分ける
+	protected bool KnowsEnemy(SCR_AIGroup group)
+	{
+		if (!group)
+			return false;
+
+		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(group.FindComponent(SCR_AIGroupUtilityComponent));
+		return utility && utility.m_Perception && utility.m_Perception.m_MostDangerousCluster;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 車内にいる兵士の、席の種類と、生死の状態。降りない兵士が、倒れているだけかを見分ける
+	protected string DescribeSeats()
+	{
+		string text;
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			ChimeraCharacter character = ChimeraCharacter.Cast(agent.GetControlledEntity());
+			if (!character || !character.IsInVehicle())
+				continue;
+
+			string seat = "cargo";
+			CompartmentAccessComponent access = character.GetCompartmentAccessComponent();
+			if (access)
+			{
+				BaseCompartmentSlot slot = access.GetCompartment();
+				if (PilotCompartmentSlot.Cast(slot))
+					seat = "pilot";
+				else if (TurretCompartmentSlot.Cast(slot))
+					seat = "turret";
+			}
+
+			string life = "?";
+			CharacterControllerComponent controller = character.GetCharacterController();
+			if (controller)
+				life = typename.EnumToString(ECharacterLifeState, controller.GetLifeState());
+
+			text += seat + ":" + life + " ";
+		}
+
+		return text;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 車内の、運転席でない兵士の1人に、小さな弾のダメージを与える
+	protected bool ShootPassenger()
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			ChimeraCharacter character = ChimeraCharacter.Cast(agent.GetControlledEntity());
+			if (!character || !character.IsInVehicle())
+				continue;
+
+			CompartmentAccessComponent access = character.GetCompartmentAccessComponent();
+			if (!access || PilotCompartmentSlot.Cast(access.GetCompartment()))
+				continue;
+
+			SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(character);
+			if (!damageManager)
+				continue;
+
+			vector hitPosDirNorm[3];
+			SCR_DamageContext context = new SCR_DamageContext(EDamageType.KINETIC, 1, hitPosDirNorm, character, damageManager.GetDefaultHitZone(), null, null, -1, -1);
+			damageManager.HandleDamage(context);
+			SKMT_Log.Line("SHOTEARLIER,passenger");
+			return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected int CountInVehicle()
+	{
+		int count;
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			ChimeraCharacter character = ChimeraCharacter.Cast(agent.GetControlledEntity());
+			if (character && character.IsInVehicle())
+				count++;
+		}
+
+		return count;
 	}
 }
 
