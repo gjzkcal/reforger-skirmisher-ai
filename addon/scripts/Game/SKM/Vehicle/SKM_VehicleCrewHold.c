@@ -19,8 +19,36 @@ class SKM_VehicleCrewHold
 		if (vehicle.HasWeapon())
 			return false;
 
+		// 武装がなく、動けもしない車両では、何もできない。本体と同じく、降ろす
+		if (!vehicle.CanMove())
+			return false;
+
+		// 留めるために、元の処理を「武装がある車両」として呼ぶ (SCR_AIGroupVehicle.HasWeapon の注記)。
+		// 元の処理は、武装がある車両の運転手が、負傷しているか、意識がないと、運ばれている歩兵を運転席に呼ぶ。
+		// 本体が武装のない車両ではしない動きなので、その場合は留めずに、本体の処理に任せる
+		if (!IsFit(vehicle.GetDriver()))
+			return false;
+
 		SCR_AIVehicleUsageComponent usage = vehicle.GetVehicleUsageComponent();
 		return usage && !usage.SKM_WasShot();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士が、負傷しておらず、意識があるか
+	protected static bool IsFit(IEntity soldier)
+	{
+		if (!soldier || !SCR_AIDamageHandling.IsConscious(soldier))
+			return false;
+
+		AIControlComponent control = AIControlComponent.Cast(soldier.FindComponent(AIControlComponent));
+		if (!control)
+			return false;
+
+		SCR_ChimeraAIAgent agent = SCR_ChimeraAIAgent.Cast(control.GetControlAIAgent());
+		if (!agent || !agent.m_InfoComponent)
+			return false;
+
+		return !agent.m_InfoComponent.HasUnitState(EUnitState.WOUNDED) && !agent.m_InfoComponent.HasUnitState(EUnitState.UNCONSCIOUS);
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -15,6 +15,7 @@ class SKMT_Runner
 	static const ResourceName WP_MOVE = "{750A8D1695BD6998}Prefabs/AI/Waypoints/AIWaypoint_Move.et";
 
 	static const ResourceName GROUP_USSR = "{30ED11AA4F0D41E5}Prefabs/Groups/OPFOR/Group_USSR_FireGroup.et";
+	static const ResourceName WP_GETOUT = "{C40316EE26846CAB}Prefabs/AI/Waypoints/AIWaypoint_GetOut.et";
 	static const ResourceName WP_GETIN = "{B049D4C74FBC0C4D}Prefabs/AI/Waypoints/AIWaypoint_GetInNearest.et";
 	static const ResourceName VEHICLE_UNARMED = "{259EE7B78C51B624}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469.et";
 	static const ResourceName VEHICLE_ARMED = "{0B4DEA8078B78A9B}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469_PKM.et";
@@ -50,6 +51,8 @@ class SKMT_Runner
 	protected bool m_bSawEnemy;
 	protected bool m_bPilotLeft;
 	protected bool m_bShotEarlier;
+	protected bool m_bOrderGetOut;
+	protected bool m_bImmobile;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -120,6 +123,16 @@ class SKMT_Runner
 			CaseVehicle(VEHICLE_UNARMED, false, SCR_EBurningState.SMOKING_IGNITING);
 		else if (name == "VEHICLE_UNARMED_UNSHOT")
 			CaseVehicle(VEHICLE_UNARMED, true);
+		else if (name == "VEHICLE_GETOUT")
+		{
+			m_bOrderGetOut = true;
+			CaseVehicle(VEHICLE_UNARMED, false, SCR_EBurningState.SMOKING_LIGHT);
+		}
+		else if (name == "VEHICLE_IMMOBILE_UNSHOT")
+		{
+			m_bImmobile = true;
+			CaseVehicle(VEHICLE_UNARMED, true);
+		}
 		else if (name == "VEHICLE_SHOT_EARLIER")
 			CaseVehicle(VEHICLE_UNARMED, true, SCR_EBurningState.NONE, true);
 		else if (name == "VEHICLE_ARMED_UNSHOT")
@@ -159,6 +172,8 @@ class SKMT_Runner
 		m_Group = null;
 		m_EnemyGroup = null;
 		m_Vehicle = null;
+		m_bOrderGetOut = false;
+		m_bImmobile = false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -505,6 +520,12 @@ class SKMT_Runner
 			return;
 		}
 
+		if (m_bImmobile && !BreakEngine())
+		{
+			Fail("the vehicle can still move");
+			return;
+		}
+
 		if (m_bShotEarlier && !ShootPassenger())
 		{
 			Fail("no passenger to shoot");
@@ -555,10 +576,19 @@ class SKMT_Runner
 		}
 
 		hull.SetFireState(m_eFireState);
+		if (hull.GetFireState() != m_eFireState)
+		{
+			Fail("the fire state was not applied");
+			return;
+		}
+
 		m_vVehicleStart = m_Vehicle.GetOrigin();
 		vector target;
 		AIWaypoint wp;
-		if (FindLandPoint(m_vVehicleStart, MOVE_DISTANCE_M, target))
+		// 降車の命令のケースでは、移動の代わりに、シナリオが置くのと同じ、降車のウェイポイントを渡す
+		if (m_bOrderGetOut)
+			wp = AIWaypoint.Cast(SpawnAt(WP_GETOUT, m_vVehicleStart));
+		else if (FindLandPoint(m_vVehicleStart, MOVE_DISTANCE_M, target))
 			wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
 
 		if (!wp)
@@ -567,7 +597,9 @@ class SKMT_Runner
 			return;
 		}
 
-		wp.SetCompletionRadius(5);
+		if (!m_bOrderGetOut)
+			wp.SetCompletionRadius(5);
+
 		m_Group.AddWaypoint(wp);
 		GetGame().GetCallqueue().CallLater(WatchFire, CONTACT_STEP_S * 1000);
 	}
@@ -601,9 +633,15 @@ class SKMT_Runner
 
 		SKMT_Log.Line(string.Format("VEHICLEFIRE,case=%1,boarded=%2,inEnd=%3,inMin=%4,fireEnd=%5,vehicleMoved=%6", m_aCases[m_iIndex], m_iBoarded, inVehicle, m_iMinInVehicle, state, Math.Round(moved)));
 		// 着火しかけからは、Mod が有効でも降りる。それより軽い煙では、有効なら全員が残り、無効 (本体のまま) なら全員が降りる
-		bool expectStay = SKM_Settings.Get().m_bVehicle && m_eFireState < SCR_EBurningState.SMOKING_IGNITING;
-		if (expectStay && m_iMinInVehicle < m_iBoarded)
+		// 降車の命令は、Mod が有効でも、車両の状態に関わらず、通す
+		bool expectStay = SKM_Settings.Get().m_bVehicle && m_eFireState < SCR_EBurningState.SMOKING_IGNITING && !m_bOrderGetOut;
+		if (state != m_eFireState)
+			Fail("the fire state changed during the case");
+		else if (expectStay && m_iMinInVehicle < m_iBoarded)
 			Fail("the squad left a vehicle that is only smoking");
+		// 残っただけでは足りない。煙の出ている車両を、使い続けられることまで見る
+		else if (expectStay && moved < MOVE_MIN_M)
+			Fail("the squad stayed but the vehicle did not move");
 		else if (!expectStay && inVehicle != 0)
 			Fail("the squad stayed in a vehicle that it is expected to leave");
 		else
@@ -620,6 +658,8 @@ class SKMT_Runner
 			// 敵が撃たないケースでは、起きないはず。判定できないまま、通ったことにしない
 			if (m_bEnemyHoldsFire)
 				Fail("group or vehicle gone");
+			else if (!m_bSawEnemy)
+				Fail("the squad was wiped out before it noticed the enemy");
 			else
 				Finish();
 
@@ -679,12 +719,16 @@ class SKMT_Runner
 		// 判定するのは、敵が撃たないケースだけ。撃たれるケースは、倒れる人数と時点がばらつくので、値を出すだけにする。
 		// 本体のままの動き (車両の機能が無効) も判定する。本体の更新で動きが変わったことに、気づけるようにするため
 		bool modOn = SKM_Settings.Get().m_bVehicle;
-		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT" || m_bShotEarlier;
+		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT" || m_bShotEarlier || m_bImmobile;
 		if (!m_bEnemyHoldsFire || !unarmed)
 			Finish();
 		// 人数ではなく、運転席で見る。運ばれている歩兵が残っていても、乗組員が降りていれば、失敗
 		else if (modOn && m_bShotEarlier && !m_bPilotLeft)
 			Fail("the driver stayed although the vehicle had been shot earlier");
+		else if (modOn && m_bImmobile && !m_bPilotLeft)
+			Fail("the driver stayed in an unarmed vehicle that cannot move");
+		else if (modOn && m_bImmobile)
+			Finish();
 		else if (modOn && !m_bShotEarlier && m_bPilotLeft)
 			Fail("the driver left an unarmed vehicle before being shot");
 		else if (!modOn && m_iMinInVehicle != 0)
@@ -737,6 +781,27 @@ class SKMT_Runner
 		}
 
 		return text;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! エンジンを壊して、車両を動けなくする。弾のダメージとしては与えない (「撃たれた」と記録させないため)
+	protected bool BreakEngine()
+	{
+		SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(m_Vehicle);
+		if (!damageManager)
+			return false;
+
+		array<HitZone> hitZones = {};
+		damageManager.GetAllHitZones(hitZones);
+		foreach (HitZone hitZone : hitZones)
+		{
+			if (SCR_EngineHitZone.Cast(hitZone))
+				hitZone.SetHealthScaled(0);
+		}
+
+		bool broken = !SCR_AIVehicleUsability.VehicleCanMove(m_Vehicle);
+		SKMT_Log.Line(string.Format("IMMOBILE,canMove=%1", !broken));
+		return broken;
 	}
 
 	//------------------------------------------------------------------------------------------------
