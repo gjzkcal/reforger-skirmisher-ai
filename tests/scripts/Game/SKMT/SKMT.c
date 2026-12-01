@@ -53,6 +53,7 @@ class SKMT_Runner
 	protected bool m_bShotEarlier;
 	protected bool m_bOrderGetOut;
 	protected bool m_bImmobile;
+	protected bool m_bDriverWounded;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -128,6 +129,11 @@ class SKMT_Runner
 			m_bOrderGetOut = true;
 			CaseVehicle(VEHICLE_UNARMED, false, SCR_EBurningState.SMOKING_LIGHT);
 		}
+		else if (name == "VEHICLE_DRIVER_WOUNDED")
+		{
+			m_bDriverWounded = true;
+			CaseVehicle(VEHICLE_UNARMED, true);
+		}
 		else if (name == "VEHICLE_IMMOBILE_UNSHOT")
 		{
 			m_bImmobile = true;
@@ -174,6 +180,7 @@ class SKMT_Runner
 		m_Vehicle = null;
 		m_bOrderGetOut = false;
 		m_bImmobile = false;
+		m_bDriverWounded = false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -526,6 +533,12 @@ class SKMT_Runner
 			return;
 		}
 
+		if (m_bDriverWounded && !WoundDriver())
+		{
+			Fail("no driver to wound");
+			return;
+		}
+
 		if (m_bShotEarlier && !ShootPassenger())
 		{
 			Fail("no passenger to shoot");
@@ -654,12 +667,11 @@ class SKMT_Runner
 		// 全員が倒れると、分隊のエンティティが消える。交戦の結果であって、テストの失敗ではない
 		if (!m_Group || !m_Vehicle)
 		{
-			SKMT_Log.Line(string.Format("VEHICLE,case=%1,boarded=%2,inEnd=0,inMin=%3,agentsEnd=0,endedAt=%4", m_aCases[m_iIndex], m_iBoarded, m_iMinInVehicle, m_iWatchedS));
+			// sawEnemy は、5秒おきの記録でしか立たない。0 のまま全滅しても、気づく前だったとは言い切れないので、失敗にはしない
+			SKMT_Log.Line(string.Format("VEHICLE,case=%1,boarded=%2,inEnd=0,inMin=%3,agentsEnd=0,endedAt=%4,sawEnemy=%5", m_aCases[m_iIndex], m_iBoarded, m_iMinInVehicle, m_iWatchedS, m_bSawEnemy));
 			// 敵が撃たないケースでは、起きないはず。判定できないまま、通ったことにしない
 			if (m_bEnemyHoldsFire)
 				Fail("group or vehicle gone");
-			else if (!m_bSawEnemy)
-				Fail("the squad was wiped out before it noticed the enemy");
 			else
 				Finish();
 
@@ -670,6 +682,11 @@ class SKMT_Runner
 		KeepAwake(m_EnemyGroup);
 
 		m_iWatchedS += CONTACT_STEP_S;
+		// 敵に気づく前に、留めるかどうかの判断そのものを確かめる。降りたかどうかだけでは、降りた理由を見分けられない
+		// (例: エンジンを壊す操作が「撃たれた」と記録されても、同じく降りる)。負傷の状態が付くのを待つため、最初の記録で見る
+		if (m_iWatchedS == CONTACT_STEP_S && m_bEnemyHoldsFire && !CheckHoldDecision())
+			return;
+
 		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup)
 		{
 			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Vehicle.GetOrigin()));
@@ -719,7 +736,9 @@ class SKMT_Runner
 		// 判定するのは、敵が撃たないケースだけ。撃たれるケースは、倒れる人数と時点がばらつくので、値を出すだけにする。
 		// 本体のままの動き (車両の機能が無効) も判定する。本体の更新で動きが変わったことに、気づけるようにするため
 		bool modOn = SKM_Settings.Get().m_bVehicle;
-		bool unarmed = m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT" || m_bShotEarlier || m_bImmobile;
+		// 運転手を負傷させたケースは、留める判断だけを見る (CheckHoldDecision)。負傷した兵士は、治療のために自分から降りることがあり、
+		// 降りたかどうかでは、判断の結果を見分けられない
+		bool unarmed = (m_aCases[m_iIndex] == "VEHICLE_UNARMED_UNSHOT" || m_bShotEarlier || m_bImmobile) && !m_bDriverWounded;
 		if (!m_bEnemyHoldsFire || !unarmed)
 			Finish();
 		// 人数ではなく、運転席で見る。運ばれている歩兵が残っていても、乗組員が降りていれば、失敗
@@ -781,6 +800,85 @@ class SKMT_Runner
 		}
 
 		return text;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! この Mod が、今の車両の乗組員を留めると判断するかを、期待と比べる。合わなければ、ケースを失敗で終えて false を返す
+	protected bool CheckHoldDecision()
+	{
+		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupVehicle groupVehicle;
+		if (utility && utility.m_VehicleMgr)
+			groupVehicle = utility.m_VehicleMgr.FindVehicle(m_Vehicle);
+
+		SCR_AIVehicleUsageComponent usage;
+		if (groupVehicle)
+			usage = groupVehicle.GetVehicleUsageComponent();
+
+		if (!usage)
+		{
+			Fail("the vehicle is not registered to the squad");
+			return false;
+		}
+
+		bool hold = SKM_VehicleCrewHold.ShouldHold(groupVehicle);
+		bool shot = usage.SKM_WasShot();
+		SKMT_Log.Line(string.Format("HOLDCHECK,shouldHold=%1,wasShot=%2", hold, shot));
+		if (!SKM_Settings.Get().m_bVehicle)
+		{
+			if (hold)
+			{
+				Fail("holding although the vehicle feature is disabled");
+				return false;
+			}
+
+			return true;
+		}
+
+		bool armed = groupVehicle.HasWeapon();
+		bool expectHold = !armed && !m_bShotEarlier && !m_bImmobile && !m_bDriverWounded;
+		// 撃たれた記録が立つのは、先に撃たれたケースだけ。エンジンを壊す操作や、出血で立つと、留めない理由を取り違える
+		if (shot != m_bShotEarlier)
+		{
+			Fail("unexpected shot record");
+			return false;
+		}
+
+		if (hold != expectHold)
+		{
+			Fail("unexpected hold decision");
+			return false;
+		}
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 運転手に、出血を付ける。本体は、出血している AI の兵士を「負傷」の状態にする (SCR_AIInfoComponent.EvaluateWoundedState)
+	protected bool WoundDriver()
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			ChimeraCharacter character = ChimeraCharacter.Cast(agent.GetControlledEntity());
+			if (!character || !character.IsInVehicle())
+				continue;
+
+			CompartmentAccessComponent access = character.GetCompartmentAccessComponent();
+			if (!access || !PilotCompartmentSlot.Cast(access.GetCompartment()))
+				continue;
+
+			SCR_CharacterDamageManagerComponent damageManager = SCR_CharacterDamageManagerComponent.Cast(SCR_DamageManagerComponent.GetDamageManager(character));
+			if (!damageManager)
+				continue;
+
+			damageManager.AddParticularBleeding();
+			SKMT_Log.Line(string.Format("DRIVERWOUNDED,bleeding=%1", damageManager.IsBleeding()));
+			return damageManager.IsBleeding();
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------

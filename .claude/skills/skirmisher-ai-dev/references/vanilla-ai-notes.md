@@ -55,6 +55,8 @@
 - 「燃えている」の基準は、既定で `SMOKING_LIGHT` (軽い煙)。判定に使われるのは、車体 (Hull) のヒットゾーンだけ [確認]
 - 車体は、弾 (Kinetic) の倍率が 0.01。小銃弾を車体に当てても、ほぼダメージにならない。火の強さを上げるのは、焼夷の種類のダメージだけ [確認]
 - 危険な敵のまとまりを、200 m 以内 (こちらを狙う敵がいれば 550 m 以内) で認識すると、車両の戦闘の行動 (`SCR_AIVehicleCombatActivity`) が選ばれる。武装のない車両は、乗組員も降りる [確認]
+- 車両の戦闘の行動が選ばれたとき、武装のある車両の運転手が、負傷 (出血) しているか、意識がないと、運ばれている歩兵の1人を運転席に呼ぶ。武装のない車両では、乗組員を全員降ろすので、この動きはない (`SCR_AIVehicleCombatActivity.VehicleUsageLogic`) [確認]
+- AI の兵士の「負傷」の状態 (`EUnitState.WOUNDED`) は、出血しているかどうかで決まる (`SCR_AIInfoComponent.EvaluateWoundedState`) [確認]
 - 車内で火のダメージを1回受けると、最優先で降りる (`SCR_AICombatComponent.Event_OnDamage`) [確認]
 
 ## 負荷
