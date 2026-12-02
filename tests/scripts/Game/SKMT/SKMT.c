@@ -13,6 +13,7 @@ class SKMT_Runner
 {
 	static const ResourceName GROUP_US = "{84E5BBAB25EA23E5}Prefabs/Groups/BLUFOR/Group_US_FireTeam.et";
 	static const ResourceName WP_MOVE = "{750A8D1695BD6998}Prefabs/AI/Waypoints/AIWaypoint_Move.et";
+	static const ResourceName WP_DEFEND = "{93291E72AC23930F}Prefabs/AI/Waypoints/AIWaypoint_Defend.et";
 	static const ResourceName WP_CYCLE = "{35BD6541CBB8AC08}Prefabs/AI/Waypoints/AIWaypoint_Cycle.et";
 
 	static const ResourceName GROUP_USSR = "{30ED11AA4F0D41E5}Prefabs/Groups/OPFOR/Group_USSR_FireGroup.et";
@@ -43,6 +44,8 @@ class SKMT_Runner
 	static const float SHOUT_FAR_M = 150;
 	// 戦闘の場所の広さ (300 m) の、少し外。見ている分隊が、歩いて、その中に入るのを見る
 	static const float FIGHT_DISTANCE_M = 360;
+	// 戦闘の場所の広さの、中。守っている場所の近くで、味方が戦う場合
+	static const float FIGHT_NEAR_DEFENDED_M = 250;
 	// STAGE_DESTINATION_AGAIN で、最初の命令を取り消す時点と、命令し直す時点。間に、段階が平時まで下がるのを待つ
 	static const int REORDER_CANCEL_AT_S = 15;
 	static const int REORDER_AT_S = 45;
@@ -83,6 +86,7 @@ class SKMT_Runner
 	protected bool m_bSharePrepared;
 	protected vector m_vShareTarget;
 	protected AIWaypoint m_ShareWp;
+	protected bool m_bShareWpKept;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -1006,6 +1010,7 @@ class SKMT_Runner
 		m_aStageReceived.Clear();
 		m_bSharePrepared = false;
 		m_ShareWp = null;
+		m_bShareWpKept = false;
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, GetSite()));
 		if (!m_Group)
 		{
@@ -1152,8 +1157,12 @@ class SKMT_Runner
 		{
 			// 離れた所に、味方の分隊を出す。WatchStage が、少し後に、その分隊に「撃たれた」を与えて、戦闘の場所を記録させ、
 			// 見ている分隊に、移動を命じる。行き先は、戦闘の場所か、反対の側の、戦闘と関係のない場所
+			float fightDistance = FIGHT_DISTANCE_M;
+			if (m_sStageCase == "STAGE_DESTINATION_ARRIVED")
+				fightDistance = FIGHT_NEAR_DEFENDED_M;
+
 			vector fightPos;
-			if (FindLandPoint(origin, FIGHT_DISTANCE_M, fightPos))
+			if (FindLandPoint(origin, fightDistance, fightPos))
 				m_ThirdGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, fightPos));
 
 			if (!m_ThirdGroup)
@@ -1175,6 +1184,14 @@ class SKMT_Runner
 				}
 
 				m_iStageLimitS = 40;
+			}
+
+			if (m_sStageCase == "STAGE_DESTINATION_ARRIVED")
+			{
+				// 自分の位置を守っている分隊。守っている場所は、戦闘の場所から 300 m 以内だが、もう着いているので、
+				// 目的地として数えず、上がらないことを見る
+				m_vShareTarget = origin;
+				m_iStageLimitS = 30;
 			}
 
 			// 巡回の経路に、戦闘の場所が入っている場合と、命令の後で、目的地で戦闘が始まる場合。上がるのは、警戒まで見る
@@ -1220,6 +1237,14 @@ class SKMT_Runner
 		if (m_iWatchedS == SHARE_AT_S && IsShareCase())
 			PrepareShare();
 
+		if (m_sStageCase == "STAGE_DESTINATION_ARRIVED" && m_iWatchedS > SHARE_AT_S)
+		{
+			// 守る命令が、最後まで残っていたかを見る。外れていたら、上がらなくても、何も見たことにならない
+			array<AIWaypoint> current = {};
+			m_Group.GetWaypoints(current);
+			m_bShareWpKept = m_ShareWp && current.Contains(m_ShareWp);
+		}
+
 		if (m_sStageCase == "STAGE_DESTINATION_LATE" && m_iWatchedS == LATE_FIGHT_AT_S)
 			MakeEngaged(m_ThirdGroup);
 
@@ -1259,7 +1284,7 @@ class SKMT_Runner
 		RememberReceived(state);
 		// 撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく。期待した記録が出たら、そこで終える
 		// 目的地のケースは、歩く時間がばらつくので、同じく、期待した記録が出たら終える
-		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING" || (m_sStageCase.StartsWith("STAGE_DESTINATION") && m_sStageCase != "STAGE_DESTINATION_OTHER");
+		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING" || (m_sStageCase.StartsWith("STAGE_DESTINATION") && m_sStageCase != "STAGE_DESTINATION_OTHER" && m_sStageCase != "STAGE_DESTINATION_ARRIVED");
 		bool done = m_iWatchedS >= m_iStageLimitS;
 		if (fightCase && !m_aStageHistory.IsEmpty() && JudgeStage(m_aStageHistory, m_aStageTimesMs).IsEmpty())
 			done = true;
@@ -1443,7 +1468,11 @@ class SKMT_Runner
 		if (!m_sStageCase.StartsWith("STAGE_DESTINATION"))
 			return;
 
-		m_ShareWp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_vShareTarget));
+		ResourceName wpPrefab = WP_MOVE;
+		if (m_sStageCase == "STAGE_DESTINATION_ARRIVED")
+			wpPrefab = WP_DEFEND;
+
+		m_ShareWp = AIWaypoint.Cast(SpawnAt(wpPrefab, m_vShareTarget));
 		if (!m_ShareWp)
 		{
 			m_bSharePrepared = false;
@@ -1516,6 +1545,17 @@ class SKMT_Runner
 		{
 			if (Received(SKM_EAlertReason.SHOUT_HEARD))
 				return "the shout of an enemy squad raised the stage";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_DESTINATION_ARRIVED")
+		{
+			if (!m_bShareWpKept)
+				return "the defend order did not stay on the squad";
+
+			if (!history.IsEmpty() || Received(SKM_EAlertReason.HEADING_TO_FIGHT) || Received(SKM_EAlertReason.NEAR_FIGHT))
+				return "a squad that had already arrived was raised by a fight near its position";
 
 			return string.Empty;
 		}

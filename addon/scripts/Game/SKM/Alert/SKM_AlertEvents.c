@@ -64,12 +64,16 @@ class SKM_AlertEvents
 		if (stage != SKM_EAlertStage.ENGAGED || !Replication.IsServer() || !utility.m_Owner)
 			return;
 
+		// 撃ち合いの間、交戦のきっかけは、1秒に何度も届く。伝えたばかりなら、位置や陣営を引く前に、戻る
+		SKM_SquadState state = utility.SKM_GetState();
+		if (!state.HasShareSlot(nowMs))
+			return;
+
 		Faction faction = utility.m_Owner.GetFaction();
 		vector pos;
 		if (!faction || !GetSquadPos(utility, pos))
 			return;
 
-		SKM_SquadState state = utility.SKM_GetState();
 		if (state.TakeFightReportSlot(nowMs, SHARE_INTERVAL_MS))
 			SKM_FightSites.Report(faction, pos, nowMs);
 

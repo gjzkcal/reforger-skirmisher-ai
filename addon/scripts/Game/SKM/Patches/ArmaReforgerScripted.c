@@ -16,7 +16,10 @@ modded class ArmaReforgerScripted
 
 		// AI の処理はサーバーでだけ動かす。クライアントでは、設定を読む必要もない
 		if (Replication.IsServer())
+		{
 			SKM_Log.Line("START," + SKM_Settings.Get().ToLogString());
+			SKM_FightSites.Clear();
+		}
 
 		return result;
 	}

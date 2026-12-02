@@ -91,6 +91,13 @@ class SKM_SquadState
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 味方に伝える処理の、どちらかを、今、行えるか。行えない間は、伝える先を調べる前に、戻れる
+	bool HasShareSlot(float nowMs)
+	{
+		return nowMs >= m_fNextShoutMs || nowMs >= m_fNextFightReportMs;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 今、叫んでよいか。よければ、次に叫べる時刻を、intervalMs だけ先に進める
 	bool TakeShoutSlot(float nowMs, float intervalMs)
 	{

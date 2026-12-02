@@ -9,6 +9,8 @@ class SKM_SquadAlertSensors
 	protected static const float UPDATE_INTERVAL_MS = 2000;
 	// 敵の情報が、これより新しければ、「今も見えている」と見る。本体の、知覚の更新の周期 (約2秒) の2回分より、長くしてある
 	protected static const float ENEMY_SEEN_RECENT_S = 6;
+	// ウェイポイントに「着いている」と見る距離の、下限。移動のウェイポイントは、完了の半径が小さく、分隊長が、その少し外で止まることがある
+	protected static const float ARRIVED_MIN_M = 20;
 
 	protected float m_fNextUpdateMs;
 	protected bool m_bRegistered;
@@ -58,7 +60,7 @@ class SKM_SquadAlertSensors
 	protected void CheckFightDestination(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
 	{
 		// 戦闘が起きていない間 (ほとんどの時間) は、ウェイポイントを読まずに戻る
-		if (!utility.m_Owner || !SKM_FightSites.HasAny() || !utility.IsMilitary())
+		if (!utility.m_Owner || !SKM_FightSites.HasAny(nowMs) || !utility.IsMilitary())
 			return;
 
 		Faction faction = utility.m_Owner.GetFaction();
@@ -82,7 +84,9 @@ class SKM_SquadAlertSensors
 		array<SKM_FightSite> sites = {};
 		foreach (AIWaypoint wp : waypoints)
 		{
-			if (!wp)
+			// もう着いているウェイポイント (守っている場所など) は、目的地として数えない。味方の戦闘を、命令で知らされるのは、
+			// そこへ向かう分隊。着いている分隊は、銃声、叫び声、敵の発見など、自分で知ったことでだけ、段階を上げる
+			if (!wp || (hasPos && HasArrivedAt(wp, pos)))
 				continue;
 
 			SKM_FightSites.FindNear(faction, wp.GetOrigin(), SKM_AlertTuning.s_fFightAreaM, nowMs, sites);
@@ -118,6 +122,13 @@ class SKM_SquadAlertSensors
 			m_NearReactedWp = nearWp;
 			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.NEAR_FIGHT);
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊が、そのウェイポイントに、もう着いているか
+	protected bool HasArrivedAt(notnull AIWaypoint wp, vector squadPos)
+	{
+		return vector.DistanceXZ(wp.GetOrigin(), squadPos) <= Math.Max(wp.GetCompletionRadius(), ARRIVED_MIN_M);
 	}
 
 	//------------------------------------------------------------------------------------------------
