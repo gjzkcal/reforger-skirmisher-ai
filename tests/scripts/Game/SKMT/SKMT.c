@@ -46,6 +46,10 @@ class SKMT_Runner
 	static const float FIGHT_DISTANCE_M = 360;
 	// 戦闘の場所の広さの、中。守っている場所の近くで、味方が戦う場合
 	static const float FIGHT_NEAR_DEFENDED_M = 250;
+	// STAGE_DESTINATION_PATROL の、巡回の2点の、分隊の最初の位置からの距離。どちらも、戦闘の場所 (250 m 先) から 300 m 以内に入る
+	static const float PATROL_LEG_M = 40;
+	// 巡回の点に、着いたと見る距離
+	static const float PATROL_REACHED_M = 20;
 	// STAGE_DESTINATION_AGAIN で、最初の命令を取り消す時点と、命令し直す時点。間に、段階が平時まで下がるのを待つ
 	static const int REORDER_CANCEL_AT_S = 15;
 	static const int REORDER_AT_S = 45;
@@ -87,6 +91,10 @@ class SKMT_Runner
 	protected vector m_vShareTarget;
 	protected AIWaypoint m_ShareWp;
 	protected bool m_bShareWpKept;
+	protected vector m_vPatrolA;
+	protected vector m_vPatrolB;
+	protected bool m_bPatrolReachedA;
+	protected bool m_bPatrolReachedB;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -1011,6 +1019,8 @@ class SKMT_Runner
 		m_bSharePrepared = false;
 		m_ShareWp = null;
 		m_bShareWpKept = false;
+		m_bPatrolReachedA = false;
+		m_bPatrolReachedB = false;
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, GetSite()));
 		if (!m_Group)
 		{
@@ -1158,7 +1168,7 @@ class SKMT_Runner
 			// 離れた所に、味方の分隊を出す。WatchStage が、少し後に、その分隊に「撃たれた」を与えて、戦闘の場所を記録させ、
 			// 見ている分隊に、移動を命じる。行き先は、戦闘の場所か、反対の側の、戦闘と関係のない場所
 			float fightDistance = FIGHT_DISTANCE_M;
-			if (m_sStageCase == "STAGE_DESTINATION_ARRIVED")
+			if (m_sStageCase == "STAGE_DESTINATION_ARRIVED" || m_sStageCase == "STAGE_DESTINATION_PATROL")
 				fightDistance = FIGHT_NEAR_DEFENDED_M;
 
 			vector fightPos;
@@ -1192,6 +1202,32 @@ class SKMT_Runner
 				// 目的地として数えず、上がらないことを見る
 				m_vShareTarget = origin;
 				m_iStageLimitS = 30;
+			}
+
+			if (m_sStageCase == "STAGE_DESTINATION_PATROL")
+			{
+				// 戦闘の場所の近くの2点を、巡回する分隊。2点のどちらも、戦闘の場所から 300 m 以内。
+				// 最初に1回、警戒と接敵間近に上がり、下がった後は、巡回で点に着いたり、離れたりしても、上がり直さないことを見る。
+				// 待てる時間で下がるように、保つ時間を縮める
+				vector toFight = fightPos - origin;
+				toFight[1] = 0;
+				toFight.Normalize();
+				m_vPatrolA = origin + toFight * PATROL_LEG_M;
+				m_vPatrolB = origin - toFight * PATROL_LEG_M;
+				m_vPatrolA[1] = GetGame().GetWorld().GetSurfaceY(m_vPatrolA[0], m_vPatrolA[2]);
+				m_vPatrolB[1] = GetGame().GetWorld().GetSurfaceY(m_vPatrolB[0], m_vPatrolB[2]);
+				if (m_vPatrolA[1] <= 1 || m_vPatrolB[1] <= 1)
+				{
+					Fail("no place for the patrol");
+					return;
+				}
+
+				m_vShareTarget = m_vPatrolA;
+				SaveHoldTimes();
+				SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
+				SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
+				SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
+				m_iStageLimitS = 150;
 			}
 
 			// 巡回の経路に、戦闘の場所が入っている場合と、命令の後で、目的地で戦闘が始まる場合。上がるのは、警戒まで見る
@@ -1237,16 +1273,38 @@ class SKMT_Runner
 		if (m_iWatchedS == SHARE_AT_S && IsShareCase())
 			PrepareShare();
 
-		if (m_sStageCase == "STAGE_DESTINATION_ARRIVED" && m_iWatchedS > SHARE_AT_S)
+		if (m_sStageCase == "STAGE_DESTINATION_PATROL")
 		{
-			// 守る命令が、最後まで残っていたかを見る。外れていたら、上がらなくても、何も見たことにならない
-			array<AIWaypoint> current = {};
-			m_Group.GetWaypoints(current);
-			m_bShareWpKept = m_ShareWp && current.Contains(m_ShareWp);
+			// 巡回の2点に、どちらも着いたかを見る。着いていなければ、上がり直さなくても、何も見たことにならない
+			vector patrolPos = m_Group.GetCenterOfMass();
+			IEntity patrolLeader = m_Group.GetLeaderEntity();
+			if (patrolLeader)
+				patrolPos = patrolLeader.GetOrigin();
+
+			if (vector.DistanceXZ(patrolPos, m_vPatrolA) <= PATROL_REACHED_M)
+				m_bPatrolReachedA = true;
+
+			if (m_bPatrolReachedA && vector.DistanceXZ(patrolPos, m_vPatrolB) <= PATROL_REACHED_M)
+				m_bPatrolReachedB = true;
+
+			SKMT_Log.Line(string.Format("PATROLWATCH,t=%1,toA=%2,toB=%3,stage=%4", m_iWatchedS, Math.Round(vector.DistanceXZ(patrolPos, m_vPatrolA)), Math.Round(vector.DistanceXZ(patrolPos, m_vPatrolB)), typename.EnumToString(SKM_EAlertStage, utility.SKM_GetState().GetStage())));
 		}
 
+		// 「上がらない」ことを見る目的地のケースは、命令が、最後まで分隊に残っていたかを見る。命令が入っていなかったり、
+		// 外れていたりしたら、上がらなくても、何も見たことにならない
+		if ((m_sStageCase == "STAGE_DESTINATION_ARRIVED" || m_sStageCase == "STAGE_DESTINATION_OTHER") && m_iWatchedS > SHARE_AT_S)
+			m_bShareWpKept = ShareWpIsOnSquad();
+
 		if (m_sStageCase == "STAGE_DESTINATION_LATE" && m_iWatchedS == LATE_FIGHT_AT_S)
+		{
+			// 戦闘を起こす前に、目的地のきっかけが届いていたら、命令の後の戦闘で上がったことにならない。
+			// 命令が分隊に入っていなければ、戦闘を起こしても、何も見たことにならない
+			bool tooEarly = utility.SKM_GetState().HasReceived(SKM_EAlertReason.HEADING_TO_FIGHT);
+			bool ordered = ShareWpIsOnSquad();
 			MakeEngaged(m_ThirdGroup);
+			if (tooEarly || !ordered)
+				m_bSharePrepared = false;
+		}
 
 		if (m_sStageCase == "STAGE_DESTINATION_AGAIN" && m_iWatchedS == REORDER_CANCEL_AT_S && m_ShareWp)
 			m_Group.RemoveWaypoint(m_ShareWp);
@@ -1284,7 +1342,7 @@ class SKMT_Runner
 		RememberReceived(state);
 		// 撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく。期待した記録が出たら、そこで終える
 		// 目的地のケースは、歩く時間がばらつくので、同じく、期待した記録が出たら終える
-		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING" || (m_sStageCase.StartsWith("STAGE_DESTINATION") && m_sStageCase != "STAGE_DESTINATION_OTHER" && m_sStageCase != "STAGE_DESTINATION_ARRIVED");
+		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING" || (m_sStageCase.StartsWith("STAGE_DESTINATION") && m_sStageCase != "STAGE_DESTINATION_OTHER" && m_sStageCase != "STAGE_DESTINATION_ARRIVED" && m_sStageCase != "STAGE_DESTINATION_PATROL");
 		bool done = m_iWatchedS >= m_iStageLimitS;
 		if (fightCase && !m_aStageHistory.IsEmpty() && JudgeStage(m_aStageHistory, m_aStageTimesMs).IsEmpty())
 			done = true;
@@ -1319,23 +1377,22 @@ class SKMT_Runner
 			received += typename.EnumToString(SKM_EAlertReason, reason);
 		}
 
-		// 分隊の一覧に残っている数。消えた分隊への参照が、一覧から外れていれば、このケースで出した分隊の数を超えない。
-		// 前のケースの分隊は、後始末で消してある
+		// 分隊の一覧に、このケースで出した分隊のほかが、残っていないか。前のケースの分隊は、後始末で消してある。
+		// 消えた分隊への参照が、一覧から外れていれば、残らない。数ではなく、どの分隊かで見る。数だけだと、このケースの分隊が
+		// 1つ入りそこねて、前のケースの分隊が1つ残っていても、合ってしまう
 		array<SCR_AIGroupUtilityComponent> registered = {};
 		SKM_SquadRegistry.GetSquads(registered);
-		int spawned;
-		if (m_Group)
-			spawned++;
-
-		if (m_EnemyGroup)
-			spawned++;
-
-		if (m_ThirdGroup)
-			spawned++;
+		int strangers;
+		foreach (SCR_AIGroupUtilityComponent known : registered)
+		{
+			SCR_AIGroup owner = known.m_Owner;
+			if (owner != m_Group && owner != m_EnemyGroup && owner != m_ThirdGroup)
+				strangers++;
+		}
 
 		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2,received=%3,endedAt=%4,registered=%5", m_sStageCase, joined, received, m_iWatchedS, registered.Count()));
 		string problem = JudgeStage(m_aStageHistory, m_aStageTimesMs);
-		if (problem.IsEmpty() && registered.Count() > spawned)
+		if (problem.IsEmpty() && strangers > 0)
 			problem = "squads of earlier cases stayed in the squad registry";
 
 		if (problem.IsEmpty())
@@ -1473,10 +1530,9 @@ class SKMT_Runner
 		if (m_sStageCase == "STAGE_SHOUT_ENEMY")
 			source = m_EnemyGroup;
 
-		// 命令の後で戦闘が始まるケースは、ここでは、命令だけを出す。戦闘は、WatchStage が、後で起こす
-		if (m_sStageCase == "STAGE_DESTINATION_LATE")
-			m_bSharePrepared = true;
-		else
+		// 命令の後で戦闘が始まるケースは、ここでは、命令だけを出す。戦闘は、WatchStage が、後で起こす。
+		// 準備が済んだ、とするのも、戦闘を起こして、それを確かめた後
+		if (m_sStageCase != "STAGE_DESTINATION_LATE")
 			MakeEngaged(source);
 
 		if (!m_sStageCase.StartsWith("STAGE_DESTINATION"))
@@ -1493,7 +1549,7 @@ class SKMT_Runner
 			return;
 		}
 
-		if (m_sStageCase != "STAGE_DESTINATION_CYCLE")
+		if (m_sStageCase != "STAGE_DESTINATION_CYCLE" && m_sStageCase != "STAGE_DESTINATION_PATROL")
 		{
 			m_Group.AddWaypoint(m_ShareWp);
 			return;
@@ -1501,7 +1557,11 @@ class SKMT_Runner
 
 		// 本体のエディターと同じ組み方で、巡回にする。経路のウェイポイントを、周回のウェイポイントの中に入れて、
 		// 分隊には、周回のウェイポイントだけを渡す
-		AIWaypoint back = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Group.GetCenterOfMass()));
+		vector backPos = m_Group.GetCenterOfMass();
+		if (m_sStageCase == "STAGE_DESTINATION_PATROL")
+			backPos = m_vPatrolB;
+
+		AIWaypoint back = AIWaypoint.Cast(SpawnAt(WP_MOVE, backPos));
 		AIWaypointCycle cycle = AIWaypointCycle.Cast(SpawnAt(WP_CYCLE, m_Group.GetCenterOfMass()));
 		if (!back || !cycle)
 		{
@@ -1527,7 +1587,37 @@ class SKMT_Runner
 
 		sourceUtility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 		float nowMs = GetGame().GetWorld().GetWorldTime();
-		m_bSharePrepared = sourceUtility.SKM_GetState().GetStage() == SKM_EAlertStage.ENGAGED && SKM_FightSites.HasAny(nowMs) && WatchedSquadListens(nowMs);
+		m_bSharePrepared = sourceUtility.SKM_GetState().GetStage() == SKM_EAlertStage.ENGAGED && FightWasRecordedAt(sourceUtility, nowMs) && WatchedSquadListens(nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! その分隊の今の位置に、その陣営の戦闘の場所が、記録されているか。記録が1つでもあるか、では見ない。
+	//! 別の分隊の記録があるだけでは、この分隊の「撃たれた」が、伝える処理まで届いたことにならない
+	protected bool FightWasRecordedAt(notnull SCR_AIGroupUtilityComponent sourceUtility, float nowMs)
+	{
+		vector pos;
+		if (!sourceUtility.m_Owner || !SKM_AlertEvents.GetSquadPos(sourceUtility, pos))
+			return false;
+
+		Faction faction = sourceUtility.m_Owner.GetFaction();
+		if (!faction)
+			return false;
+
+		array<SKM_FightSite> sites = {};
+		SKM_FightSites.FindNear(faction, pos, 5, nowMs, sites);
+		return !sites.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ケースが出した命令のウェイポイントが、今、見ている分隊に入っているか
+	protected bool ShareWpIsOnSquad()
+	{
+		if (!m_Group || !m_ShareWp)
+			return false;
+
+		array<AIWaypoint> current = {};
+		m_Group.GetWaypoints(current);
+		return current.Contains(m_ShareWp);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1575,6 +1665,35 @@ class SKMT_Runner
 		{
 			if (Received(SKM_EAlertReason.SHOUT_HEARD))
 				return "the shout of an enemy squad raised the stage";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_DESTINATION_PATROL")
+		{
+			if (!m_bPatrolReachedA || !m_bPatrolReachedB)
+				return "the patrol did not reach both points";
+
+			int headings;
+			int nears;
+			foreach (string change : history)
+			{
+				if (change.EndsWith(":HEADING_TO_FIGHT"))
+					headings++;
+
+				if (change.EndsWith(":NEAR_FIGHT"))
+					nears++;
+			}
+
+			// 最初の1回は、上がる。その後、記録も命令も変わっていないので、点に着いても、離れても、上がり直してはいけない
+			if (headings + nears == 0 || !HistoryHas(history, ">CALM:DECAY"))
+				return "the squad was not raised once and then calmed down";
+
+			if (headings > 1 || nears > 1)
+				return "the patrol was raised again although neither the fight record nor the order changed";
+
+			if (direct || Received(SKM_EAlertReason.ENEMY_FOUND) || Received(SKM_EAlertReason.SHOUT_HEARD))
+				return "something other than the destination raised the stage";
 
 			return string.Empty;
 		}
@@ -1633,6 +1752,9 @@ class SKMT_Runner
 
 			return string.Empty;
 		}
+
+		if (!m_bShareWpKept)
+			return "the order to the other destination did not stay on the squad";
 
 		if (!history.IsEmpty() || Received(SKM_EAlertReason.HEADING_TO_FIGHT) || Received(SKM_EAlertReason.NEAR_FIGHT))
 			return "the stage rose although the destination is away from the fight";

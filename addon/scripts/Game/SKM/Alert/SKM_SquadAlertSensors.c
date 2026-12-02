@@ -3,6 +3,16 @@
 //! 段階が時間で下がらないように、数秒おきに、本体の値を読み直す。
 //! 目的地が、味方の戦っている場所かも、ここで見る。目的地で戦闘が始まるのは、命令の後のこともあるので、通知では拾えない。
 //! 撃たれたことは、ここでは読まない。至近弾と被弾は、起きるたびに、通知で届く (SKM_AlertEvents.OnShotAt)
+//! 戦闘の場所と、ウェイポイントの組に、この分隊が、もう反応したかの記録
+class SKM_FightReaction
+{
+	SKM_FightSite m_Site;
+	AIWaypoint m_Waypoint;
+	// 反応したときの、戦闘の場所の記録の時刻。記録が、これより新しくなったら、もう一度、反応する
+	float m_fHeadingMs = -1;
+	float m_fNearMs = -1;
+}
+
 class SKM_SquadAlertSensors
 {
 	// 本体が、分隊の知覚を更新する周期と同じ。段階は、それより細かく見ても、変わらない
@@ -14,14 +24,13 @@ class SKM_SquadAlertSensors
 
 	protected float m_fNextUpdateMs;
 	protected bool m_bRegistered;
-	// 戦闘の場所と、目的地の組のうち、この分隊が、もう反応したもの。記録が新しくなったときと、別のウェイポイントが
-	// 戦闘の場所に当たったとき (命令し直されたとき) にだけ、きっかけを出す。
+	// 戦闘の場所と、ウェイポイントの組ごとに、この分隊が、もう反応したかを覚える。きっかけを出すのは、記録が新しくなったときと、
+	// まだ反応していない組が現れたとき (命令し直されたとき、別の戦闘の場所に近づいたとき) だけ。
 	// 記録がある間じゅう、きっかけを出し続けると、戦闘に加わった分隊自身が、戦闘が終わった後も、記録が消えるまで
-	// (10分)、段階を下げられなくなる
-	protected float m_fHeadingReactedMs = -1;
-	protected AIWaypoint m_HeadingReactedWp;
-	protected float m_fNearReactedMs = -1;
-	protected AIWaypoint m_NearReactedWp;
+	// (10分)、段階を下げられなくなる。
+	// 組ごとに覚えるのは、巡回の分隊のため。いちばん新しい1組だけを覚えると、着いたウェイポイントを外すたびに、選ばれる組が
+	// 入れ替わり、記録も命令も変わっていないのに、きっかけを出し直す
+	protected ref array<ref SKM_FightReaction> m_aReactions = {};
 
 	//------------------------------------------------------------------------------------------------
 	//! 本体が、分隊の行動を選び直すたびに呼ぶ (1秒に数回)。数秒おきに間引いて、段階を更新する
@@ -60,8 +69,14 @@ class SKM_SquadAlertSensors
 	protected void CheckFightDestination(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
 	{
 		// 戦闘が起きていない間 (ほとんどの時間) は、ウェイポイントを読まずに戻る
-		if (!utility.m_Owner || !SKM_FightSites.HasAny(nowMs) || !utility.IsMilitary())
+		if (!utility.m_Owner || !utility.IsMilitary())
 			return;
+
+		if (!SKM_FightSites.HasAny(nowMs))
+		{
+			m_aReactions.Clear();
+			return;
+		}
 
 		Faction faction = utility.m_Owner.GetFaction();
 		if (!faction)
@@ -75,12 +90,8 @@ class SKM_SquadAlertSensors
 		vector pos;
 		bool hasPos = SKM_AlertEvents.GetSquadPos(utility, pos);
 
-		// 目的地に当たる戦闘の場所のうち、いちばん新しいもの。近づいたかは、それとは別に、分隊の近くにあるもののうち、
-		// いちばん新しいもので見る。目的地の周りに、戦闘の場所が複数あると、いちばん新しいものが、分隊の近くのものとは限らない
-		SKM_FightSite heading;
-		AIWaypoint headingWp;
-		SKM_FightSite near;
-		AIWaypoint nearWp;
+		bool heading;
+		bool near;
 		array<SKM_FightSite> sites = {};
 		foreach (AIWaypoint wp : waypoints)
 		{
@@ -92,35 +103,56 @@ class SKM_SquadAlertSensors
 			SKM_FightSites.FindNear(faction, wp.GetOrigin(), SKM_AlertTuning.s_fFightAreaM, nowMs, sites);
 			foreach (SKM_FightSite site : sites)
 			{
-				if (!heading || site.m_fLastMs > heading.m_fLastMs)
+				SKM_FightReaction reaction = GetReaction(site, wp);
+				if (site.m_fLastMs > reaction.m_fHeadingMs)
 				{
-					heading = site;
-					headingWp = wp;
+					reaction.m_fHeadingMs = site.m_fLastMs;
+					heading = true;
 				}
 
-				if (!hasPos || vector.DistanceXZ(pos, site.m_vPos) > SKM_AlertTuning.s_fFightAreaM)
-					continue;
-
-				if (!near || site.m_fLastMs > near.m_fLastMs)
+				// 近づいたかは、その戦闘の場所と、分隊の距離で見る。目的地の周りに、戦闘の場所が複数あるときも、それぞれに反応する
+				if (hasPos && site.m_fLastMs > reaction.m_fNearMs && vector.DistanceXZ(pos, site.m_vPos) <= SKM_AlertTuning.s_fFightAreaM)
 				{
-					near = site;
-					nearWp = wp;
+					reaction.m_fNearMs = site.m_fLastMs;
+					near = true;
 				}
 			}
 		}
 
-		if (heading && (heading.m_fLastMs > m_fHeadingReactedMs || headingWp != m_HeadingReactedWp))
-		{
-			m_fHeadingReactedMs = heading.m_fLastMs;
-			m_HeadingReactedWp = headingWp;
+		ForgetGoneReactions();
+		if (heading)
 			utility.SKM_Stimulate(SKM_EAlertStage.WARY, SKM_EAlertReason.HEADING_TO_FIGHT);
+
+		if (near)
+			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.NEAR_FIGHT);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! その組の記録。なければ、まだ反応していない記録を作って返す
+	protected SKM_FightReaction GetReaction(notnull SKM_FightSite site, notnull AIWaypoint wp)
+	{
+		foreach (SKM_FightReaction known : m_aReactions)
+		{
+			if (known.m_Site == site && known.m_Waypoint == wp)
+				return known;
 		}
 
-		if (near && (near.m_fLastMs > m_fNearReactedMs || nearWp != m_NearReactedWp))
+		SKM_FightReaction added = new SKM_FightReaction();
+		added.m_Site = site;
+		added.m_Waypoint = wp;
+		m_aReactions.Insert(added);
+		return added;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 戦闘の場所の記録か、ウェイポイントが消えた組を、忘れる
+	protected void ForgetGoneReactions()
+	{
+		for (int i = m_aReactions.Count() - 1; i >= 0; i--)
 		{
-			m_fNearReactedMs = near.m_fLastMs;
-			m_NearReactedWp = nearWp;
-			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.NEAR_FIGHT);
+			SKM_FightReaction reaction = m_aReactions[i];
+			if (!reaction.m_Site || !reaction.m_Waypoint)
+				m_aReactions.Remove(i);
 		}
 	}
 

@@ -10,7 +10,8 @@ class SKM_FightSite
 //! 書くのは、交戦した分隊の位置で、敵の位置ではない。味方が知っていてよいのは、「あの分隊が、あそこで戦っている」まで
 class SKM_FightSites
 {
-	// これより近い報告は、同じ場所として、時刻だけを更新する。戦闘の間、分隊が少し動くたびに、記録が増えないようにする
+	// これより近い報告は、同じ戦闘として、1つの記録にまとめる。戦闘の間、分隊が少し動くたびに、記録が増えないようにする。
+	// 位置は、新しい報告のものに置き換える。最初の位置のままにすると、動きながら戦う分隊の、今いる場所からずれていく
 	protected static const float MERGE_M = 100;
 
 	protected static ref array<ref SKM_FightSite> s_aSites;
@@ -26,6 +27,7 @@ class SKM_FightSites
 		{
 			if (site.m_Faction == faction && vector.DistanceXZ(site.m_vPos, pos) <= MERGE_M)
 			{
+				site.m_vPos = pos;
 				site.m_fLastMs = nowMs;
 				return;
 			}
@@ -52,7 +54,9 @@ class SKM_FightSites
 			if (!site.m_Faction || vector.DistanceXZ(site.m_vPos, pos) > radiusM)
 				continue;
 
-			if (site.m_Faction != faction && !site.m_Faction.IsFactionFriendly(faction))
+			// 味方かどうかは、記録を読む側の陣営から見て決める。本体は、片方向だけの友好関係を作れる
+			// (SCR_FactionManager.SetFactionFriendlyOneWay。1.9.0.37、2026-12-03 に、本体のスクリプトで確かめた)
+			if (site.m_Faction != faction && !faction.IsFactionFriendly(site.m_Faction))
 				continue;
 
 			outSites.Insert(site);
@@ -86,7 +90,7 @@ class SKM_FightSites
 		{
 			SKM_FightSite site = s_aSites[i];
 			// 時刻が今より先の記録は、ミッションをやり直す前のもの (時刻は、ミッションごとに 0 から数え直される)
-			if (nowMs - site.m_fLastMs > SKM_AlertTuning.s_iFightSiteKeepMs || site.m_fLastMs > nowMs)
+			if (nowMs - site.m_fLastMs >= SKM_AlertTuning.s_iFightSiteKeepMs || site.m_fLastMs > nowMs)
 				s_aSites.Remove(i);
 		}
 	}
