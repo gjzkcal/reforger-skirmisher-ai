@@ -1,0 +1,25 @@
+//! 兵士ごとの、声の出し手。敵に位置を知られていない分隊の兵士には、声を出させない
+modded class SCR_AICommsHandler
+{
+	//------------------------------------------------------------------------------------------------
+	// 本体は、声を出す前に、これを2回見る。出す側が、声の依頼を作る前に (引数なし)、そして、送る直前に (依頼つき)。
+	// 真を返すと、本体は、その声を「省いてよい」と見て、依頼を作らないか、送らずに「済んだ」とする。
+	// Behavior Tree は、声が済んだものとして先へ進むので、AI の行動は止まらない (1.9.0.37、2026-12-03 に、本体のスクリプトで確かめた)。
+	// SetMuted は使わない。依頼を「失敗」にするので、声を待っている Behavior Tree のノードが、失敗するおそれがある。
+	// 被弾と死亡の声は、別の経路 (SCR_CommunicationSoundComponent) で、ここを通らない。撃たれた時点で、位置は知られているので、止めない
+	override bool CanBypass(SCR_AITalkRequest request = null)
+	{
+		if (super.CanBypass(request))
+			return true;
+
+		return SKM_Voice.ShouldSilence(m_Agent);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体が、声を、実際に送るときに通る。声を出した回数を、分隊ごとに数える
+	override protected void TransmitRequest(SCR_AITalkRequest rq)
+	{
+		super.TransmitRequest(rq);
+		SKM_Voice.OnSpoken(m_Agent);
+	}
+}

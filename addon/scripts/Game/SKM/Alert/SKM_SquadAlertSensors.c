@@ -59,8 +59,64 @@ class SKM_SquadAlertSensors
 		if (IsAttacking(utility))
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING);
 
+		UpdateExposure(utility, state, nowMs);
+
 		// 下げるほうは、どの分隊でも進める
 		state.Update(nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃ち続けている間は、露呈を保ち、解ける条件を満たしたら、解く
+	protected void UpdateExposure(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadState state, float nowMs)
+	{
+		if (!utility.IsMilitary())
+			return;
+
+		if (MayFire(utility))
+		{
+			foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
+			{
+				SCR_ChimeraAIAgent agent = GetActiveAgent(info);
+				if (agent && IsFiringAction(agent.m_UtilityComponent.GetCurrentAction()))
+					SKM_Exposure.OnFiring(utility, agent, nowMs);
+			}
+		}
+
+		if (!state.IsExposed())
+			return;
+
+		// 露呈した位置から離れたら、解ける。撃たれた場所に留まっている間は、解けない
+		vector pos;
+		if (SKM_AlertEvents.GetSquadPos(utility, pos) && vector.DistanceXZ(pos, state.GetExposedPos()) > SKM_AlertTuning.s_fUnexposeMoveM)
+		{
+			state.Unexpose(SKM_EExposeReason.MOVED);
+			return;
+		}
+
+		// 留まっていても、遮蔽物に隠れたまま、きっかけのない時間が続いたら、解ける
+		if (nowMs - state.GetExposedMs() >= SKM_AlertTuning.s_iUnexposeCoverMs && MostAreInCover(utility))
+			state.Unexpose(SKM_EExposeReason.COVERED);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 行動を選び直している兵士の、半分より多くが、遮蔽物に着いているか。1人も行動を選び直していなければ、偽
+	protected bool MostAreInCover(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		int active;
+		int covered;
+		foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
+		{
+			SCR_ChimeraAIAgent agent = GetActiveAgent(info);
+			if (!agent)
+				continue;
+
+			active++;
+			SCR_AICombatMoveState moveState = agent.m_UtilityComponent.m_CombatMoveState;
+			if (moveState && moveState.m_bInCover)
+				covered++;
+		}
+
+		return active > 0 && covered * 2 > active;
 	}
 
 	//------------------------------------------------------------------------------------------------
