@@ -16,6 +16,9 @@ enum SKM_EAlertReason
 	ENEMY_FOUND,	//!< 敵を見つけた
 	SHOT_AT,	//!< 撃たれた (至近弾、近くへの着弾、敵からの被弾)
 	FIRING,		//!< 撃ち始めた
+	SHOUT_HEARD,	//!< 近くの味方の分隊が撃たれて、叫んだ
+	HEADING_TO_FIGHT,	//!< 味方が戦っている場所が、目的地になっている
+	NEAR_FIGHT,	//!< 味方が戦っている場所へ向かっていて、そこに近づいた
 	DECAY		//!< 時間がたって、1段下がった
 }
 
@@ -30,6 +33,15 @@ class SKM_AlertTuning
 	static int s_iEngagedHoldMs = 60000;
 	static int s_iContactNearHoldMs = 180000;
 	static int s_iWaryHoldMs = 600000;
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃たれた分隊の叫び声が、味方の分隊に届く距離。分隊長どうしの距離で測る
+	static float s_fShoutRangeM = 100;
+	//! 戦闘の場所の広さ。目的地が、記録した戦闘の場所からこの距離の中なら「戦闘中の場所が目的地」(警戒)、
+	//! 分隊自身がこの距離の中に入ったら「近づいた」(接敵間近)。記録するのは、味方が交戦した位置で、敵は、その先にいる
+	static float s_fFightAreaM = 300;
+	//! 戦闘の場所の記録を、最後に交戦が確かめられてから、残す時間
+	static int s_iFightSiteKeepMs = 600000;
 
 	//------------------------------------------------------------------------------------------------
 	static int GetHoldMs(SKM_EAlertStage stage)
@@ -62,6 +74,31 @@ class SKM_SquadState
 	// 届いたきっかけの理由を、ビットで持つ。今の段階以下のきっかけは、段階を変えないので、移り変わりの記録には残らない。
 	// 届くはずのないきっかけが届いていないかを、テストが見分けるのに使う
 	protected int m_iReceivedReasons;
+	// 味方に伝える処理 (叫び声、戦闘の場所の記録) を、次に行ってよい時刻。撃ち合いの間、きっかけは1秒に何度も届くので、間引く
+	protected float m_fNextShoutMs;
+	protected float m_fNextFightReportMs;
+
+	//------------------------------------------------------------------------------------------------
+	//! 今、叫んでよいか。よければ、次に叫べる時刻を、intervalMs だけ先に進める
+	bool TakeShoutSlot(float nowMs, float intervalMs)
+	{
+		if (nowMs < m_fNextShoutMs)
+			return false;
+
+		m_fNextShoutMs = nowMs + intervalMs;
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 今、戦闘の場所を記録してよいか。よければ、次に記録できる時刻を、intervalMs だけ先に進める
+	bool TakeFightReportSlot(float nowMs, float intervalMs)
+	{
+		if (nowMs < m_fNextFightReportMs)
+			return false;
+
+		m_fNextFightReportMs = nowMs + intervalMs;
+		return true;
+	}
 
 	//------------------------------------------------------------------------------------------------
 	//! その理由のきっかけが、段階を変えたかどうかに関わらず、一度でも届いたか

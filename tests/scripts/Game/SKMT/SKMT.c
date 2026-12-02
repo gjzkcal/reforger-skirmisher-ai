@@ -36,6 +36,12 @@ class SKMT_Runner
 	static const int STAGE_DECAY_SLACK_MS = 4000;
 	// STAGE_KEEP で、きっかけを与え続ける時間
 	static const int STAGE_KEEP_UNTIL_S = 20;
+	// 味方に伝わるケースで、別の分隊を交戦にする時点。見ている分隊が、分隊の一覧に入るのを、待ってから
+	static const int SHARE_AT_S = 10;
+	static const float SHOUT_NEAR_M = 60;
+	static const float SHOUT_FAR_M = 150;
+	// 戦闘の場所の広さ (300 m) の、少し外。見ている分隊が、歩いて、その中に入るのを見る
+	static const float FIGHT_DISTANCE_M = 360;
 
 	static const float MOVE_DISTANCE_M = 60;
 	static const float MOVE_MIN_M = 15;
@@ -68,6 +74,8 @@ class SKMT_Runner
 	protected ref array<string> m_aStageHistory = {};
 	protected ref array<float> m_aStageTimesMs = {};
 	protected ref array<SKM_EAlertReason> m_aStageReceived = {};
+	protected bool m_bSharePrepared;
+	protected vector m_vShareTarget;
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -186,6 +194,8 @@ class SKMT_Runner
 		DeleteSoldiers(m_ThirdGroup);
 		m_ThirdGroup = null;
 		RestoreHoldTimes();
+		// 戦闘の場所の記録は、分隊が消えても残る。残すと、後のケースの分隊が、目的地の近くの記録に反応する
+		SKM_FightSites.Clear();
 
 		foreach (IEntity e : m_aSpawned)
 		{
@@ -987,6 +997,7 @@ class SKMT_Runner
 		m_aStageTimesMs.Clear();
 		m_bStageWentAboveWary = false;
 		m_aStageReceived.Clear();
+		m_bSharePrepared = false;
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, GetSite()));
 		if (!m_Group)
 		{
@@ -1018,8 +1029,27 @@ class SKMT_Runner
 
 		vector origin = m_Group.GetCenterOfMass();
 		m_iStageLimitS = 90;
-		if (m_sStageCase == "STAGE_DECAY")
+		if (m_sStageCase == "STAGE_DECAY" || m_sStageCase == "STAGE_DECAY_AT_FIGHT")
 		{
+			if (m_sStageCase == "STAGE_DECAY_AT_FIGHT")
+			{
+				// 自分が戦った場所の近くに、目的地を持つ分隊。交戦すると、自分の位置が、戦闘の場所として記録され、
+				// 目的地が、その中に入る。それでも、記録が残っている間じゅう上がり続けずに、ふつうに下がることを見る。
+				// 目的地は、ケースの間に着かない距離にする。着くと、ウェイポイントがなくなり、何も見たことにならない
+				vector farPos;
+				AIWaypoint farWp;
+				if (FindLandPoint(origin, 200, farPos))
+					farWp = AIWaypoint.Cast(SpawnAt(WP_MOVE, farPos));
+
+				if (!farWp)
+				{
+					Fail("no waypoint");
+					return;
+				}
+
+				m_Group.AddWaypoint(farWp);
+			}
+
 			// 本番の値 (1分〜10分) では、待てない。保つ時間を縮めて、1段ずつ下がることと、順番を見る
 			SaveHoldTimes();
 			SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
@@ -1071,6 +1101,74 @@ class SKMT_Runner
 			if (!SpawnDistantFight(origin, 150))
 				return;
 		}
+		else if (m_sStageCase == "STAGE_SHOUT" || m_sStageCase == "STAGE_SHOUT_FAR")
+		{
+			// 味方の分隊を、声の届く距離 (100 m) の中と外に出す。WatchStage が、少し後に、その分隊に「撃たれた」を与える。
+			// 弾は飛ばさない。銃声や至近弾が届くと、叫び声だけを見たことにならない
+			float distance = SHOUT_NEAR_M;
+			if (m_sStageCase == "STAGE_SHOUT_FAR")
+				distance = SHOUT_FAR_M;
+
+			vector shouterPos;
+			if (FindLandPoint(origin, distance, shouterPos))
+				m_ThirdGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, shouterPos));
+
+			if (!m_ThirdGroup)
+			{
+				Fail("no place for the shouting squad");
+				return;
+			}
+
+			m_iStageLimitS = 20;
+		}
+		else if (m_sStageCase == "STAGE_SHOUT_ENEMY")
+		{
+			// 敵の分隊を、声の届く距離の中に出して、「撃たれた」を与える。敵の叫び声では、上がらないことを見る。
+			// 双方に撃たせない。敵の姿を見て、接敵間近に上がるのは、構わない
+			utility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+			vector enemyPos;
+			if (FindLandPoint(origin, SHOUT_NEAR_M, enemyPos))
+				m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
+
+			SCR_AIGroupUtilityComponent enemyUtility = GetUtility(m_EnemyGroup);
+			if (!enemyUtility)
+			{
+				Fail("no enemy group");
+				return;
+			}
+
+			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+			m_iStageLimitS = 20;
+		}
+		else if (m_sStageCase == "STAGE_DESTINATION" || m_sStageCase == "STAGE_DESTINATION_OTHER")
+		{
+			// 離れた所に、味方の分隊を出す。WatchStage が、少し後に、その分隊に「撃たれた」を与えて、戦闘の場所を記録させ、
+			// 見ている分隊に、移動を命じる。行き先は、戦闘の場所か、反対の側の、戦闘と関係のない場所
+			vector fightPos;
+			if (FindLandPoint(origin, FIGHT_DISTANCE_M, fightPos))
+				m_ThirdGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, fightPos));
+
+			if (!m_ThirdGroup)
+			{
+				Fail("no place for the fighting squad");
+				return;
+			}
+
+			m_vShareTarget = fightPos;
+			m_iStageLimitS = 150;
+			if (m_sStageCase == "STAGE_DESTINATION_OTHER")
+			{
+				m_vShareTarget = origin - (fightPos - origin);
+				m_vShareTarget[1] = GetGame().GetWorld().GetSurfaceY(m_vShareTarget[0], m_vShareTarget[2]);
+				if (m_vShareTarget[1] <= 1)
+				{
+					Fail("no place for the other destination");
+					return;
+				}
+
+				m_iStageLimitS = 40;
+			}
+		}
 		else
 		{
 			Fail("unknown case");
@@ -1095,7 +1193,10 @@ class SKMT_Runner
 		// 敵の兵士は、分隊を出してから少し後に出そろうので、毎回かける
 		KeepAwake(m_EnemyGroup);
 		KeepAwake(m_ThirdGroup);
-		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup && m_sStageCase != "STAGE_GUNSHOT_FAR" && m_sStageCase != "STAGE_GUNSHOT_NEAR")
+		if (m_iWatchedS == SHARE_AT_S && IsShareCase())
+			PrepareShare();
+
+		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup && m_sStageCase != "STAGE_GUNSHOT_FAR" && m_sStageCase != "STAGE_GUNSHOT_NEAR" && !IsShareCase())
 		{
 			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Group.GetCenterOfMass()));
 			if (wp)
@@ -1117,7 +1218,8 @@ class SKMT_Runner
 		state.GetHistory(m_aStageHistory, m_aStageTimesMs);
 		RememberReceived(state);
 		// 撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく。期待した記録が出たら、そこで終える
-		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING";
+		// 目的地のケースは、歩く時間がばらつくので、同じく、期待した記録が出たら終える
+		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING" || m_sStageCase == "STAGE_DESTINATION";
 		bool done = m_iWatchedS >= m_iStageLimitS;
 		if (fightCase && !m_aStageHistory.IsEmpty() && JudgeStage(m_aStageHistory, m_aStageTimesMs).IsEmpty())
 			done = true;
@@ -1164,6 +1266,9 @@ class SKMT_Runner
 	//! 段階の記録を、ケースの期待と比べる。合っていれば空、違えば、その理由を返す
 	protected string JudgeStage(notnull array<string> history, notnull array<float> timesMs)
 	{
+		if (IsShareCase())
+			return JudgeShare(history);
+
 		if (history.IsEmpty())
 			return "the stage never changed";
 
@@ -1187,9 +1292,13 @@ class SKMT_Runner
 			return string.Empty;
 		}
 
-		if (m_sStageCase == "STAGE_DECAY")
+		if (m_sStageCase == "STAGE_DECAY" || m_sStageCase == "STAGE_DECAY_AT_FIGHT")
 		{
-			array<string> expected = {"CALM>ENGAGED:SHOT_AT", "ENGAGED>CONTACT_NEAR:DECAY", "CONTACT_NEAR>WARY:DECAY", "WARY>CALM:DECAY"};
+			// 準備が効いたかを見る。目的地が、戦闘の場所に当たっていなければ、ふつうの STAGE_DECAY と同じで、何も足していない
+			if (m_sStageCase == "STAGE_DECAY_AT_FIGHT" && !(Received(SKM_EAlertReason.HEADING_TO_FIGHT) && Received(SKM_EAlertReason.NEAR_FIGHT)))
+				return "the destination was not seen as a fight site";
+
+			array<string> expected ={"CALM>ENGAGED:SHOT_AT", "ENGAGED>CONTACT_NEAR:DECAY", "CONTACT_NEAR>WARY:DECAY", "WARY>CALM:DECAY"};
 			if (history.Count() != expected.Count())
 				return "expected four changes";
 
@@ -1268,11 +1377,99 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 別の分隊から伝わるきっかけ (叫び声、戦闘の場所) を見るケースか
+	protected bool IsShareCase()
+	{
+		return m_sStageCase.StartsWith("STAGE_SHOUT") || m_sStageCase.StartsWith("STAGE_DESTINATION");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 別の分隊に「撃たれた」を与える。目的地のケースでは、続けて、見ている分隊に移動を命じる
+	protected void PrepareShare()
+	{
+		SCR_AIGroup source = m_ThirdGroup;
+		if (m_sStageCase == "STAGE_SHOUT_ENEMY")
+			source = m_EnemyGroup;
+
+		SCR_AIGroupUtilityComponent sourceUtility = GetUtility(source);
+		if (!sourceUtility)
+			return;
+
+		sourceUtility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+		// 準備が効いたかを、読んで確かめる。上がっていなければ、伝わらなくても、何も見たことにならない
+		m_bSharePrepared = sourceUtility.SKM_GetState().GetStage() == SKM_EAlertStage.ENGAGED;
+		if (!m_sStageCase.StartsWith("STAGE_DESTINATION"))
+			return;
+
+		AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_vShareTarget));
+		if (wp)
+			m_Group.AddWaypoint(wp);
+		else
+			m_bSharePrepared = false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected string JudgeShare(notnull array<string> history)
+	{
+		if (!m_bSharePrepared)
+			return "the other squad was not made engaged, or the order was not given";
+
+		// 弾も、銃声も、飛ばしていない。届いていたら、別のきっかけで上がっても、見分けられない
+		bool direct = Received(SKM_EAlertReason.GUNSHOT_FAR) || Received(SKM_EAlertReason.GUNSHOT_NEAR) || Received(SKM_EAlertReason.SHOT_AT) || Received(SKM_EAlertReason.FIRING);
+
+		if (m_sStageCase == "STAGE_SHOUT")
+		{
+			if (history.IsEmpty() || history[0] != "CALM>CONTACT_NEAR:SHOUT_HEARD")
+				return "the shout did not raise the stage";
+
+			if (direct || Received(SKM_EAlertReason.ENEMY_FOUND))
+				return "something other than the shout reached the squad";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_SHOUT_FAR")
+		{
+			if (!history.IsEmpty() || Received(SKM_EAlertReason.SHOUT_HEARD))
+				return "the shout reached a squad out of range";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_SHOUT_ENEMY")
+		{
+			if (Received(SKM_EAlertReason.SHOUT_HEARD))
+				return "the shout of an enemy squad raised the stage";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_DESTINATION")
+		{
+			if (history.IsEmpty() || history[0] != "CALM>WARY:HEADING_TO_FIGHT")
+				return "the squad did not become wary when ordered to the fight";
+
+			if (!HistoryHas(history, "WARY>CONTACT_NEAR:NEAR_FIGHT"))
+				return "the stage did not rise when the squad came near the fight";
+
+			if (direct || Received(SKM_EAlertReason.ENEMY_FOUND) || Received(SKM_EAlertReason.SHOUT_HEARD))
+				return "something other than the destination raised the stage";
+
+			return string.Empty;
+		}
+
+		if (!history.IsEmpty() || Received(SKM_EAlertReason.HEADING_TO_FIGHT) || Received(SKM_EAlertReason.NEAR_FIGHT))
+			return "the stage rose although the destination is away from the fight";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 届いてはいけないきっかけは、移り変わりの記録では見ない。今の段階以下のきっかけは、段階を変えないので、記録に残らない。
 	// 分隊が全滅すると、状態ごと消えるので、見るたびに、こちらに写しておく
 	protected void RememberReceived(notnull SKM_SquadState state)
 	{
-		array<SKM_EAlertReason> reasons = {SKM_EAlertReason.GUNSHOT_FAR, SKM_EAlertReason.GUNSHOT_NEAR, SKM_EAlertReason.ENEMY_FOUND, SKM_EAlertReason.SHOT_AT, SKM_EAlertReason.FIRING};
+		array<SKM_EAlertReason> reasons = {SKM_EAlertReason.GUNSHOT_FAR, SKM_EAlertReason.GUNSHOT_NEAR, SKM_EAlertReason.ENEMY_FOUND, SKM_EAlertReason.SHOT_AT, SKM_EAlertReason.FIRING, SKM_EAlertReason.SHOUT_HEARD, SKM_EAlertReason.HEADING_TO_FIGHT, SKM_EAlertReason.NEAR_FIGHT};
 		foreach (SKM_EAlertReason reason : reasons)
 		{
 			if (state.HasReceived(reason) && !m_aStageReceived.Contains(reason))

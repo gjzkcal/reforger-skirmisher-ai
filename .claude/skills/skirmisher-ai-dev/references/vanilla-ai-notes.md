@@ -27,6 +27,11 @@
 - 銃声で先に知った相手は、後で姿を見ても、「新しい敵」の通知 (`OnEnemyDetectedFiltered`) が出ない [確認]
 - 分隊の知覚の更新は、約2秒おきで、軍事の陣営の分隊でだけ動く。分隊長の兵士がいない間は、動かない [確認]。銃声と至近弾が伝わる経路は、知覚の更新とは別で、軍事の陣営でない分隊にも伝わる。その場合、本体は、撃ったのが敵かどうかを見ないので、味方の射撃でも伝わる [確認。流して確かめてはいない]
 - 兵士が攻撃の行動を選んでから、撃ち始めるまでの待ちは、新しく敵を狙うときだけで、脅威と距離で決まる。長くて2秒余り (`SCR_AIAttackBehavior.InitWaitTime`) [確認]
+- AI の声は、兵士ごとの `SCR_AICommsHandler` を通る。出す側が `CanBypass()` を見て、偽なら `SCR_AITalkRequest` を作り、`AddRequest` に渡す。実際に送る直前に通るのは `TransmitRequest` (protected)。声の種類は `ECommunicationType` [確認。2026-12-02]
+- 「撃たれた」の声 (`REPORT_UNDER_FIRE`) は、兵士が、撃たれたことへの反応の行動 (`SCR_AIObserveThreatSystemBehavior`、`SCR_AIObserveUnknownFireBehavior`) を選んだときに、20% の確率でだけ出る。`CanBypass()` は、兵士の LOD が 0 でないとき、分隊に1人しかいないとき (声の種類による) に真になり、声は出ない。プレイヤーが近くにいない戦闘では、AI は、ほぼ声を出さない [確認。2026-12-02。流して確かめてはいない]
+- 被弾と死亡の声は、別の経路 (`SCR_CommunicationSoundComponent` の `SoundEventHit`、`SoundEventDeath`) で、`SCR_AICommsHandler` を通らない [確認。2026-12-02]
+- AI だけの分隊を列挙する仕組みは、本体のスクリプトに見つからなかった。`SCR_GroupsManagerComponent` が持つのは、プレイヤーが入れる分隊だけ。`AIWorld.GetAIAgents` は、兵士を返す [確認。2026-12-02。エンジン側は見ていない]
+- 分隊にウェイポイントが足されると、`SCR_AIGroup.OnWaypointAdded(AIWaypoint wp)` が呼ばれる (`GetOnWaypointAdded()` で購読もできる)。`AddWaypoint` 自体は `proto` で、書き換えられない。分隊のウェイポイントは `GetWaypoints(out array<AIWaypoint>)`、目的地は `wp.GetOrigin()` で取れる [確認。2026-12-02。`GetWaypoints` と `GetOrigin` は、専用サーバーで動かして確かめた]
 - 撃つ行動は、1つのクラスではない。見えている敵を撃つ `SCR_AIAttackBehavior`、敵のいそうな場所を撃つ制圧射撃の `SCR_AISuppressBehavior` (それを継ぐ `SCR_AISuppressGroupClusterBehavior`)、手りゅう弾の `SCR_AIThrowGrenadeToBehavior` は、どれも `SCR_AIBehaviorBase` を直接継いでいて、互いに継いでいない。「撃っているか」を行動の型で読むときは、1つだけ見ると、ほかを落とす [確認。2026-12-02]
 - 撃ち方が「撃つな」(`HOLD_FIRE`) の分隊でも、兵士は、攻撃の行動 (`SCR_AIAttackBehavior`) を選ぶ。選ぶだけで、撃たない (2026-12-02、専用サーバーで実測。双方を「撃つな」にして近づけると、攻撃の行動は選ばれたが、誰も倒れなかった)
 - AI が発砲した瞬間を伝える仕組みは、スクリプトには、見つからなかった。至近弾は、兵士ごとに `SCR_AIThreatSystem.ThreatProjectileFlyby` が呼ばれる (敵の弾だけ)。近くへの着弾は、`ThreatBulletImpact` が呼ばれる (味方の弾でも)。どちらも、兵士ごとの制圧の値 (`GetSuppressionMeasure`) に入る。この値は、兵士が行動を選び直すたび (0.5〜2秒おき) に、まとめて減り、休止している兵士では減らない。外から数秒おきに読んで、撃たれたかどうかを見分けるのには、向かない (2026-12-02 に、2通りの読み方を試して、どちらも誤った)。1発で 0.1 上がり、1秒に 10% ずつ減る (0.1 が 0.01 を下回るまで、20秒以上かかる) [確認]。爆発でも上がる。本体は、味方の爆発を除くが、誰が起こしたか分からない爆発は、除かない [確認]
