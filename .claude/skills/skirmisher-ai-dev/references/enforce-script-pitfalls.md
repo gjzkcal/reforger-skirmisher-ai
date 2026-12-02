@@ -56,7 +56,7 @@ modded class SCR_AIGroupUtilityComponent
 - 足すメンバーやメソッドの名前には、`SKM_` を入れる。他の Mod と名前が重なると、コンパイルが通らなくなるため
 - `proto` の付いたメソッドは、エンジン側の実装で、書き換えられない
 - `const` の値は、書き換えられない。値を変えたいときは、その値を使っているメソッドのほうを `override` する
-- 未確認: `private` のメソッドとメンバーに、書き換えた側から触れられるか。触れられない前提で設計し、必要になったら、コンパイルして確かめる
+- `private` のメンバーにも、書き換えた側から触れられる。`SCR_AIThreatSystem` の `private SCR_ChimeraAIAgent m_Agent` を、`modded class` の中から読めた (1.9.0.37、2026-12-02 に、コンパイルして、動かして確かめた)。`private` のメソッドの `override` は、試していない
 
 ### 設定から作られるクラスは、書き換えない
 

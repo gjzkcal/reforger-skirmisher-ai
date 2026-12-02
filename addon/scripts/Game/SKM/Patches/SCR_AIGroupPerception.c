@@ -15,7 +15,6 @@ modded class SCR_AIGroupPerception
 	override void AddOrUpdateGunshot(notnull IEntity shooter, vector worldPos, Faction faction, float timestamp, bool endangering)
 	{
 		super.AddOrUpdateGunshot(shooter, worldPos, faction, timestamp, endangering);
-		if (m_Utility)
-			m_Utility.SKM_OnGunshot(worldPos, endangering);
+		SKM_AlertEvents.OnGunshot(m_Utility, worldPos, endangering);
 	}
 }

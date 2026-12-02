@@ -1,25 +1,26 @@
-//! 分隊の、今も続いている状況を読んで、警戒の段階を保つ。分隊ごとに1つ持つ。
-//! 本体の通知は、状況が始まったときに1回しか来ない (敵を見つけた、など)。状況が続いている間、段階が時間で下がらないように、
-//! 数秒おきに、本体の値を読み直す
+//! 分隊の、今も続いている状況を読んで、警戒の段階を保ち、時間による下がり方を進める。分隊ごとに1つ持つ。
+//! 本体の通知は、状況が始まったときに1回しか来ない (敵を見つけた、攻撃の行動を選んだ)。状況が続いている間、
+//! 段階が時間で下がらないように、数秒おきに、本体の値を読み直す。
+//! 撃たれたことは、ここでは読まない。至近弾と被弾は、起きるたびに、通知で届く (SKM_AlertEvents.OnShotAt)
 class SKM_SquadAlertSensors
 {
+	// 本体が、分隊の知覚を更新する周期と同じ。段階は、それより細かく見ても、変わらない
+	protected static const float UPDATE_INTERVAL_MS = 2000;
 	// 敵の情報が、これより新しければ、「今も見えている」と見る。本体の、知覚の更新の周期 (約2秒) の2回分より、長くしてある
 	protected static const float ENEMY_SEEN_RECENT_S = 6;
-	// NOTE: 分隊の兵士の制圧の値の合計が、「何も起きなければ、ここまで減っているはず」の値より、これ以上大きければ、その間に撃たれた、と見る。
-	// 本体は、至近弾と、近くへの着弾の1発ごとに 0.1 を足し、1秒に 10% ずつ減らす (SCR_AIThreatSystem.Update。1.9.0.37、2026-12-02 に読んで確かめた)。
-	// 値そのものの大きさでは見ない。1発分の 0.1 が、0.01 を下回るまでに 20秒以上かかり、撃たれなくなった後も、撃たれていると読んでしまう。
-	// 前に読んだ値そのものとも比べない。撃たれ続けて値が高いと、減る分が、増える分を打ち消して、増えたように見えなくなる
-	protected static const float SUPPRESSION_RISE_MIN = 0.02;
-	// 本体の、制圧の値の減り方 (1秒あたりの割合)
-	protected static const float SUPPRESSION_DROP_PER_S = 0.1;
 
-	protected float m_fLastSuppression;
-	protected float m_fLastSuppressionMs;
+	protected float m_fNextUpdateMs;
 
 	//------------------------------------------------------------------------------------------------
-	//! 続いている状況を読んで、段階に伝える
-	void Update(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadState state, float nowMs)
+	//! 本体が、分隊の行動を選び直すたびに呼ぶ (1秒に数回)。数秒おきに間引いて、段階を更新する
+	void Tick(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
 	{
+		if (nowMs < m_fNextUpdateMs || !Replication.IsServer())
+			return;
+
+		m_fNextUpdateMs = nowMs + UPDATE_INTERVAL_MS;
+		SKM_SquadState state = utility.SKM_GetState();
+
 		// 敵が見えている間は、接敵間近より下げない
 		if (SeesEnemy(utility))
 			state.Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.ENEMY_FOUND, nowMs);
@@ -28,9 +29,7 @@ class SKM_SquadAlertSensors
 		if (IsAttacking(utility))
 			state.Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING, nowMs);
 
-		// 至近弾は、兵士ごとにしか伝わらない。分隊長でない兵士が撃たれた場合も拾うために、兵士の制圧の値を読む
-		if (WasSuppressedSinceLastUpdate(utility, nowMs))
-			state.Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT, nowMs);
+		state.Update(nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -70,31 +69,6 @@ class SKM_SquadAlertSensors
 		}
 
 		return false;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! 前に読んだときから今までに、分隊の兵士の誰かが、至近弾や、近くへの着弾を受けたか
-	protected bool WasSuppressedSinceLastUpdate(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
-	{
-		float total;
-		foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
-		{
-			if (!info)
-				continue;
-
-			SCR_AIThreatSystem threat = info.GetThreatSystem();
-			if (threat)
-				total += threat.GetSuppressionMeasure();
-		}
-
-		// 前に読んでから、何も起きていなければ、合計は、この値まで減っている。兵士が倒れた場合は、それより小さくなる。
-		// これより大きいのは、その間に、誰かの値が足されたときだけ
-		float elapsedS = (nowMs - m_fLastSuppressionMs) / 1000;
-		float expected = m_fLastSuppression * Math.Pow(1 - SUPPRESSION_DROP_PER_S, elapsedS);
-		bool rose = total - expected >= SUPPRESSION_RISE_MIN;
-		m_fLastSuppression = total;
-		m_fLastSuppressionMs = nowMs;
-		return rose;
 	}
 
 	//------------------------------------------------------------------------------------------------

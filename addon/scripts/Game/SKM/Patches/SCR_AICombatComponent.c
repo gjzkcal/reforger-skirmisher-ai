@@ -11,7 +11,7 @@ modded class SCR_AICombatComponent
 
 		// 味方の誤射や、自分たちの手りゅう弾では、段階を上げない。敵と出会ったことには、ならないため
 		if (SKM_IsFromEnemy(damageContext))
-			SCR_AIGroupUtilityComponent.SKM_OnShotAt(GetAiAgent());
+			SKM_AlertEvents.OnShotAt(GetAiAgent());
 
 		// 屋根や装甲のない車両では、車体に当たらずに、乗っている兵士だけが撃たれることがある。
 		// 分隊が戦闘の行動を選んでいない間の被弾も記録するために、兵士が生きている間ずっと働く、この場所で見る
