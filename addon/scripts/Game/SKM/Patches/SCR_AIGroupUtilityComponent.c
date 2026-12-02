@@ -2,6 +2,7 @@
 modded class SCR_AIGroupUtilityComponent
 {
 	protected ref SKM_SquadState m_SKM_State;
+	protected ref SKM_SquadAlertSensors m_SKM_Sensors;
 
 	//------------------------------------------------------------------------------------------------
 	//! この分隊の状態。最初に呼ばれたときに作る
@@ -10,6 +11,48 @@ modded class SCR_AIGroupUtilityComponent
 		if (!m_SKM_State)
 			m_SKM_State = new SKM_SquadState();
 
+		// 分隊のエンティティが決まる前に、状態が作られることがある。ログの名前は、決まってから付ける
+		if (m_Owner && !m_SKM_State.HasLabel())
+			m_SKM_State.SetLabel(m_Owner.ToString());
+
 		return m_SKM_State;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 段階を上げるきっかけを、この分隊に伝える
+	void SKM_Stimulate(SKM_EAlertStage stage, SKM_EAlertReason reason)
+	{
+		// 軍事の陣営でない分隊 (民間人など) は、段階を上げない。本体は、その分隊では、銃声や至近弾が敵のものかを見ないので、
+		// 味方の射撃でも、きっかけが届く。敵の一覧も更新しないので、敵を見つけた、というきっかけは届かない
+		if (!IsMilitary())
+			return;
+
+		SKM_GetState().Stimulate(stage, reason, GetGame().GetWorld().GetWorldTime());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体が、分隊の行動を選び直すたびに呼ぶ (1秒に数回)。段階の更新を、ここに乗せる。
+	// 本体の、知覚を更新する処理の中に入れないのは、そちらが、軍事の陣営でない分隊や、敵のまとまりを知らない分隊では、
+	// 動かないため。段階は、敵を知らない間にも、時間で下げる必要がある。
+	// 段階の上げ下げは、設定の切り替えに関わらず、常に行う。段階そのものは、AI の動きを変えない。
+	// 動きを変えるのは、段階を読む側の機能で、設定は、そちらが見る
+	override SCR_AIActionBase EvaluateActivity(out bool restartActivity)
+	{
+		SCR_AIActionBase activity = super.EvaluateActivity(restartActivity);
+
+		if (!m_SKM_Sensors)
+			m_SKM_Sensors = new SKM_SquadAlertSensors();
+
+		m_SKM_Sensors.Tick(this, GetGame().GetWorld().GetWorldTime());
+		return activity;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体が、分隊の知らなかった敵を、新しく知ったときに呼ぶ。姿を見た敵のほか、音で気づいた敵でも呼ばれる。
+	// 銃声で先に知っていた相手では、呼ばれない (その場合は、銃声の側で段階を上げている)
+	override void OnEnemyDetectedFiltered(SCR_AIGroup group, SCR_AITargetInfo target, AIAgent reporter)
+	{
+		super.OnEnemyDetectedFiltered(group, target, reporter);
+		SKM_AlertEvents.OnEnemyFound(this);
 	}
 }

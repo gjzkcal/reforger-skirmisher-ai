@@ -7,12 +7,81 @@ enum SKM_EAlertStage
 	ENGAGED = 3		//!< 交戦
 }
 
+//! 段階が変わった理由。ログと、テストの判定に使う
+enum SKM_EAlertReason
+{
+	NONE = 0,
+	GUNSHOT_FAR,	//!< 遠くの銃声を聞いた
+	GUNSHOT_NEAR,	//!< 近くの銃声を聞いた
+	ENEMY_FOUND,	//!< 敵を見つけた
+	SHOT_AT,	//!< 撃たれた (至近弾、近くへの着弾、敵からの被弾)
+	FIRING,		//!< 撃ち始めた
+	DECAY		//!< 時間がたって、1段下がった
+}
+
+//! 段階の上げ下げに使う、調整する値。遊んで確かめながら変える
+class SKM_AlertTuning
+{
+	//! これより近い銃声は「近く」(接敵間近)、遠い銃声は「遠く」(警戒)。本体が銃声を伝えるのは、500 m まで
+	static float s_fNearGunshotM = 200;
+
+	// その段階を保つ時間。この間、同じ段階以上のきっかけがなければ、1段下がる。
+	// 平時まで戻るのは、相当長い時間がたってから、という仕様に合わせて、下の段階ほど長くしている
+	static int s_iEngagedHoldMs = 60000;
+	static int s_iContactNearHoldMs = 180000;
+	static int s_iWaryHoldMs = 600000;
+
+	//------------------------------------------------------------------------------------------------
+	static int GetHoldMs(SKM_EAlertStage stage)
+	{
+		if (stage == SKM_EAlertStage.ENGAGED)
+			return s_iEngagedHoldMs;
+
+		if (stage == SKM_EAlertStage.CONTACT_NEAR)
+			return s_iContactNearHoldMs;
+
+		return s_iWaryHoldMs;
+	}
+}
+
 //! 分隊ごとに1つ持つ、この Mod の状態
 class SKM_SquadState
 {
+	protected static const int HISTORY_MAX = 16;
+
 	protected SKM_EAlertStage m_eStage = SKM_EAlertStage.CALM;
 	// 段階とは別の軸。待ち伏せ中の分隊は、接敵間近でも露呈していない
 	protected bool m_bExposed;
+	// 今の段階を保つ時間を、数え始めた時刻。今の段階以上のきっかけがあるたびに、数え直す。
+	// 今の段階より低いきっかけ (交戦の間に聞いた、遠くの銃声など) では、数え直さない
+	protected float m_fHoldSinceMs;
+	protected SKM_EAlertReason m_eLastReason;
+	protected ref array<string> m_aHistory = {};
+	protected ref array<float> m_aHistoryMs = {};
+	protected string m_sLabel;
+	// 届いたきっかけの理由を、ビットで持つ。今の段階以下のきっかけは、段階を変えないので、移り変わりの記録には残らない。
+	// 届くはずのないきっかけが届いていないかを、テストが見分けるのに使う
+	protected int m_iReceivedReasons;
+
+	//------------------------------------------------------------------------------------------------
+	//! その理由のきっかけが、段階を変えたかどうかに関わらず、一度でも届いたか
+	bool HasReceived(SKM_EAlertReason reason)
+	{
+		return (m_iReceivedReasons & (1 << reason)) != 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ログで、分隊を見分けるための名前が、付いているか
+	bool HasLabel()
+	{
+		return !m_sLabel.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void SetLabel(string label)
+	{
+		m_sLabel = label;
+	}
 
 	//------------------------------------------------------------------------------------------------
 	SKM_EAlertStage GetStage()
@@ -25,5 +94,66 @@ class SKM_SquadState
 	bool IsExposed()
 	{
 		return m_bExposed;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 最後に段階が変わった理由
+	SKM_EAlertReason GetLastReason()
+	{
+		return m_eLastReason;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 段階の移り変わりの記録 (古い順。"CALM>WARY:GUNSHOT_FAR" の形) と、それぞれが起きた時刻。新しいものから HISTORY_MAX 件だけ残す
+	void GetHistory(notnull array<string> outHistory, array<float> outTimesMs = null)
+	{
+		outHistory.Copy(m_aHistory);
+		if (outTimesMs)
+			outTimesMs.Copy(m_aHistoryMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! きっかけを伝える。今の段階より高ければ、その段階に上げる。今の段階と同じなら、保つ時間を数え直す
+	void Stimulate(SKM_EAlertStage stage, SKM_EAlertReason reason, float nowMs)
+	{
+		m_iReceivedReasons |= 1 << reason;
+		if (stage <= SKM_EAlertStage.CALM || stage < m_eStage)
+			return;
+
+		m_fHoldSinceMs = nowMs;
+		if (stage > m_eStage)
+			SetStage(stage, reason, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 時間による下がり方を進める。分隊ごとに、数秒おきに呼ぶ
+	void Update(float nowMs)
+	{
+		if (m_eStage == SKM_EAlertStage.CALM)
+			return;
+
+		if (nowMs - m_fHoldSinceMs < SKM_AlertTuning.GetHoldMs(m_eStage))
+			return;
+
+		// 下がった先の段階も、そこから数え直して、保つ時間だけ留まる。一気に平時まで落とさない
+		m_fHoldSinceMs = nowMs;
+		SetStage(m_eStage - 1, SKM_EAlertReason.DECAY, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void SetStage(SKM_EAlertStage stage, SKM_EAlertReason reason, float nowMs)
+	{
+		string entry = string.Format("%1>%2:%3", typename.EnumToString(SKM_EAlertStage, m_eStage), typename.EnumToString(SKM_EAlertStage, stage), typename.EnumToString(SKM_EAlertReason, reason));
+		m_eStage = stage;
+		m_eLastReason = reason;
+		m_aHistory.Insert(entry);
+		m_aHistoryMs.Insert(nowMs);
+		if (m_aHistory.Count() > HISTORY_MAX)
+		{
+			m_aHistory.RemoveOrdered(0);
+			m_aHistoryMs.RemoveOrdered(0);
+		}
+
+		SKM_Log.Line(string.Format("STAGE,%1,squad=%2", entry, m_sLabel));
 	}
 }

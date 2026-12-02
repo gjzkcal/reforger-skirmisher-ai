@@ -30,6 +30,12 @@ class SKMT_Runner
 	static const int ENEMY_MOVE_AT_S = 10;
 	static const int CONTACT_STEP_S = 5;
 	static const int FIRE_WATCH_S = 40;
+	// 段階を保つ時間を、テストの間だけ、この値に縮める
+	static const int STAGE_TEST_HOLD_MS = 6000;
+	// 保つ時間を過ぎてから、下がるまでに許す遅れ。段階の更新は2秒おきなので、その分と、呼び出しの時刻のずれの分
+	static const int STAGE_DECAY_SLACK_MS = 4000;
+	// STAGE_KEEP で、きっかけを与え続ける時間
+	static const int STAGE_KEEP_UNTIL_S = 20;
 
 	static const float MOVE_DISTANCE_M = 60;
 	static const float MOVE_MIN_M = 15;
@@ -54,6 +60,14 @@ class SKMT_Runner
 	protected bool m_bOrderGetOut;
 	protected bool m_bImmobile;
 	protected bool m_bDriverWounded;
+	protected SCR_AIGroup m_ThirdGroup;
+	protected string m_sStageCase;
+	protected int m_iStageLimitS;
+	protected bool m_bStageWentAboveWary;
+	protected ref array<int> m_aSavedHoldMs = {};
+	protected ref array<string> m_aStageHistory = {};
+	protected ref array<float> m_aStageTimesMs = {};
+	protected ref array<SKM_EAlertReason> m_aStageReceived = {};
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -112,6 +126,8 @@ class SKMT_Runner
 			CaseState();
 		else if (name == "MOVE")
 			CaseMove();
+		else if (name.StartsWith("STAGE_"))
+			CaseStage(name);
 		else if (name == "VEHICLE_UNARMED")
 			CaseVehicle(VEHICLE_UNARMED);
 		else if (name == "VEHICLE_ARMED")
@@ -167,6 +183,9 @@ class SKMT_Runner
 	{
 		DeleteSoldiers(m_Group);
 		DeleteSoldiers(m_EnemyGroup);
+		DeleteSoldiers(m_ThirdGroup);
+		m_ThirdGroup = null;
+		RestoreHoldTimes();
 
 		foreach (IEntity e : m_aSpawned)
 		{
@@ -955,6 +974,405 @@ class SKMT_Runner
 		}
 
 		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 分隊の警戒の段階。分隊を1つ出し、ケースごとの状況を作って、段階の移り変わりの記録を、期待と比べる。
+	// 記録には、上がった理由が入っている。段階の値だけを見ると、別の理由で上がっても、見分けられない
+	protected void CaseStage(string name)
+	{
+		m_sStageCase = name;
+		m_iWatchedS = 0;
+		m_aStageHistory.Clear();
+		m_aStageTimesMs.Clear();
+		m_bStageWentAboveWary = false;
+		m_aStageReceived.Clear();
+		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, GetSite()));
+		if (!m_Group)
+		{
+			Fail("no group");
+			return;
+		}
+
+		GetGame().GetCallqueue().CallLater(StartStage, 6000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void StartStage()
+	{
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
+		if (!utility)
+		{
+			Fail("no utility component");
+			return;
+		}
+
+		KeepAwake(m_Group);
+		array<string> history = {};
+		utility.SKM_GetState().GetHistory(history);
+		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.CALM || !history.IsEmpty())
+		{
+			Fail("the squad did not start calm");
+			return;
+		}
+
+		vector origin = m_Group.GetCenterOfMass();
+		m_iStageLimitS = 90;
+		if (m_sStageCase == "STAGE_DECAY")
+		{
+			// 本番の値 (1分〜10分) では、待てない。保つ時間を縮めて、1段ずつ下がることと、順番を見る
+			SaveHoldTimes();
+			SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
+			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+			m_iStageLimitS = 30;
+		}
+		else if (m_sStageCase == "STAGE_KEEP")
+		{
+			// 同じ段階のきっかけが続く間は、下がらないことを見る。WatchStage が、STAGE_KEEP_UNTIL_S まで、5秒おきに、きっかけを与え続ける
+			SaveHoldTimes();
+			SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
+			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+			m_iStageLimitS = 35;
+		}
+		else if (m_sStageCase == "STAGE_ENEMY_FOUND")
+		{
+			// 双方に撃たせない。敵を見つけたことだけで、上がるのを見る
+			utility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+			if (!SpawnApproachingEnemy(origin, true))
+				return;
+		}
+		else if (m_sStageCase == "STAGE_FIRING")
+		{
+			// 敵にだけ、撃たせない。撃たれずに、自分から撃ち始めるのを見る
+			if (!SpawnApproachingEnemy(origin, true))
+				return;
+		}
+		else if (m_sStageCase == "STAGE_SHOT_AT")
+		{
+			// こちらにだけ、撃たせない。撃ち始めずに、撃たれるのを見る
+			utility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+			if (!SpawnApproachingEnemy(origin, false))
+				return;
+		}
+		else if (m_sStageCase == "STAGE_GUNSHOT_FAR")
+		{
+			// 見ている分隊には、撃たせない。銃声で知った相手を、自分から撃ち始めると、銃声だけを見たことにならない
+			utility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+			if (!SpawnDistantFight(origin, 350))
+				return;
+		}
+		else if (m_sStageCase == "STAGE_GUNSHOT_NEAR")
+		{
+			utility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+			if (!SpawnDistantFight(origin, 150))
+				return;
+		}
+		else
+		{
+			Fail("unknown case");
+			return;
+		}
+
+		GetGame().GetCallqueue().CallLater(WatchStage, CONTACT_STEP_S * 1000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void WatchStage()
+	{
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
+		if (!utility)
+		{
+			// 全員が倒れると、分隊が消える。撃たれるケースでは、起きうる。最後に読んだ記録で、判定する
+			EndStage();
+			return;
+		}
+
+		m_iWatchedS += CONTACT_STEP_S;
+		// 敵の兵士は、分隊を出してから少し後に出そろうので、毎回かける
+		KeepAwake(m_EnemyGroup);
+		KeepAwake(m_ThirdGroup);
+		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup && m_sStageCase != "STAGE_GUNSHOT_FAR" && m_sStageCase != "STAGE_GUNSHOT_NEAR")
+		{
+			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Group.GetCenterOfMass()));
+			if (wp)
+				m_EnemyGroup.AddWaypoint(wp);
+		}
+
+		if (m_sStageCase == "STAGE_KEEP" && m_iWatchedS <= STAGE_KEEP_UNTIL_S)
+			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+
+		SKM_SquadState state = utility.SKM_GetState();
+		if (state.GetStage() > SKM_EAlertStage.WARY)
+			m_bStageWentAboveWary = true;
+
+		int enemies;
+		if (m_EnemyGroup)
+			enemies = m_EnemyGroup.GetAgentsCount();
+
+		SKMT_Log.Line(string.Format("STAGEWATCH,t=%1,stage=%2,reason=%3,agents=%4,enemies=%5", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, state.GetStage()), typename.EnumToString(SKM_EAlertReason, state.GetLastReason()), m_Group.GetAgentsCount(), enemies));
+		state.GetHistory(m_aStageHistory, m_aStageTimesMs);
+		RememberReceived(state);
+		// 撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく。期待した記録が出たら、そこで終える
+		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING";
+		bool done = m_iWatchedS >= m_iStageLimitS;
+		if (fightCase && !m_aStageHistory.IsEmpty() && JudgeStage(m_aStageHistory, m_aStageTimesMs).IsEmpty())
+			done = true;
+
+		if (!done)
+		{
+			GetGame().GetCallqueue().CallLater(WatchStage, CONTACT_STEP_S * 1000);
+			return;
+		}
+
+		EndStage();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void EndStage()
+	{
+		string joined;
+		foreach (int i, string entry : m_aStageHistory)
+		{
+			if (i > 0)
+				joined += "|";
+
+			joined += entry;
+		}
+
+		string received;
+		foreach (int r, SKM_EAlertReason reason : m_aStageReceived)
+		{
+			if (r > 0)
+				received += "|";
+
+			received += typename.EnumToString(SKM_EAlertReason, reason);
+		}
+
+		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2,received=%3,endedAt=%4", m_sStageCase, joined, received, m_iWatchedS));
+		string problem = JudgeStage(m_aStageHistory, m_aStageTimesMs);
+		if (problem.IsEmpty())
+			Finish();
+		else
+			Fail(problem);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 段階の記録を、ケースの期待と比べる。合っていれば空、違えば、その理由を返す
+	protected string JudgeStage(notnull array<string> history, notnull array<float> timesMs)
+	{
+		if (history.IsEmpty())
+			return "the stage never changed";
+
+		if (m_sStageCase == "STAGE_KEEP")
+		{
+			if (history[0] != "CALM>ENGAGED:SHOT_AT")
+				return "the squad did not start engaged";
+
+			if (history.Count() < 2 || history[1] != "ENGAGED>CONTACT_NEAR:DECAY")
+				return "the stage did not go down after the stimuli stopped";
+
+			// 最後のきっかけは、始めてから STAGE_KEEP_UNTIL_S 秒後。そこから、保つ時間がたつまでは、下がってはいけない。
+			// 呼び出しの時刻のずれの分だけ、少し緩めてある
+			float minMs = STAGE_KEEP_UNTIL_S * 1000 + STAGE_TEST_HOLD_MS - 500;
+			if (timesMs[1] - timesMs[0] < minMs)
+				return "the stage went down while it was being stimulated";
+
+			if (timesMs[1] - timesMs[0] > minMs + STAGE_DECAY_SLACK_MS)
+				return "the stage stayed up too long after the stimuli stopped";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_DECAY")
+		{
+			array<string> expected = {"CALM>ENGAGED:SHOT_AT", "ENGAGED>CONTACT_NEAR:DECAY", "CONTACT_NEAR>WARY:DECAY", "WARY>CALM:DECAY"};
+			if (history.Count() != expected.Count())
+				return "expected four changes";
+
+			foreach (int i, string entry : expected)
+			{
+				if (history[i] != entry)
+					return "unexpected change: " + history[i];
+			}
+
+			// 並びだけでなく、間隔も見る。保つ時間を待たずに下がる、1回で何段も下がる、という誤りは、並びには出ない
+			for (int k = 1; k < timesMs.Count(); k++)
+			{
+				if (timesMs[k] - timesMs[k - 1] < STAGE_TEST_HOLD_MS)
+					return "the stage went down before the hold time passed";
+
+				if (timesMs[k] - timesMs[k - 1] > STAGE_TEST_HOLD_MS + STAGE_DECAY_SLACK_MS)
+					return "the stage stayed up too long after the hold time passed";
+			}
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_ENEMY_FOUND")
+		{
+			if (history[0] != "CALM>CONTACT_NEAR:ENEMY_FOUND")
+				return "the first change is not ENEMY_FOUND";
+
+			if (HistoryHas(history, ">ENGAGED:"))
+				return "the squad became engaged although nobody may fire";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_FIRING")
+		{
+			if (Received(SKM_EAlertReason.SHOT_AT))
+				return "the squad was shot at although the enemy holds fire";
+
+			if (!HistoryHas(history, ">ENGAGED:FIRING"))
+				return "the squad did not become engaged by firing";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_SHOT_AT")
+		{
+			if (Received(SKM_EAlertReason.FIRING))
+				return "the squad fired although it holds fire";
+
+			if (!HistoryHas(history, ">ENGAGED:SHOT_AT"))
+				return "the squad did not become engaged by being shot at";
+
+			return string.Empty;
+		}
+
+		if (m_sStageCase == "STAGE_GUNSHOT_FAR")
+		{
+			if (history[0] != "CALM>WARY:GUNSHOT_FAR")
+				return "the first change is not GUNSHOT_FAR";
+
+			// 遠くの銃声だけなら、警戒より上がらない。上がったなら、敵が見えたか、弾が届いていて、遠くの銃声を見たことにならない
+			if (m_bStageWentAboveWary || history.Count() != 1)
+				return "the stage went above wary";
+
+			return string.Empty;
+		}
+
+		if (history[0] != "CALM>CONTACT_NEAR:GUNSHOT_NEAR")
+			return "the first change is not GUNSHOT_NEAR";
+
+		// 銃声のほかに、弾や、敵の姿が届いていたら、近くの銃声だけを見たことにならない
+		if (Received(SKM_EAlertReason.SHOT_AT) || Received(SKM_EAlertReason.ENEMY_FOUND) || Received(SKM_EAlertReason.FIRING))
+			return "something other than gunshots reached the squad";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 届いてはいけないきっかけは、移り変わりの記録では見ない。今の段階以下のきっかけは、段階を変えないので、記録に残らない。
+	// 分隊が全滅すると、状態ごと消えるので、見るたびに、こちらに写しておく
+	protected void RememberReceived(notnull SKM_SquadState state)
+	{
+		array<SKM_EAlertReason> reasons = {SKM_EAlertReason.GUNSHOT_FAR, SKM_EAlertReason.GUNSHOT_NEAR, SKM_EAlertReason.ENEMY_FOUND, SKM_EAlertReason.SHOT_AT, SKM_EAlertReason.FIRING};
+		foreach (SKM_EAlertReason reason : reasons)
+		{
+			if (state.HasReceived(reason) && !m_aStageReceived.Contains(reason))
+				m_aStageReceived.Insert(reason);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool Received(SKM_EAlertReason reason)
+	{
+		return m_aStageReceived.Contains(reason);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool HistoryHas(notnull array<string> history, string part)
+	{
+		foreach (string entry : history)
+		{
+			if (entry.Contains(part))
+				return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SCR_AIGroupUtilityComponent GetUtility(SCR_AIGroup group)
+	{
+		if (!group)
+			return null;
+
+		return SCR_AIGroupUtilityComponent.Cast(group.FindComponent(SCR_AIGroupUtilityComponent));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 離れた所に敵の分隊を出す。WatchStage が、少し後に、こちらへ歩かせる。失敗したら、ケースを失敗で終えて false を返す
+	protected bool SpawnApproachingEnemy(vector origin, bool holdFire)
+	{
+		vector enemyPos;
+		if (FindLandPoint(origin, CONTACT_DISTANCE_M, enemyPos))
+			m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
+
+		SCR_AIGroupUtilityComponent enemyUtility = GetUtility(m_EnemyGroup);
+		if (!enemyUtility)
+		{
+			Fail("no enemy group");
+			return false;
+		}
+
+		if (holdFire)
+			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 離れた所で、敵の分隊と、味方の別の分隊に、撃ち合いをさせる。見ている分隊には、銃声だけが届く。
+	//! 味方の分隊を、敵より遠い側に置く。敵の弾が、見ている分隊とは逆の向きに飛ぶようにするため
+	protected bool SpawnDistantFight(vector origin, float distance)
+	{
+		array<vector> dirs = {Vector(0.8, 0, 0.6), Vector(-0.8, 0, -0.6), Vector(-0.6, 0, 0.8), Vector(0.6, 0, -0.8)};
+		foreach (vector dir : dirs)
+		{
+			vector enemyPos = origin + dir * distance;
+			vector friendPos = origin + dir * (distance + 40);
+			enemyPos[1] = GetGame().GetWorld().GetSurfaceY(enemyPos[0], enemyPos[2]);
+			friendPos[1] = GetGame().GetWorld().GetSurfaceY(friendPos[0], friendPos[2]);
+			if (enemyPos[1] <= 1 || friendPos[1] <= 1)
+				continue;
+
+			m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
+			m_ThirdGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, friendPos));
+			break;
+		}
+
+		if (!m_EnemyGroup || !m_ThirdGroup)
+		{
+			Fail("no place for the distant fight");
+			return false;
+		}
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void SaveHoldTimes()
+	{
+		m_aSavedHoldMs = {SKM_AlertTuning.s_iEngagedHoldMs, SKM_AlertTuning.s_iContactNearHoldMs, SKM_AlertTuning.s_iWaryHoldMs};
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void RestoreHoldTimes()
+	{
+		if (m_aSavedHoldMs.Count() != 3)
+			return;
+
+		SKM_AlertTuning.s_iEngagedHoldMs = m_aSavedHoldMs[0];
+		SKM_AlertTuning.s_iContactNearHoldMs = m_aSavedHoldMs[1];
+		SKM_AlertTuning.s_iWaryHoldMs = m_aSavedHoldMs[2];
+		m_aSavedHoldMs.Clear();
 	}
 
 	//------------------------------------------------------------------------------------------------

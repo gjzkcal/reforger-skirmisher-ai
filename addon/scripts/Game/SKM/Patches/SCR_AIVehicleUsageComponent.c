@@ -56,7 +56,7 @@ modded class SCR_AIVehicleUsageComponent
 	//------------------------------------------------------------------------------------------------
 	protected void SKM_OnVehicleDamage(BaseDamageContext damageContext)
 	{
-		if (SKM_VehicleCrewHold.IsFromWeapon(damageContext.damageType))
+		if (SKM_VehicleCrewHold.IsFromWeapon(damageContext.damageType) && !SKM_VehicleCrewHold.IsFromFriend(damageContext, GetOwner()))
 			SKM_SetShot();
 	}
 }
