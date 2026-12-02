@@ -66,6 +66,27 @@ class SKM_VehicleCrewHold
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! ダメージを与えた相手が、分かっていて、受けた側の味方か。
+	//! 降りて撃ち始めた味方の弾が、後ろの車両に当たることがある。それを「撃たれた」と数えると、敵が撃っていないのに、乗組員が降りる
+	//! (2026-12-02 に、専用サーバーで起きた)。相手が分からないダメージ (地雷など) は、味方からとは見ない
+	static bool IsFromFriend(BaseDamageContext damageContext, IEntity victim)
+	{
+		if (!victim || !damageContext.instigator)
+			return false;
+
+		IEntity instigator = damageContext.instigator.GetInstigatorEntity();
+		if (!instigator)
+			return false;
+
+		Faction victimFaction = SCR_AIFactionHandling.GetEntityFaction(victim);
+		Faction instigatorFaction = SCR_AIFactionHandling.GetEntityFaction(instigator);
+		if (!victimFaction || !instigatorFaction)
+			return false;
+
+		return victimFaction == instigatorFaction || victimFaction.IsFactionFriendly(instigatorFaction);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 車両に乗っている兵士が撃たれたことを、車両の記録に残す。兵士がどの分隊かは、問わない
 	static void MarkShot(IEntity vehicleEntity)
 	{

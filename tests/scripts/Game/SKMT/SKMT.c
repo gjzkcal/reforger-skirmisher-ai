@@ -30,6 +30,10 @@ class SKMT_Runner
 	static const int ENEMY_MOVE_AT_S = 10;
 	static const int CONTACT_STEP_S = 5;
 	static const int FIRE_WATCH_S = 40;
+	// 段階を保つ時間を、テストの間だけ、この値に縮める
+	static const int STAGE_TEST_HOLD_MS = 6000;
+	// STAGE_KEEP で、きっかけを与え続ける時間
+	static const int STAGE_KEEP_UNTIL_S = 20;
 
 	static const float MOVE_DISTANCE_M = 60;
 	static const float MOVE_MIN_M = 15;
@@ -59,6 +63,8 @@ class SKMT_Runner
 	protected int m_iStageLimitS;
 	protected bool m_bStageWentAboveWary;
 	protected ref array<int> m_aSavedHoldMs = {};
+	protected ref array<string> m_aStageHistory = {};
+	protected ref array<float> m_aStageTimesMs = {};
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -974,6 +980,8 @@ class SKMT_Runner
 	{
 		m_sStageCase = name;
 		m_iWatchedS = 0;
+		m_aStageHistory.Clear();
+		m_aStageTimesMs.Clear();
 		m_bStageWentAboveWary = false;
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, GetSite()));
 		if (!m_Group)
@@ -1010,11 +1018,21 @@ class SKMT_Runner
 		{
 			// 本番の値 (1分〜10分) では、待てない。保つ時間を縮めて、1段ずつ下がることと、順番を見る
 			SaveHoldTimes();
-			SKM_AlertTuning.s_iEngagedHoldMs = 6000;
-			SKM_AlertTuning.s_iContactNearHoldMs = 6000;
-			SKM_AlertTuning.s_iWaryHoldMs = 6000;
+			SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 			m_iStageLimitS = 30;
+		}
+		else if (m_sStageCase == "STAGE_KEEP")
+		{
+			// 同じ段階のきっかけが続く間は、下がらないことを見る。WatchStage が、STAGE_KEEP_UNTIL_S まで、5秒おきに、きっかけを与え続ける
+			SaveHoldTimes();
+			SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
+			SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
+			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+			m_iStageLimitS = 35;
 		}
 		else if (m_sStageCase == "STAGE_ENEMY_FOUND")
 		{
@@ -1038,11 +1056,14 @@ class SKMT_Runner
 		}
 		else if (m_sStageCase == "STAGE_GUNSHOT_FAR")
 		{
+			// 見ている分隊には、撃たせない。銃声で知った相手を、自分から撃ち始めると、銃声だけを見たことにならない
+			utility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 			if (!SpawnDistantFight(origin, 350))
 				return;
 		}
 		else if (m_sStageCase == "STAGE_GUNSHOT_NEAR")
 		{
+			utility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 			if (!SpawnDistantFight(origin, 150))
 				return;
 		}
@@ -1061,8 +1082,8 @@ class SKMT_Runner
 		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		if (!utility)
 		{
-			// 全員が倒れると、分隊が消える。撃たれるケースでは、起きうる。そこまでの記録は、取り出せない
-			Fail("the squad is gone before the stage could be read");
+			// 全員が倒れると、分隊が消える。撃たれるケースでは、起きうる。最後に読んだ記録で、判定する
+			EndStage();
 			return;
 		}
 
@@ -1077,6 +1098,9 @@ class SKMT_Runner
 				m_EnemyGroup.AddWaypoint(wp);
 		}
 
+		if (m_sStageCase == "STAGE_KEEP" && m_iWatchedS <= STAGE_KEEP_UNTIL_S)
+			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+
 		SKM_SquadState state = utility.SKM_GetState();
 		if (state.GetStage() > SKM_EAlertStage.WARY)
 			m_bStageWentAboveWary = true;
@@ -1086,16 +1110,27 @@ class SKMT_Runner
 			enemies = m_EnemyGroup.GetAgentsCount();
 
 		SKMT_Log.Line(string.Format("STAGEWATCH,t=%1,stage=%2,reason=%3,agents=%4,enemies=%5", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, state.GetStage()), typename.EnumToString(SKM_EAlertReason, state.GetLastReason()), m_Group.GetAgentsCount(), enemies));
-		if (m_iWatchedS < m_iStageLimitS)
+		state.GetHistory(m_aStageHistory, m_aStageTimesMs);
+		// 撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく。期待した記録が出たら、そこで終える
+		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING";
+		bool done = m_iWatchedS >= m_iStageLimitS;
+		if (fightCase && !m_aStageHistory.IsEmpty() && JudgeStage(m_aStageHistory, m_aStageTimesMs).IsEmpty())
+			done = true;
+
+		if (!done)
 		{
 			GetGame().GetCallqueue().CallLater(WatchStage, CONTACT_STEP_S * 1000);
 			return;
 		}
 
-		array<string> history = {};
-		state.GetHistory(history);
+		EndStage();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void EndStage()
+	{
 		string joined;
-		foreach (int i, string entry : history)
+		foreach (int i, string entry : m_aStageHistory)
 		{
 			if (i > 0)
 				joined += "|";
@@ -1103,8 +1138,8 @@ class SKMT_Runner
 			joined += entry;
 		}
 
-		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2", m_sStageCase, joined));
-		string problem = JudgeStage(history);
+		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2,endedAt=%3", m_sStageCase, joined, m_iWatchedS));
+		string problem = JudgeStage(m_aStageHistory, m_aStageTimesMs);
 		if (problem.IsEmpty())
 			Finish();
 		else
@@ -1113,10 +1148,27 @@ class SKMT_Runner
 
 	//------------------------------------------------------------------------------------------------
 	//! 段階の記録を、ケースの期待と比べる。合っていれば空、違えば、その理由を返す
-	protected string JudgeStage(notnull array<string> history)
+	protected string JudgeStage(notnull array<string> history, notnull array<float> timesMs)
 	{
 		if (history.IsEmpty())
 			return "the stage never changed";
+
+		if (m_sStageCase == "STAGE_KEEP")
+		{
+			if (history[0] != "CALM>ENGAGED:SHOT_AT")
+				return "the squad did not start engaged";
+
+			if (history.Count() < 2 || history[1] != "ENGAGED>CONTACT_NEAR:DECAY")
+				return "the stage did not go down after the stimuli stopped";
+
+			// きっかけを与えていた間 (最初の5秒後から、STAGE_KEEP_UNTIL_S まで) は、下がってはいけない。
+			// 最後のきっかけから、保つ時間がたつまでも、下がってはいけない
+			float minMs = (STAGE_KEEP_UNTIL_S - CONTACT_STEP_S) * 1000 + STAGE_TEST_HOLD_MS;
+			if (timesMs[1] - timesMs[0] < minMs)
+				return "the stage went down while it was being stimulated";
+
+			return string.Empty;
+		}
 
 		if (m_sStageCase == "STAGE_DECAY")
 		{
@@ -1128,6 +1180,13 @@ class SKMT_Runner
 			{
 				if (history[i] != entry)
 					return "unexpected change: " + history[i];
+			}
+
+			// 並びだけでなく、間隔も見る。保つ時間を待たずに下がる、1回で何段も下がる、という誤りは、並びには出ない
+			for (int k = 1; k < timesMs.Count(); k++)
+			{
+				if (timesMs[k] - timesMs[k - 1] < STAGE_TEST_HOLD_MS)
+					return "the stage went down before the hold time passed";
 			}
 
 			return string.Empty;
@@ -1180,6 +1239,10 @@ class SKMT_Runner
 
 		if (history[0] != "CALM>CONTACT_NEAR:GUNSHOT_NEAR")
 			return "the first change is not GUNSHOT_NEAR";
+
+		// 銃声のほかに、弾や、敵の姿が届いていたら、近くの銃声だけを見たことにならない
+		if (HistoryHas(history, ":SHOT_AT") || HistoryHas(history, ":ENEMY_FOUND") || HistoryHas(history, ":FIRING"))
+			return "something other than gunshots reached the squad";
 
 		return string.Empty;
 	}
