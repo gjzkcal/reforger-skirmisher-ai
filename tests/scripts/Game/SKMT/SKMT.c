@@ -1161,9 +1161,9 @@ class SKMT_Runner
 			if (history.Count() < 2 || history[1] != "ENGAGED>CONTACT_NEAR:DECAY")
 				return "the stage did not go down after the stimuli stopped";
 
-			// きっかけを与えていた間 (最初の5秒後から、STAGE_KEEP_UNTIL_S まで) は、下がってはいけない。
-			// 最後のきっかけから、保つ時間がたつまでも、下がってはいけない
-			float minMs = (STAGE_KEEP_UNTIL_S - CONTACT_STEP_S) * 1000 + STAGE_TEST_HOLD_MS;
+			// 最後のきっかけは、始めてから STAGE_KEEP_UNTIL_S 秒後。そこから、保つ時間がたつまでは、下がってはいけない。
+			// 呼び出しの時刻のずれの分だけ、少し緩めてある
+			float minMs = STAGE_KEEP_UNTIL_S * 1000 + STAGE_TEST_HOLD_MS - 500;
 			if (timesMs[1] - timesMs[0] < minMs)
 				return "the stage went down while it was being stimulated";
 
