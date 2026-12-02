@@ -1,8 +1,3 @@
-//! 分隊の、今も続いている状況を読んで、警戒の段階を保ち、時間による下がり方を進める。分隊ごとに1つ持つ。
-//! 本体の通知は、状況が始まったときに1回しか来ない (敵を見つけた、攻撃の行動を選んだ)。状況が続いている間、
-//! 段階が時間で下がらないように、数秒おきに、本体の値を読み直す。
-//! 目的地が、味方の戦っている場所かも、ここで見る。目的地で戦闘が始まるのは、命令の後のこともあるので、通知では拾えない。
-//! 撃たれたことは、ここでは読まない。至近弾と被弾は、起きるたびに、通知で届く (SKM_AlertEvents.OnShotAt)
 //! 戦闘の場所と、ウェイポイントの組に、この分隊が、もう反応したかの記録
 class SKM_FightReaction
 {
@@ -13,6 +8,11 @@ class SKM_FightReaction
 	float m_fNearMs = -1;
 }
 
+//! 分隊の、今も続いている状況を読んで、警戒の段階を保ち、時間による下がり方を進める。分隊ごとに1つ持つ。
+//! 本体の通知は、状況が始まったときに1回しか来ない (敵を見つけた、攻撃の行動を選んだ)。状況が続いている間、
+//! 段階が時間で下がらないように、数秒おきに、本体の値を読み直す。
+//! 目的地が、味方の戦っている場所かも、ここで見る。目的地で戦闘が始まるのは、命令の後のこともあるので、通知では拾えない。
+//! 撃たれたことは、ここでは読まない。至近弾と被弾は、起きるたびに、通知で届く (SKM_AlertEvents.OnShotAt)
 class SKM_SquadAlertSensors
 {
 	// 本体が、分隊の知覚を更新する周期と同じ。段階は、それより細かく見ても、変わらない
@@ -84,6 +84,8 @@ class SKM_SquadAlertSensors
 
 		array<AIWaypoint> waypoints = {};
 		GetDestinations(utility.m_Owner, waypoints);
+		// 分隊から外れたウェイポイントの記録は、忘れる。同じウェイポイントを、後で命令し直されたときに、新しい命令として反応するため
+		ForgetGoneReactions(waypoints);
 		if (waypoints.IsEmpty())
 			return;
 
@@ -119,7 +121,6 @@ class SKM_SquadAlertSensors
 			}
 		}
 
-		ForgetGoneReactions();
 		if (heading)
 			utility.SKM_Stimulate(SKM_EAlertStage.WARY, SKM_EAlertReason.HEADING_TO_FIGHT);
 
@@ -145,13 +146,14 @@ class SKM_SquadAlertSensors
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 戦闘の場所の記録か、ウェイポイントが消えた組を、忘れる
-	protected void ForgetGoneReactions()
+	//! 戦闘の場所の記録が消えた組と、ウェイポイントが、もう分隊の目的地にない組を、忘れる。
+	//! 着いているウェイポイントは、目的地の一覧に残っているので、巡回で回っている間は、忘れない
+	protected void ForgetGoneReactions(notnull array<AIWaypoint> destinations)
 	{
 		for (int i = m_aReactions.Count() - 1; i >= 0; i--)
 		{
 			SKM_FightReaction reaction = m_aReactions[i];
-			if (!reaction.m_Site || !reaction.m_Waypoint)
+			if (!reaction.m_Site || !reaction.m_Waypoint || !destinations.Contains(reaction.m_Waypoint))
 				m_aReactions.Remove(i);
 		}
 	}
