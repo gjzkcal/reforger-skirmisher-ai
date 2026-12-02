@@ -32,6 +32,8 @@ class SKMT_Runner
 	static const int FIRE_WATCH_S = 40;
 	// 段階を保つ時間を、テストの間だけ、この値に縮める
 	static const int STAGE_TEST_HOLD_MS = 6000;
+	// 保つ時間を過ぎてから、下がるまでに許す遅れ。段階の更新は2秒おきなので、その分と、呼び出しの時刻のずれの分
+	static const int STAGE_DECAY_SLACK_MS = 4000;
 	// STAGE_KEEP で、きっかけを与え続ける時間
 	static const int STAGE_KEEP_UNTIL_S = 20;
 
@@ -65,6 +67,7 @@ class SKMT_Runner
 	protected ref array<int> m_aSavedHoldMs = {};
 	protected ref array<string> m_aStageHistory = {};
 	protected ref array<float> m_aStageTimesMs = {};
+	protected ref array<SKM_EAlertReason> m_aStageReceived = {};
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
 
@@ -983,6 +986,7 @@ class SKMT_Runner
 		m_aStageHistory.Clear();
 		m_aStageTimesMs.Clear();
 		m_bStageWentAboveWary = false;
+		m_aStageReceived.Clear();
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, GetSite()));
 		if (!m_Group)
 		{
@@ -1111,6 +1115,7 @@ class SKMT_Runner
 
 		SKMT_Log.Line(string.Format("STAGEWATCH,t=%1,stage=%2,reason=%3,agents=%4,enemies=%5", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, state.GetStage()), typename.EnumToString(SKM_EAlertReason, state.GetLastReason()), m_Group.GetAgentsCount(), enemies));
 		state.GetHistory(m_aStageHistory, m_aStageTimesMs);
+		RememberReceived(state);
 		// 撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく。期待した記録が出たら、そこで終える
 		bool fightCase = m_sStageCase == "STAGE_SHOT_AT" || m_sStageCase == "STAGE_FIRING";
 		bool done = m_iWatchedS >= m_iStageLimitS;
@@ -1138,7 +1143,16 @@ class SKMT_Runner
 			joined += entry;
 		}
 
-		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2,endedAt=%3", m_sStageCase, joined, m_iWatchedS));
+		string received;
+		foreach (int r, SKM_EAlertReason reason : m_aStageReceived)
+		{
+			if (r > 0)
+				received += "|";
+
+			received += typename.EnumToString(SKM_EAlertReason, reason);
+		}
+
+		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2,received=%3,endedAt=%4", m_sStageCase, joined, received, m_iWatchedS));
 		string problem = JudgeStage(m_aStageHistory, m_aStageTimesMs);
 		if (problem.IsEmpty())
 			Finish();
@@ -1167,6 +1181,9 @@ class SKMT_Runner
 			if (timesMs[1] - timesMs[0] < minMs)
 				return "the stage went down while it was being stimulated";
 
+			if (timesMs[1] - timesMs[0] > minMs + STAGE_DECAY_SLACK_MS)
+				return "the stage stayed up too long after the stimuli stopped";
+
 			return string.Empty;
 		}
 
@@ -1187,6 +1204,9 @@ class SKMT_Runner
 			{
 				if (timesMs[k] - timesMs[k - 1] < STAGE_TEST_HOLD_MS)
 					return "the stage went down before the hold time passed";
+
+				if (timesMs[k] - timesMs[k - 1] > STAGE_TEST_HOLD_MS + STAGE_DECAY_SLACK_MS)
+					return "the stage stayed up too long after the hold time passed";
 			}
 
 			return string.Empty;
@@ -1205,7 +1225,7 @@ class SKMT_Runner
 
 		if (m_sStageCase == "STAGE_FIRING")
 		{
-			if (HistoryHas(history, ":SHOT_AT"))
+			if (Received(SKM_EAlertReason.SHOT_AT))
 				return "the squad was shot at although the enemy holds fire";
 
 			if (!HistoryHas(history, ">ENGAGED:FIRING"))
@@ -1216,7 +1236,7 @@ class SKMT_Runner
 
 		if (m_sStageCase == "STAGE_SHOT_AT")
 		{
-			if (HistoryHas(history, ":FIRING"))
+			if (Received(SKM_EAlertReason.FIRING))
 				return "the squad fired although it holds fire";
 
 			if (!HistoryHas(history, ">ENGAGED:SHOT_AT"))
@@ -1241,10 +1261,29 @@ class SKMT_Runner
 			return "the first change is not GUNSHOT_NEAR";
 
 		// 銃声のほかに、弾や、敵の姿が届いていたら、近くの銃声だけを見たことにならない
-		if (HistoryHas(history, ":SHOT_AT") || HistoryHas(history, ":ENEMY_FOUND") || HistoryHas(history, ":FIRING"))
+		if (Received(SKM_EAlertReason.SHOT_AT) || Received(SKM_EAlertReason.ENEMY_FOUND) || Received(SKM_EAlertReason.FIRING))
 			return "something other than gunshots reached the squad";
 
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 届いてはいけないきっかけは、移り変わりの記録では見ない。今の段階以下のきっかけは、段階を変えないので、記録に残らない。
+	// 分隊が全滅すると、状態ごと消えるので、見るたびに、こちらに写しておく
+	protected void RememberReceived(notnull SKM_SquadState state)
+	{
+		array<SKM_EAlertReason> reasons = {SKM_EAlertReason.GUNSHOT_FAR, SKM_EAlertReason.GUNSHOT_NEAR, SKM_EAlertReason.ENEMY_FOUND, SKM_EAlertReason.SHOT_AT, SKM_EAlertReason.FIRING};
+		foreach (SKM_EAlertReason reason : reasons)
+		{
+			if (state.HasReceived(reason) && !m_aStageReceived.Contains(reason))
+				m_aStageReceived.Insert(reason);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool Received(SKM_EAlertReason reason)
+	{
+		return m_aStageReceived.Contains(reason);
 	}
 
 	//------------------------------------------------------------------------------------------------

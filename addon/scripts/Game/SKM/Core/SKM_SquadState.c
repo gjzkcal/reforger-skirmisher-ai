@@ -59,6 +59,16 @@ class SKM_SquadState
 	protected ref array<string> m_aHistory = {};
 	protected ref array<float> m_aHistoryMs = {};
 	protected string m_sLabel;
+	// 届いたきっかけの理由を、ビットで持つ。今の段階以下のきっかけは、段階を変えないので、移り変わりの記録には残らない。
+	// 届くはずのないきっかけが届いていないかを、テストが見分けるのに使う
+	protected int m_iReceivedReasons;
+
+	//------------------------------------------------------------------------------------------------
+	//! その理由のきっかけが、段階を変えたかどうかに関わらず、一度でも届いたか
+	bool HasReceived(SKM_EAlertReason reason)
+	{
+		return (m_iReceivedReasons & (1 << reason)) != 0;
+	}
 
 	//------------------------------------------------------------------------------------------------
 	//! ログで、分隊を見分けるための名前が、付いているか
@@ -106,6 +116,7 @@ class SKM_SquadState
 	//! きっかけを伝える。今の段階より高ければ、その段階に上げる。今の段階と同じなら、保つ時間を数え直す
 	void Stimulate(SKM_EAlertStage stage, SKM_EAlertReason reason, float nowMs)
 	{
+		m_iReceivedReasons |= 1 << reason;
 		if (stage <= SKM_EAlertStage.CALM || stage < m_eStage)
 			return;
 

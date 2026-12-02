@@ -21,14 +21,16 @@ class SKM_SquadAlertSensors
 		m_fNextUpdateMs = nowMs + UPDATE_INTERVAL_MS;
 		SKM_SquadState state = utility.SKM_GetState();
 
+		// きっかけは、分隊の入口 (SKM_Stimulate) を通す。軍事の陣営でない分隊を除く判断を、入口の1か所に置くため。
 		// 敵が見えている間は、接敵間近より下げない
 		if (SeesEnemy(utility))
-			state.Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.ENEMY_FOUND, nowMs);
+			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.ENEMY_FOUND);
 
-		// 兵士が攻撃の行動を取っている間は、交戦より下げない
+		// 兵士が、撃つ行動を取っている間は、交戦より下げない
 		if (IsAttacking(utility))
-			state.Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING, nowMs);
+			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING);
 
+		// 下げるほうは、どの分隊でも進める
 		state.Update(nowMs);
 	}
 
@@ -64,7 +66,7 @@ class SKM_SquadAlertSensors
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊の兵士の誰かが、敵を攻撃する行動を取っているか
+	//! 分隊の兵士の誰かが、撃つ行動を取っているか
 	protected bool IsAttacking(notnull SCR_AIGroupUtilityComponent utility)
 	{
 		if (!MayFire(utility))
@@ -73,11 +75,19 @@ class SKM_SquadAlertSensors
 		foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
 		{
 			SCR_ChimeraAIAgent agent = GetActiveAgent(info);
-			if (agent && SCR_AIAttackBehavior.Cast(agent.m_UtilityComponent.GetCurrentAction()))
+			if (agent && IsFiringAction(agent.m_UtilityComponent.GetCurrentAction()))
 				return true;
 		}
 
 		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃つ行動か。本体では、見えている敵を撃つ行動 (SCR_AIAttackBehavior) と、敵のいそうな場所を撃つ、制圧射撃の行動
+	//! (SCR_AISuppressBehavior) が、別のクラスで、どちらも、もう一方を継いでいない (1.9.0.37、2026-12-02 に、本体のスクリプトで確かめた)
+	static bool IsFiringAction(AIActionBase action)
+	{
+		return SCR_AIAttackBehavior.Cast(action) != null || SCR_AISuppressBehavior.Cast(action) != null;
 	}
 
 	//------------------------------------------------------------------------------------------------
