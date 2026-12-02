@@ -39,14 +39,14 @@ class SKM_FightSites
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! pos から radiusM 以内にある、faction の味方の戦闘の場所のうち、いちばん新しいもの。なければ null
-	static SKM_FightSite FindNewest(notnull Faction faction, vector pos, float radiusM, float nowMs)
+	//! pos から radiusM 以内にある、faction の味方の戦闘の場所を、outSites に入れる
+	static void FindNear(notnull Faction faction, vector pos, float radiusM, float nowMs, notnull array<SKM_FightSite> outSites)
 	{
+		outSites.Clear();
 		if (!s_aSites || s_aSites.IsEmpty())
-			return null;
+			return;
 
 		Prune(nowMs);
-		SKM_FightSite newest;
 		foreach (SKM_FightSite site : s_aSites)
 		{
 			if (!site.m_Faction || vector.DistanceXZ(site.m_vPos, pos) > radiusM)
@@ -55,11 +55,15 @@ class SKM_FightSites
 			if (site.m_Faction != faction && !site.m_Faction.IsFactionFriendly(faction))
 				continue;
 
-			if (!newest || site.m_fLastMs > newest.m_fLastMs)
-				newest = site;
+			outSites.Insert(site);
 		}
+	}
 
-		return newest;
+	//------------------------------------------------------------------------------------------------
+	//! 記録が、1つでもあるか。消える時刻を過ぎた記録が、残っていることがある (消すのは、読み書きのとき)
+	static bool HasAny()
+	{
+		return s_aSites && !s_aSites.IsEmpty();
 	}
 
 	//------------------------------------------------------------------------------------------------

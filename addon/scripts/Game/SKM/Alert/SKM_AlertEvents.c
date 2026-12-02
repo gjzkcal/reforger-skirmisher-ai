@@ -57,11 +57,11 @@ class SKM_AlertEvents
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊に、交戦のきっかけが届いた。味方の分隊に、伝える。
+	//! 分隊に、きっかけが届いた。交戦のきっかけなら、味方の分隊に、伝える。
 	//! 伝えるのは、「この分隊が、ここで戦っている」まで。敵の位置は、伝えない
-	static void OnSquadEngaged(notnull SCR_AIGroupUtilityComponent utility, SKM_EAlertReason reason, float nowMs)
+	static void OnStimulated(notnull SCR_AIGroupUtilityComponent utility, SKM_EAlertStage stage, SKM_EAlertReason reason, float nowMs)
 	{
-		if (!Replication.IsServer() || !utility.m_Owner)
+		if (stage != SKM_EAlertStage.ENGAGED || !Replication.IsServer() || !utility.m_Owner)
 			return;
 
 		Faction faction = utility.m_Owner.GetFaction();
@@ -96,6 +96,11 @@ class SKM_AlertEvents
 			if (!otherFaction || (otherFaction != faction && !otherFaction.IsFactionFriendly(faction)))
 				continue;
 
+			// 休止している分隊 (行動を選び直していない分隊) には、伝えない。段階を下げる処理も、行動を選び直すときに動くので、
+			// 伝えると、上がった段階が、分隊が動き出すまで、下がらずに残る
+			if (!other.SKM_GetState().IsUpdatedRecently(GetGame().GetWorld().GetWorldTime()))
+				continue;
+
 			vector otherPos;
 			if (!GetSquadPos(other, otherPos) || vector.DistanceXZ(pos, otherPos) > SKM_AlertTuning.s_fShoutRangeM)
 				continue;
@@ -120,7 +125,7 @@ class SKM_AlertEvents
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊の位置。分隊長がいれば、その位置。いなければ、兵士の位置の平均
+	//! 分隊の位置。分隊長がいれば、その位置。いなければ、兵士の位置の平均。兵士がいなければ、false
 	static bool GetSquadPos(notnull SCR_AIGroupUtilityComponent utility, out vector pos)
 	{
 		if (!utility.m_Owner)
@@ -128,10 +133,14 @@ class SKM_AlertEvents
 
 		IEntity leader = utility.m_Owner.GetLeaderEntity();
 		if (leader)
+		{
 			pos = leader.GetOrigin();
-		else
-			pos = utility.m_Owner.GetCenterOfMass();
+			return true;
+		}
 
-		return true;
+		// 兵士のいない分隊では、本体は、位置の平均を、原点で返す (本体の SCR_AIGroupPerception も、原点を「分隊が空」と読んでいる。
+		// 1.9.0.37、2026-12-02 に、本体のスクリプトで確かめた)。原点を、分隊の位置として使わない
+		pos = utility.m_Owner.GetCenterOfMass();
+		return pos != vector.Zero;
 	}
 }

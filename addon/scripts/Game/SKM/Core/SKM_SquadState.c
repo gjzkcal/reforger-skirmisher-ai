@@ -35,7 +35,7 @@ class SKM_AlertTuning
 	static int s_iWaryHoldMs = 600000;
 
 	//------------------------------------------------------------------------------------------------
-	//! 撃たれた分隊の叫び声が、味方の分隊に届く距離。分隊長どうしの距離で測る
+	//! 撃たれた分隊の叫び声が、味方の分隊に届く距離。分隊長どうし (分隊長がいなければ、兵士の位置の平均) の距離で測る
 	static float s_fShoutRangeM = 100;
 	//! 戦闘の場所の広さ。目的地が、記録した戦闘の場所からこの距離の中なら「戦闘中の場所が目的地」(警戒)、
 	//! 分隊自身がこの距離の中に入ったら「近づいた」(接敵間近)。記録するのは、味方が交戦した位置で、敵は、その先にいる
@@ -77,6 +77,18 @@ class SKM_SquadState
 	// 味方に伝える処理 (叫び声、戦闘の場所の記録) を、次に行ってよい時刻。撃ち合いの間、きっかけは1秒に何度も届くので、間引く
 	protected float m_fNextShoutMs;
 	protected float m_fNextFightReportMs;
+	// 時間による下がり方を、最後に進めた時刻。分隊が休止している間は、進まない
+	protected float m_fLastUpdateMs = -1;
+
+	// 下がり方の更新が、これより長く止まっていたら、休止していると見る。更新は、2秒おき
+	protected static const float UPDATE_STALE_MS = 10000;
+
+	//------------------------------------------------------------------------------------------------
+	//! 時間による下がり方の更新 (Update) が、最近、動いているか。休止している分隊と、まだ一度も更新していない分隊では、偽
+	bool IsUpdatedRecently(float nowMs)
+	{
+		return m_fLastUpdateMs >= 0 && nowMs - m_fLastUpdateMs <= UPDATE_STALE_MS;
+	}
 
 	//------------------------------------------------------------------------------------------------
 	//! 今、叫んでよいか。よければ、次に叫べる時刻を、intervalMs だけ先に進める
@@ -166,6 +178,7 @@ class SKM_SquadState
 	//! 時間による下がり方を進める。分隊ごとに、数秒おきに呼ぶ
 	void Update(float nowMs)
 	{
+		m_fLastUpdateMs = nowMs;
 		if (m_eStage == SKM_EAlertStage.CALM)
 			return;
 

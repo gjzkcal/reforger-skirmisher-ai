@@ -29,8 +29,7 @@ modded class SCR_AIGroupUtilityComponent
 
 		float nowMs = GetGame().GetWorld().GetWorldTime();
 		SKM_GetState().Stimulate(stage, reason, nowMs);
-		if (stage == SKM_EAlertStage.ENGAGED)
-			SKM_AlertEvents.OnSquadEngaged(this, reason, nowMs);
+		SKM_AlertEvents.OnStimulated(this, stage, reason, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------

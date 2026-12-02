@@ -12,11 +12,14 @@ class SKM_SquadAlertSensors
 
 	protected float m_fNextUpdateMs;
 	protected bool m_bRegistered;
-	// 戦闘の場所の記録のうち、この分隊が、もう反応した時刻。記録が、これより新しくなったときにだけ、きっかけを出す。
+	// 戦闘の場所と、目的地の組のうち、この分隊が、もう反応したもの。記録が新しくなったときと、別のウェイポイントが
+	// 戦闘の場所に当たったとき (命令し直されたとき) にだけ、きっかけを出す。
 	// 記録がある間じゅう、きっかけを出し続けると、戦闘に加わった分隊自身が、戦闘が終わった後も、記録が消えるまで
 	// (10分)、段階を下げられなくなる
 	protected float m_fHeadingReactedMs = -1;
+	protected AIWaypoint m_HeadingReactedWp;
 	protected float m_fNearReactedMs = -1;
+	protected AIWaypoint m_NearReactedWp;
 
 	//------------------------------------------------------------------------------------------------
 	//! 本体が、分隊の行動を選び直すたびに呼ぶ (1秒に数回)。数秒おきに間引いて、段階を更新する
@@ -27,7 +30,8 @@ class SKM_SquadAlertSensors
 
 		m_fNextUpdateMs = nowMs + UPDATE_INTERVAL_MS;
 		SKM_SquadState state = utility.SKM_GetState();
-		if (!m_bRegistered)
+		// 軍事の陣営でない分隊 (民間人など) は、一覧に入れない。段階を上げないので、伝える相手にならない
+		if (!m_bRegistered && utility.IsMilitary())
 		{
 			SKM_SquadRegistry.Register(utility);
 			m_bRegistered = true;
@@ -53,54 +57,99 @@ class SKM_SquadAlertSensors
 	//! ウェイポイントが足された時点ではなく、数秒おきに見る。命令の後で、目的地で戦闘が始まった場合も、拾うため
 	protected void CheckFightDestination(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
 	{
-		if (!utility.m_Owner)
+		// 戦闘が起きていない間 (ほとんどの時間) は、ウェイポイントを読まずに戻る
+		if (!utility.m_Owner || !SKM_FightSites.HasAny() || !utility.IsMilitary())
 			return;
 
 		Faction faction = utility.m_Owner.GetFaction();
 		if (!faction)
 			return;
 
-		SKM_FightSite site = FindFightAtDestination(utility.m_Owner, faction, nowMs);
-		if (!site)
+		array<AIWaypoint> waypoints = {};
+		GetDestinations(utility.m_Owner, waypoints);
+		if (waypoints.IsEmpty())
 			return;
-
-		if (site.m_fLastMs > m_fHeadingReactedMs)
-		{
-			m_fHeadingReactedMs = site.m_fLastMs;
-			utility.SKM_Stimulate(SKM_EAlertStage.WARY, SKM_EAlertReason.HEADING_TO_FIGHT);
-		}
 
 		vector pos;
-		if (site.m_fLastMs <= m_fNearReactedMs || !SKM_AlertEvents.GetSquadPos(utility, pos))
-			return;
+		bool hasPos = SKM_AlertEvents.GetSquadPos(utility, pos);
 
-		if (vector.DistanceXZ(pos, site.m_vPos) <= SKM_AlertTuning.s_fFightAreaM)
-		{
-			m_fNearReactedMs = site.m_fLastMs;
-			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.NEAR_FIGHT);
-		}
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! 分隊のウェイポイントのどれかの近くにある、味方の戦闘の場所のうち、いちばん新しいもの。
-	//! 今向かっているウェイポイントだけでなく、後の順番のものも見る。途中の経由地を歩いている間も、行き先が戦闘中だと知っている
-	protected SKM_FightSite FindFightAtDestination(notnull SCR_AIGroup group, notnull Faction faction, float nowMs)
-	{
-		array<AIWaypoint> waypoints = {};
-		group.GetWaypoints(waypoints);
-
-		SKM_FightSite newest;
+		// 目的地に当たる戦闘の場所のうち、いちばん新しいもの。近づいたかは、それとは別に、分隊の近くにあるもののうち、
+		// いちばん新しいもので見る。目的地の周りに、戦闘の場所が複数あると、いちばん新しいものが、分隊の近くのものとは限らない
+		SKM_FightSite heading;
+		AIWaypoint headingWp;
+		SKM_FightSite near;
+		AIWaypoint nearWp;
+		array<SKM_FightSite> sites = {};
 		foreach (AIWaypoint wp : waypoints)
 		{
 			if (!wp)
 				continue;
 
-			SKM_FightSite site = SKM_FightSites.FindNewest(faction, wp.GetOrigin(), SKM_AlertTuning.s_fFightAreaM, nowMs);
-			if (site && (!newest || site.m_fLastMs > newest.m_fLastMs))
-				newest = site;
+			SKM_FightSites.FindNear(faction, wp.GetOrigin(), SKM_AlertTuning.s_fFightAreaM, nowMs, sites);
+			foreach (SKM_FightSite site : sites)
+			{
+				if (!heading || site.m_fLastMs > heading.m_fLastMs)
+				{
+					heading = site;
+					headingWp = wp;
+				}
+
+				if (!hasPos || vector.DistanceXZ(pos, site.m_vPos) > SKM_AlertTuning.s_fFightAreaM)
+					continue;
+
+				if (!near || site.m_fLastMs > near.m_fLastMs)
+				{
+					near = site;
+					nearWp = wp;
+				}
+			}
 		}
 
-		return newest;
+		if (heading && (heading.m_fLastMs > m_fHeadingReactedMs || headingWp != m_HeadingReactedWp))
+		{
+			m_fHeadingReactedMs = heading.m_fLastMs;
+			m_HeadingReactedWp = headingWp;
+			utility.SKM_Stimulate(SKM_EAlertStage.WARY, SKM_EAlertReason.HEADING_TO_FIGHT);
+		}
+
+		if (near && (near.m_fLastMs > m_fNearReactedMs || nearWp != m_NearReactedWp))
+		{
+			m_fNearReactedMs = near.m_fLastMs;
+			m_NearReactedWp = nearWp;
+			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.NEAR_FIGHT);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊のウェイポイントを、outWaypoints に入れる。今向かっているものだけでなく、後の順番のものも入れる。
+	//! 途中の経由地を歩いている間も、行き先が戦闘中だと知っている。
+	//! 巡回の経路は、開いて入れる。本体は、巡回の経路を、周回のウェイポイント (AIWaypointCycle) 1つの中に持たせて、
+	//! 分隊には、その1つだけを渡すことがある (エディターの巡回、巡回の命令。1.9.0.37、2026-12-02 に、本体のスクリプトで確かめた)。
+	//! 周回のウェイポイントそのものの位置は、経路と関係がないので、入れない
+	protected void GetDestinations(notnull SCR_AIGroup group, notnull array<AIWaypoint> outWaypoints)
+	{
+		array<AIWaypoint> waypoints = {};
+		group.GetWaypoints(waypoints);
+		foreach (AIWaypoint wp : waypoints)
+		{
+			AIWaypointCycle cycle = AIWaypointCycle.Cast(wp);
+			if (!cycle)
+			{
+				if (wp)
+					outWaypoints.Insert(wp);
+
+				continue;
+			}
+
+			array<AIWaypoint> cycled = {};
+			cycle.GetWaypoints(cycled);
+			foreach (AIWaypoint inner : cycled)
+			{
+				// 周回の中に、さらに周回が入っている場合は、開かない。本体のスクリプトに、そう組む場所は、見つからなかった
+				if (inner && !AIWaypointCycle.Cast(inner))
+					outWaypoints.Insert(inner);
+			}
+		}
 	}
 
 	//------------------------------------------------------------------------------------------------
