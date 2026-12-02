@@ -27,7 +27,9 @@ modded class SCR_AIGroupUtilityComponent
 		if (!IsMilitary())
 			return;
 
-		SKM_GetState().Stimulate(stage, reason, GetGame().GetWorld().GetWorldTime());
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		SKM_GetState().Stimulate(stage, reason, nowMs);
+		SKM_AlertEvents.OnStimulated(this, stage, reason, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
