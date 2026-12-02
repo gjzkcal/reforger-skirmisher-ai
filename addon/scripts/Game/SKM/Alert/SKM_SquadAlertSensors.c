@@ -34,10 +34,12 @@ class SKM_SquadAlertSensors
 
 	//------------------------------------------------------------------------------------------------
 	//! 兵士の攻撃の行動を、「撃っている」と読んでよいか。
-	//! 撃ち方が「撃つな」の分隊でも、兵士は、攻撃の行動を選ぶ。選ぶだけで、撃たない (1.9.0.37、2026-12-02 に、専用サーバーで確かめた)
+	//! 撃ち方が「撃つな」の分隊でも、兵士は、攻撃の行動を選ぶ。選ぶだけで、撃たない (1.9.0.37、2026-12-02 に、専用サーバーで確かめた)。
+	//! 指定された撃ち方と、今の実際の撃ち方の、両方を見る。本体は、実際の撃ち方を、分隊の行動を選び直すときにしか更新しないので、
+	//! 「撃つな」に変えた直後は、実際の撃ち方が、まだ前の値のまま
 	static bool MayFire(notnull SCR_AIGroupUtilityComponent utility)
 	{
-		return utility.GetCombatModeActual() != EAIGroupCombatMode.HOLD_FIRE;
+		return utility.GetCombatModeExternal() != EAIGroupCombatMode.HOLD_FIRE && utility.GetCombatModeActual() != EAIGroupCombatMode.HOLD_FIRE;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -47,11 +49,18 @@ class SKM_SquadAlertSensors
 		if (!utility.m_Perception)
 			return false;
 
-		SCR_AIGroupTargetCluster cluster = utility.m_Perception.m_MostDangerousCluster;
-		if (!cluster || !cluster.m_State)
-			return false;
+		// いちばん危険なまとまりだけでは、見ない。銃声だけで知った、数の多いまとまりが、そこに選ばれていると、
+		// 別の、今見えている敵を、見落とす
+		foreach (SCR_AIGroupTargetCluster cluster : utility.m_Perception.m_aTargetClusters)
+		{
+			if (!cluster || !cluster.m_State)
+				continue;
 
-		return cluster.m_State.m_iCountIdentified > 0 && cluster.m_State.GetTimeSinceLastNewInformation() < ENEMY_SEEN_RECENT_S;
+			if (cluster.m_State.m_iCountIdentified > 0 && cluster.m_State.GetTimeSinceLastNewInformation() < ENEMY_SEEN_RECENT_S)
+				return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------

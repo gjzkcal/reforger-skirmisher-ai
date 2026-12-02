@@ -61,8 +61,14 @@ class SKM_SquadState
 	protected string m_sLabel;
 
 	//------------------------------------------------------------------------------------------------
-	//! \param label ログで、分隊を見分けるための名前
-	void SKM_SquadState(string label = string.Empty)
+	//! ログで、分隊を見分けるための名前が、付いているか
+	bool HasLabel()
+	{
+		return !m_sLabel.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void SetLabel(string label)
 	{
 		m_sLabel = label;
 	}

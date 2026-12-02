@@ -9,13 +9,11 @@ modded class SCR_AIGroupUtilityComponent
 	SKM_SquadState SKM_GetState()
 	{
 		if (!m_SKM_State)
-		{
-			string label;
-			if (m_Owner)
-				label = m_Owner.ToString();
+			m_SKM_State = new SKM_SquadState();
 
-			m_SKM_State = new SKM_SquadState(label);
-		}
+		// 分隊のエンティティが決まる前に、状態が作られることがある。ログの名前は、決まってから付ける
+		if (m_Owner && !m_SKM_State.HasLabel())
+			m_SKM_State.SetLabel(m_Owner.ToString());
 
 		return m_SKM_State;
 	}
@@ -24,6 +22,11 @@ modded class SCR_AIGroupUtilityComponent
 	//! 段階を上げるきっかけを、この分隊に伝える
 	void SKM_Stimulate(SKM_EAlertStage stage, SKM_EAlertReason reason)
 	{
+		// 軍事の陣営でない分隊 (民間人など) は、段階を上げない。本体は、その分隊では、銃声や至近弾が敵のものかを見ないので、
+		// 味方の射撃でも、きっかけが届く。敵の一覧も更新しないので、敵を見つけた、というきっかけは届かない
+		if (!IsMilitary())
+			return;
+
 		SKM_GetState().Stimulate(stage, reason, GetGame().GetWorld().GetWorldTime());
 	}
 
