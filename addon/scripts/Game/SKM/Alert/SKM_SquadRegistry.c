@@ -1,6 +1,7 @@
-//! サーバーで動いている、AI の分隊の一覧。
-//! 本体には、AI だけの分隊を列挙する仕組みがない (SCR_GroupsManagerComponent が持つのは、プレイヤーが入れる分隊だけ。
-//! 1.9.0.37、2026-12-02 に、本体のスクリプトで確かめた)。分隊をまたいで伝える機能 (叫び声) のために、この Mod の側で持つ
+//! サーバーで動いている、軍事の陣営の AI の分隊の一覧。
+//! 本体のスクリプトには、AI だけの分隊を列挙する仕組みが、見つからなかった (SCR_GroupsManagerComponent が持つのは、
+//! プレイヤーが入れる分隊だけ。1.9.0.37、2026-12-02 に、本体のスクリプトを調べた。エンジン側は、見ていない)。
+//! 分隊をまたいで伝える機能 (叫び声) のために、この Mod の側で持つ
 class SKM_SquadRegistry
 {
 	protected static ref array<SCR_AIGroupUtilityComponent> s_aSquads;

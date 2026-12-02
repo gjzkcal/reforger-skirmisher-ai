@@ -1319,11 +1319,25 @@ class SKMT_Runner
 			received += typename.EnumToString(SKM_EAlertReason, reason);
 		}
 
-		// 分隊の一覧に残っている数。消えた分隊への参照が、一覧から外れていれば、ケースを重ねても増えない
+		// 分隊の一覧に残っている数。消えた分隊への参照が、一覧から外れていれば、このケースで出した分隊の数を超えない。
+		// 前のケースの分隊は、後始末で消してある
 		array<SCR_AIGroupUtilityComponent> registered = {};
 		SKM_SquadRegistry.GetSquads(registered);
+		int spawned;
+		if (m_Group)
+			spawned++;
+
+		if (m_EnemyGroup)
+			spawned++;
+
+		if (m_ThirdGroup)
+			spawned++;
+
 		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2,received=%3,endedAt=%4,registered=%5", m_sStageCase, joined, received, m_iWatchedS, registered.Count()));
 		string problem = JudgeStage(m_aStageHistory, m_aStageTimesMs);
+		if (problem.IsEmpty() && registered.Count() > spawned)
+			problem = "squads of earlier cases stayed in the squad registry";
+
 		if (problem.IsEmpty())
 			Finish();
 		else
@@ -1501,7 +1515,9 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊に「撃たれた」を与えて、交戦にする。上がったかを、読んで確かめる。上がっていなければ、伝わらなくても、何も見たことにならない
+	//! 分隊に「撃たれた」を与えて、交戦にする。準備が効いたかを、読んで確かめる。効いていなければ、伝わらなくても、何も見たことにならない。
+	//! 「上がらないこと」を見るケースは、何も伝えようとしていなくても、同じ結果になる。そのため、交戦になったことだけでなく、
+	//! 伝える処理が動く条件 (戦闘の場所が記録された、見ている分隊が、分隊の一覧に入っていて、休止していない) も見る
 	protected void MakeEngaged(SCR_AIGroup group)
 	{
 		SCR_AIGroupUtilityComponent sourceUtility = GetUtility(group);
@@ -1510,14 +1526,28 @@ class SKMT_Runner
 			return;
 
 		sourceUtility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
-		m_bSharePrepared = sourceUtility.SKM_GetState().GetStage() == SKM_EAlertStage.ENGAGED;
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		m_bSharePrepared = sourceUtility.SKM_GetState().GetStage() == SKM_EAlertStage.ENGAGED && SKM_FightSites.HasAny(nowMs) && WatchedSquadListens(nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 見ている分隊が、叫び声を受け取れる状態か (分隊の一覧に入っていて、時間で下げる処理が、最近、動いている)
+	protected bool WatchedSquadListens(float nowMs)
+	{
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
+		if (!utility)
+			return false;
+
+		array<SCR_AIGroupUtilityComponent> registered = {};
+		SKM_SquadRegistry.GetSquads(registered);
+		return registered.Contains(utility) && utility.SKM_GetState().IsUpdatedRecently(nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected string JudgeShare(notnull array<string> history)
 	{
 		if (!m_bSharePrepared)
-			return "the other squad was not made engaged, or the order was not given";
+			return "the preparation did not take effect (the other squad engaged, the fight site recorded, the watched squad listening, the order given)";
 
 		// 弾も、銃声も、飛ばしていない。届いていたら、別のきっかけで上がっても、見分けられない
 		bool direct = Received(SKM_EAlertReason.GUNSHOT_FAR) || Received(SKM_EAlertReason.GUNSHOT_NEAR) || Received(SKM_EAlertReason.SHOT_AT) || Received(SKM_EAlertReason.FIRING);

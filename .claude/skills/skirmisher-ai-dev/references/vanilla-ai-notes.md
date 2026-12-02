@@ -28,7 +28,7 @@
 - 分隊の知覚の更新は、約2秒おきで、軍事の陣営の分隊でだけ動く。分隊長の兵士がいない間は、動かない [確認]。銃声と至近弾が伝わる経路は、知覚の更新とは別で、軍事の陣営でない分隊にも伝わる。その場合、本体は、撃ったのが敵かどうかを見ないので、味方の射撃でも伝わる [確認。流して確かめてはいない]
 - 兵士が攻撃の行動を選んでから、撃ち始めるまでの待ちは、新しく敵を狙うときだけで、脅威と距離で決まる。長くて2秒余り (`SCR_AIAttackBehavior.InitWaitTime`) [確認]
 - AI の声は、兵士ごとの `SCR_AICommsHandler` を通る。出す側が `CanBypass()` を見て、偽なら `SCR_AITalkRequest` を作り、`AddRequest` に渡す。実際に送る直前に通るのは `TransmitRequest` (protected)。声の種類は `ECommunicationType` [確認。2026-12-02]
-- 「撃たれた」の声 (`REPORT_UNDER_FIRE`) は、兵士が、撃たれたことへの反応の行動 (`SCR_AIObserveThreatSystemBehavior`、`SCR_AIObserveUnknownFireBehavior`) を選んだときに、20% の確率でだけ出る。`CanBypass()` は、兵士の LOD が 0 でないとき、分隊に1人しかいないとき (声の種類による) に真になり、声は出ない。プレイヤーが近くにいない戦闘では、AI は、ほぼ声を出さない [確認。2026-12-02。流して確かめてはいない]
+- 「撃たれた」の声 (`REPORT_UNDER_FIRE`) は、兵士が、撃たれたことへの反応の行動 (`SCR_AIObserveThreatSystemBehavior`、`SCR_AIObserveUnknownFireBehavior`) を選んだときに、20% の確率でだけ出る。出す側は、依頼を作る前に、引数なしの `CanBypass()` を見る。これは、兵士の LOD が 0 でない、AI が有効でない、VoN のコンポーネントがない、従属の分隊の分隊長、のどれかで真になり、声は出ない。送る直前には、依頼を渡した `CanBypass(request)` も見る。こちらは、依頼のフラグに応じて、分隊に1人しかいない場合 (`transmitIfNoReceivers` が偽の依頼。「撃たれた」の声は偽) と、車両の乗客の場合 (`transmitIfPassenger` が偽の依頼。「撃たれた」の声は真なので、乗客でも出る) にも真になる。プレイヤーが近くにいない戦闘では、AI は、ほぼ声を出さない [確認。2026-12-02。流して確かめてはいない]
 - 被弾と死亡の声は、別の経路 (`SCR_CommunicationSoundComponent` の `SoundEventHit`、`SoundEventDeath`) で、`SCR_AICommsHandler` を通らない [確認。2026-12-02]
 - AI だけの分隊を列挙する仕組みは、本体のスクリプトに見つからなかった。`SCR_GroupsManagerComponent` が持つのは、プレイヤーが入れる分隊だけ。`AIWorld.GetAIAgents` は、兵士を返す [確認。2026-12-02。エンジン側は見ていない]
 - 分隊にウェイポイントが足されると、`SCR_AIGroup.OnWaypointAdded(AIWaypoint wp)` が呼ばれる (`GetOnWaypointAdded()` で購読もできる)。`AddWaypoint` 自体は `proto` で、書き換えられない。分隊のウェイポイントは `GetWaypoints(out array<AIWaypoint>)`、目的地は `wp.GetOrigin()` で取れる [確認。2026-12-02。`GetWaypoints` と `GetOrigin` は、専用サーバーで動かして確かめた]
@@ -39,9 +39,8 @@
 
 ## 声
 
-- 声は、`SCR_AICommsHandler` を通る。声を出す側と、Behavior Tree のノード (`SCR_AITalk`) が、出す前に `CanBypass()` を見る [確認]
+- 声の経路と、出ない条件 (`CanBypass()`) は、上の「脅威と知覚」の節の、2026-12-02 の項目にまとめてある。命令の声は、Behavior Tree のノード (`SCR_AITalk`) が、同じく `CanBypass()` を見てから出す [確認]
 - `SetMuted()` は、依頼を失敗させる。Behavior Tree のノードが失敗する恐れがある [未確認]
-- 被弾と死亡の声は、別の経路 (`SCR_CommunicationSoundComponent`) [未確認]
 
 ## 移動と経路
 
