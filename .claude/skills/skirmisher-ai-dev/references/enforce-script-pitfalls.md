@@ -65,7 +65,8 @@ prefab や設定のファイルの中に、クラスの名前で書かれてい�
 - 実際に起きたこと (1.9.0.37、2026-12-02、専用サーバー): 銃声への反応 `SCR_AIDangerReaction_WeaponFired` (兵士の prefab `SCR_ChimeraAIAgentFull.et` に書かれている) を書き換えて、メソッドを1つ `override` した。兵士が持つ反応の一覧から、この反応が消え、AI が、銃声にまったく反応しなくなった。書き換えを外すと、戻った
 - 見つけ方: 反応の一覧を引いた結果が、空になっていた (`SCR_AIConfigComponent.PerformDangerReaction` の中の `m_mDangerReactions[...]`)。書き換えた機能のテストだけでなく、書き換えたクラスの、本体の動きが残っているかを、テストで見る
 - 代わりに: そのクラスが呼ぶ先の、設定から作られないクラス (コンポーネントや、ふつうのクラス) で拾う。銃声は、`SCR_AIGroupPerception.AddOrUpdateGunshot` で拾った
-- 未確認: 書き換えた側にも `[BaseContainerProps()]` を付ければ、作られるのか。ほかの、設定から作られるクラス (反応、行動の設定、ウェイポイントなど) でも、同じことが起きるのか
+- 2つ目の例 (1.9.0.37、2026-12-03、専用サーバー): 降車の依頼への反応 `SCR_AIGoalReaction_GetOutVehicle` を書き換えて、`PerformReaction` を `override` した。降車の依頼が、兵士にも、分隊にも、働かなくなった (動けない車両から、誰も降りない。降車のウェイポイントでも、降りない)。同じ名前のメソッドを、2つとも `override` しても、同じだった。書き換えを外すと、戻った。代わりに、依頼を出す側の、静的なメソッド (`SCR_AIMessageHandling.SendDismountMessage`) を書き換えた。静的なメソッドは、`static override` で書き換えられ、`super` も呼べた
+- 未確認: 書き換えた側にも `[BaseContainerProps()]` を付ければ、作られるのか。反応 (`SCR_AIDangerReaction_*`、`SCR_AIGoalReaction_*`) の2つでは起きた。行動の設定や、ウェイポイントなど、ほかの、設定から作られるクラスでも、同じことが起きるのか
 
 ## 文法で、C# や Java と違うところ
 

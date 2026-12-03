@@ -104,6 +104,11 @@ class SKM_SquadState
 	protected vector m_vExposedPos;
 	// 2秒おきの判定の、その時点の値。外から、後で読み直すと、分隊が動いた後の値になり、判定が早すぎたか、遅すぎたかが分からない
 	protected float m_fUnexposedAtM = -1;
+	// 動けない車両に留めている銃手。降車の依頼を断った兵士を覚え、段階が下がったら、出し直す
+	protected ref array<AIAgent> m_aHeldGunners = {};
+	// 降車を出し直した銃手。車両から出たら、分隊のところへ向かわせる
+	protected ref array<AIAgent> m_aRejoiningGunners = {};
+	protected float m_fRejoinSinceMs;
 	protected float m_fFiringEnemyM = -1;
 	protected float m_fExposedMs;
 	protected SKM_EExposeReason m_eExposeReason;
@@ -220,6 +225,52 @@ class SKM_SquadState
 	{
 		if (m_fFiringEnemyM < 0 || distM < m_fFiringEnemyM)
 			m_fFiringEnemyM = distM;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 降車の依頼を断った銃手を、覚える。すでに覚えていれば、偽を返す
+	bool NoteHeldGunner(AIAgent gunner)
+	{
+		if (m_aHeldGunners.Contains(gunner))
+			return false;
+
+		m_aHeldGunners.Insert(gunner);
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool HasHeldGunners()
+	{
+		return !m_aHeldGunners.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 覚えている銃手を、渡して、忘れる
+	void TakeHeldGunners(notnull array<AIAgent> outGunners)
+	{
+		outGunners.Copy(m_aHeldGunners);
+		m_aHeldGunners.Clear();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 降車を出し直した銃手を、覚える
+	void NoteRejoiningGunner(AIAgent gunner, float nowMs)
+	{
+		m_aRejoiningGunners.Insert(gunner);
+		m_fRejoinSinceMs = nowMs;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	array<AIAgent> GetRejoiningGunners()
+	{
+		return m_aRejoiningGunners;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 降車を、最後に出し直した時刻
+	float GetRejoinSinceMs()
+	{
+		return m_fRejoinSinceMs;
 	}
 
 	//------------------------------------------------------------------------------------------------
