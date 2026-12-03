@@ -75,7 +75,9 @@ class SKM_VehicleGunnerHold
 	//! 分隊が、この車両に、今、銃手を留めているか。留めるべき銃手が、実際に銃座にいるときだけ、真
 	static bool IsHolding(notnull SCR_AIGroupUtilityComponent utility, SCR_AIGroupVehicle vehicle)
 	{
-		if (!vehicle || !utility.m_Owner)
+		// 本体は、運転手を送る処理が動く間、0.1秒おきに、車両ごとに、これを呼ぶ。
+		// ほとんどの車両は、動けるので、先に車両の側を見て、兵士を1人ずつ調べずに済ませる
+		if (!utility.m_Owner || !IsImmobileButArmed(vehicle))
 			return false;
 
 		array<AIAgent> agents = {};
@@ -247,15 +249,17 @@ class SKM_VehicleGunnerHold
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊が、車両から離れているか。分隊長の位置で見る。分隊長がいないか、銃手自身が分隊長なら、兵士の位置の平均で見る
+	//! 分隊が、車両から離れているか。分隊長の位置で見る。分隊長がいないか、銃手自身が分隊長なら、ほかの兵士の位置で見る。
+	//! 兵士の位置の平均 (GetCenterOfMass) は、使わない。車両にいる銃手が平均に入るので、人数の少ない分隊ほど、
+	//! 離れたと見るまでの距離が延びる (2人の分隊で、2倍)。
+	//! ほかに、意識のある兵士がいなければ、偽。向かわせる先がないので、銃座に残す
 	protected bool IsSquadAway(notnull SCR_AIGroupUtilityComponent utility, notnull IEntity vehicle, notnull IEntity gunner)
 	{
-		vector squadPos = utility.m_Owner.GetCenterOfMass();
-		IEntity leader = utility.m_Owner.GetLeaderEntity();
-		if (leader && leader != gunner)
-			squadPos = leader.GetOrigin();
+		IEntity squad = utility.m_Owner.GetLeaderEntity();
+		if (!squad || squad == gunner)
+			squad = FindOtherMember(utility, gunner);
 
-		return vector.DistanceXZ(squadPos, vehicle.GetOrigin()) >= SQUAD_AWAY_M;
+		return squad && vector.DistanceXZ(squad.GetOrigin(), vehicle.GetOrigin()) >= SQUAD_AWAY_M;
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -246,7 +246,7 @@ class SKMT_Runner
 			CaseVehicle(VEHICLE_UNARMED, true, SCR_EBurningState.NONE, true);
 		else if (name == "VEHICLE_ARMED_UNSHOT")
 			CaseVehicle(VEHICLE_ARMED, true);
-		else if (name == "GUNNER_STAY" || name == "GUNNER_LEADER" || name == "GUNNER_STAY_NEAR" || name == "GUNNER_SMOKE" || name == "GUNNER_HEAVYSMOKE" || name == "GUNNER_IGNITING" || name == "GUNNER_BURN_LATER" || name == "GUNNER_LEAVE" || name == "GUNNER_WAIT_NEAR" || name == "GUNNER_WARY" || name == "GUNNER_ORDER_OUT" || name == "GUNNER_OTHER_SENDER")
+		else if (name == "GUNNER_STAY" || name == "GUNNER_LEADER" || name == "GUNNER_STAY_NEAR" || name == "GUNNER_SMOKE" || name == "GUNNER_HEAVYSMOKE" || name == "GUNNER_IGNITING" || name == "GUNNER_BURN_LATER" || name == "GUNNER_LEAVE" || name == "GUNNER_LEADER_LEAVE" || name == "GUNNER_WAIT_NEAR" || name == "GUNNER_WARY" || name == "GUNNER_ORDER_OUT" || name == "GUNNER_OTHER_SENDER")
 		{
 			m_sGunnerCase = name;
 			CaseVehicle(VEHICLE_ARMED);
@@ -730,7 +730,7 @@ class SKMT_Runner
 		}
 
 		// 本体は、分隊長を、銃座には座らせなかった (2026-12-03、41回の記録)。分隊長が銃座に残る場面は、指名して作る
-		if (m_sGunnerCase == "GUNNER_LEADER")
+		if (m_sGunnerCase == "GUNNER_LEADER" || m_sGunnerCase == "GUNNER_LEADER_LEAVE")
 		{
 			m_Group.SetNewLeader(m_GunnerAgent);
 			if (m_Group.GetLeaderAgent() != m_GunnerAgent)
@@ -760,7 +760,7 @@ class SKMT_Runner
 
 		m_iGunnerLimitS = GUNNER_WATCH_S;
 		// 段階が下がるのを待つケースでは、保つ時間を縮める。交戦と接敵間近を合わせた時間の後に、警戒に下がる
-		if (m_sGunnerCase == "GUNNER_LEAVE" || m_sGunnerCase == "GUNNER_WAIT_NEAR")
+		if (m_sGunnerCase == "GUNNER_LEAVE" || m_sGunnerCase == "GUNNER_LEADER_LEAVE" || m_sGunnerCase == "GUNNER_WAIT_NEAR")
 		{
 			SaveHoldTimes();
 			SKM_AlertTuning.s_iEngagedHoldMs = GUNNER_SHORT_ENGAGED_S * 1000;
@@ -885,12 +885,26 @@ class SKMT_Runner
 		if (ridersMoved > m_fGunnerRidersMovedM)
 			m_fGunnerRidersMovedM = ridersMoved;
 
-		// 降りた銃手が、分隊長のところへ来たか。銃手が分隊長のときは、測れない
+		// 降りた銃手が、分隊長のところへ来たか。銃手が分隊長のときは、乗っていた兵士のうち、いちばん近い者までの距離で見る
 		float toLeader = -1;
 		IEntity leader = m_Group.GetLeaderEntity();
 		IEntity gunner = m_GunnerAgent.GetControlledEntity();
 		if (leader && gunner && leader != gunner)
+		{
 			toLeader = vector.DistanceXZ(leader.GetOrigin(), gunner.GetOrigin());
+		}
+		else if (gunner)
+		{
+			foreach (AIAgent other : m_aGunnerRiders)
+			{
+				if (!other || !other.GetControlledEntity())
+					continue;
+
+				float toOther = vector.DistanceXZ(other.GetControlledEntity().GetOrigin(), gunner.GetOrigin());
+				if (toLeader < 0 || toOther < toLeader)
+					toLeader = toOther;
+			}
+		}
 
 		if (high)
 			m_bGunnerSawHigh = true;
@@ -1092,7 +1106,7 @@ class SKMT_Runner
 			return string.Empty;
 		}
 
-		// GUNNER_LEAVE
+		// GUNNER_LEAVE、GUNNER_LEADER_LEAVE
 		if (inVehicle != 0)
 			return "the gunner stayed after the stage dropped and the squad had moved away";
 
@@ -1100,7 +1114,7 @@ class SKMT_Runner
 			return "the gunner left, but not because the mod released them after the stage dropped";
 
 		if (toLeaderM < 0)
-			return "the gunner is the leader, so following the squad cannot be measured";
+			return "nobody to measure the gunner's distance to";
 
 		if (toLeaderM > GUNNER_REJOINED_M)
 			return "the gunner got out but did not come to the squad";
