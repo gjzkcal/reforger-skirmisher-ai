@@ -1114,14 +1114,15 @@ class SKMT_Runner
 		else if (m_sVoiceCase == "EXPOSE_FIRING" || m_sVoiceCase == "EXPOSE_FIRING_FAR")
 		{
 			// 敵にだけ、撃たせない。自分から撃って、露呈するのを見る。
-			// 遠くから撃つ場合は、敵を遠くに置けない (歩いてくる敵に気づくのは、45〜70 m)。代わりに、位置を知られる距離を、1 m に縮める。
-			// 撃たない敵が、撃っている兵士の 1 m 以内まで歩いてくると、正しく露呈して、このケースは失敗する
+			// 遠くから撃つ場合は、敵を遠くに置けない (歩いてくる敵に気づくのは、45〜70 m)。代わりに、位置を知られる距離を、0 にする。
+			// 短い距離 (5 m など) にすると、歩いてくる敵が、その内側に入ったときに、正しく露呈して、このケースが失敗する。
+			// 0 なら、敵がどこまで近づいても、距離の外。距離を比べる処理を通ったことは、「敵を知っていた」ことで見る
 			if (m_sVoiceCase == "EXPOSE_FIRING_FAR")
 			{
 				SaveExposeRanges();
-				SKM_AlertTuning.s_fExposeSuppressedM = 1;
-				SKM_AlertTuning.s_fExposeSmallArmsM = 1;
-				SKM_AlertTuning.s_fExposeHeavyM = 1;
+				SKM_AlertTuning.s_fExposeSuppressedM = 0;
+				SKM_AlertTuning.s_fExposeSmallArmsM = 0;
+				SKM_AlertTuning.s_fExposeHeavyM = 0;
 			}
 
 			if (!SpawnApproachingEnemy(origin, true))
@@ -1283,6 +1284,9 @@ class SKMT_Runner
 		{
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 			m_bVoicePrepared = state.IsExposed();
+			// 動いた距離は、Mod が覚えた、露呈した位置から測る。Mod が、解けるかを決めるのと、同じ基準
+			if (m_bVoicePrepared)
+				m_vMoveStart = state.GetExposedPos();
 		}
 	}
 
@@ -1465,8 +1469,8 @@ class SKMT_Runner
 			if (!m_bVoiceSawUnexposed || m_eVoiceLastReason != SKM_EExposeReason.MOVED)
 				return "the squad did not become unexposed by moving away";
 
-			// 見るのは5秒おきなので、解けた時点の距離は、少し手前でも通す
-			if (m_fVoiceUnexposedAtM < SKM_AlertTuning.s_fUnexposeMoveM - 10)
+			// 見るのは、解けた後。分隊は、離れる向きに動き続けているので、ここで読む距離は、解けた時点の距離より短くならない
+			if (m_fVoiceUnexposedAtM < SKM_AlertTuning.s_fUnexposeMoveM)
 				return "the squad became unexposed before it moved far enough";
 
 			// Mod が見るのは2秒おき、ここで見るのは5秒おき。走る分隊は、その間に、30 m ほど進む
