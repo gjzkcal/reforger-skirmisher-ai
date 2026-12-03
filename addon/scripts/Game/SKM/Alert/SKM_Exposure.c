@@ -13,8 +13,9 @@ class SKM_Exposure
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 兵士が、撃つ行動を取っている。その武器の音で位置を知られる距離の中に、分隊が知っている敵がいれば、露呈する
-	static void OnFiring(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent shooter, float nowMs)
+	//! 兵士が、撃つ行動を取っている。その武器の音で位置を知られる距離の中に、分隊が知っている敵か、その兵士が狙っている敵がいれば、露呈する
+	//! param action 兵士が取っている、撃つ行動
+	static void OnFiring(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent shooter, float nowMs, AIActionBase action)
 	{
 		if (!shooter)
 			return;
@@ -24,7 +25,10 @@ class SKM_Exposure
 		if (!soldier)
 			return;
 
-		float enemyM = GetNearestKnownEnemyM(utility, soldier.GetOrigin());
+		// 分隊が敵を知るのは、約2秒おきの、知覚の取り込みのとき (SCR_AIGroupPerception の PERCEPTION_UPDATE_TIMER_MS。
+		// 1.9.0.37、2026-12-03 に、本体のスクリプトで確かめた)。兵士が見つけた直後の敵は、まだ、分隊の知っている敵に入っていない。
+		// 分隊の側だけを見ると、見つけてすぐに撃って倒した場合に、露呈しない。撃つ兵士は、自分が狙っている相手を知っている
+		float enemyM = Math.Min(GetNearestKnownEnemyM(utility, soldier.GetOrigin()), GetOwnTargetM(soldier.GetOrigin(), action));
 		if (enemyM < float.MAX)
 			utility.SKM_GetState().NoteFiringEnemy(enemyM);
 
@@ -34,6 +38,18 @@ class SKM_Exposure
 		vector pos;
 		if (GetPos(utility, pos))
 			utility.SKM_GetState().Expose(SKM_EExposeReason.FIRED, pos, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃つ行動が狙っている相手までの距離。その兵士が、相手を最後に見た位置で測る。相手を持たない行動 (制圧射撃) では、とても大きい値。
+	//! 制圧射撃は、敵のいそうな場所を撃つ行動で、狙う相手の兵士を持たない
+	static float GetOwnTargetM(vector from, AIActionBase action)
+	{
+		SCR_AIAttackBehavior attack = SCR_AIAttackBehavior.Cast(action);
+		if (!attack || !attack.m_Target || !attack.m_Target.m_Value)
+			return float.MAX;
+
+		return vector.Distance(from, attack.m_Target.m_Value.GetLastSeenPosition());
 	}
 
 	//------------------------------------------------------------------------------------------------

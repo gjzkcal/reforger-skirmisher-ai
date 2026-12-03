@@ -106,6 +106,8 @@ class SKMT_Runner
 	protected SKM_EExposeReason m_eVoiceFirstReason;
 	protected SKM_EExposeReason m_eVoiceLastReason;
 	protected float m_fVoiceMovedM;
+	// 真の間、Mod には、分隊が敵を1人も知らないように見せる (この下の、SKM_Exposure の書き換え)
+	static bool s_bHideSquadEnemies;
 	protected float m_fVoiceUnexposedAtM;
 	protected int m_iVoiceSpoken;
 	protected int m_iVoiceSilenced;
@@ -240,6 +242,7 @@ class SKMT_Runner
 		m_ThirdGroup = null;
 		RestoreHoldTimes();
 		RestoreExposeRanges();
+		s_bHideSquadEnemies = false;
 		// 戦闘の場所の記録は、分隊が消えても残る。残すと、後のケースの分隊が、目的地の近くの記録に反応する
 		SKM_FightSites.Clear();
 
@@ -1111,7 +1114,7 @@ class SKMT_Runner
 			if (!SpawnApproachingEnemy(origin, false))
 				return;
 		}
-		else if (m_sVoiceCase == "EXPOSE_FIRING" || m_sVoiceCase == "EXPOSE_FIRING_FAR")
+		else if (m_sVoiceCase == "EXPOSE_FIRING" || m_sVoiceCase == "EXPOSE_FIRING_FAR" || m_sVoiceCase == "EXPOSE_FIRING_UNKNOWN")
 		{
 			// 敵にだけ、撃たせない。自分から撃って、露呈するのを見る。
 			// 遠くから撃つ場合は、敵を遠くに置けない (歩いてくる敵に気づくのは、45〜70 m)。代わりに、位置を知られる距離を、負の値にする。
@@ -1125,6 +1128,11 @@ class SKMT_Runner
 				SKM_AlertTuning.s_fExposeSmallArmsM = -1;
 				SKM_AlertTuning.s_fExposeHeavyM = -1;
 			}
+
+			// 兵士が見つけた敵を、分隊がまだ知らない間に撃つ場面は、時間が2秒以内で、狙って作れない。
+			// 代わりに、分隊が敵を知らないように見せて、撃つ兵士が狙っている相手だけで、露呈が立つのを見る
+			if (m_sVoiceCase == "EXPOSE_FIRING_UNKNOWN")
+				s_bHideSquadEnemies = true;
 
 			if (!SpawnApproachingEnemy(origin, true))
 				return;
@@ -1301,7 +1309,7 @@ class SKMT_Runner
 
 		// 起きないことを見るケースは、きっかけが届いてから、しばらく見続ける
 		bool started;
-		if (m_sVoiceCase == "EXPOSE_FIRING")
+		if (m_sVoiceCase == "EXPOSE_FIRING" || m_sVoiceCase == "EXPOSE_FIRING_UNKNOWN")
 			started = m_bVoiceSawExposed;
 		else if (m_sVoiceCase == "EXPOSE_FIRING_FAR")
 			started = Received(SKM_EAlertReason.FIRING);
@@ -1349,7 +1357,7 @@ class SKMT_Runner
 		if (m_sVoiceCase == "EXPOSE_FIRING")
 			SKMT_Log.Line(string.Format("VOICEAFTER,spokenAtExposed=%1,spoken=%2,watched=%3,until=%4", m_iVoiceSpokenAtExposed, m_iVoiceSpoken, m_iWatchedS, m_iVoiceSettledAtS));
 
-		if (m_sVoiceCase == "EXPOSE_MOVE" || m_sVoiceCase == "EXPOSE_FIRING_FAR")
+		if (m_sVoiceCase == "EXPOSE_MOVE" || m_sVoiceCase == "EXPOSE_FIRING_FAR" || m_sVoiceCase == "EXPOSE_FIRING_UNKNOWN")
 			SKMT_Log.Line(string.Format("VOICEMOD,unexposedAt=%1,firingEnemy=%2", Math.Round(m_fVoiceUnexposedAtM), Math.Round(m_fVoiceFiringEnemyM)));
 
 		string problem = JudgeVoice(voiceOn);
@@ -1442,6 +1450,21 @@ class SKMT_Runner
 
 			if (m_iVoiceSpoken <= m_iVoiceSpokenAtExposed)
 				return "the squad did not speak after it became exposed";
+
+			return string.Empty;
+		}
+
+		if (m_sVoiceCase == "EXPOSE_FIRING_UNKNOWN")
+		{
+			if (Received(SKM_EAlertReason.SHOT_AT))
+				return "the squad was shot at although the enemy holds fire";
+
+			if (!m_bVoiceSawExposed || m_eVoiceFirstReason != SKM_EExposeReason.FIRED)
+				return "the squad was not exposed by firing at an enemy that only the shooter knows";
+
+			// 比べた距離が、撃つ兵士の相手までの、実際にありうる距離か。歩いてくる敵に気づくのは、45〜70 m
+			if (m_fVoiceFiringEnemyM < 0 || m_fVoiceFiringEnemyM > SKM_AlertTuning.s_fExposeSmallArmsM)
+				return "the distance to the shooter's own target was not compared";
 
 			return string.Empty;
 		}
@@ -2422,5 +2445,18 @@ modded class ArmaReforgerScripted
 
 		GetCallqueue().CallLater(SKMT_Runner.Start, delay);
 		return result;
+	}
+}
+
+//! テストの間だけ、分隊が敵を1人も知らないように見せる。兵士が見つけた敵を、分隊が知る前に撃つ場面の代わり
+modded class SKM_Exposure
+{
+	//------------------------------------------------------------------------------------------------
+	static override float GetNearestKnownEnemyM(notnull SCR_AIGroupUtilityComponent utility, vector from)
+	{
+		if (SKMT_Runner.s_bHideSquadEnemies)
+			return float.MAX;
+
+		return super.GetNearestKnownEnemyM(utility, from);
 	}
 }
