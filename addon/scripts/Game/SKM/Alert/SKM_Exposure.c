@@ -21,7 +21,14 @@ class SKM_Exposure
 
 		// 音が出るのは、撃つ兵士の位置。分隊の位置から測ると、広がった分隊では、兵士と敵の距離と、ずれる
 		IEntity soldier = shooter.GetControlledEntity();
-		if (!soldier || GetNearestKnownEnemyM(utility, soldier.GetOrigin()) > GetExposingRangeM(shooter))
+		if (!soldier)
+			return;
+
+		float enemyM = GetNearestKnownEnemyM(utility, soldier.GetOrigin());
+		if (enemyM < float.MAX)
+			utility.SKM_GetState().NoteFiringEnemy(enemyM);
+
+		if (enemyM > GetExposingRangeM(shooter))
 			return;
 
 		vector pos;

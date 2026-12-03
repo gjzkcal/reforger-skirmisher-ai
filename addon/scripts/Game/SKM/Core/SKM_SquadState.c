@@ -102,6 +102,9 @@ class SKM_SquadState
 	protected float m_fNextFightReportMs;
 	// 最後に、露呈のきっかけがあったときの、分隊の位置と時刻。露呈している間、きっかけのたびに更新する
 	protected vector m_vExposedPos;
+	// 2秒おきの判定の、その時点の値。外から、後で読み直すと、分隊が動いた後の値になり、判定が早すぎたか、遅すぎたかが分からない
+	protected float m_fUnexposedAtM = -1;
+	protected float m_fFiringEnemyM = -1;
 	protected float m_fExposedMs;
 	protected SKM_EExposeReason m_eExposeReason;
 	// 露呈している分隊が、遮蔽物に隠れ始めた時刻。隠れていない間と、露呈していない間は、負の値
@@ -198,6 +201,28 @@ class SKM_SquadState
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 離れたことで露呈が解けた時点の、露呈した位置からの距離 (m)。まだ、離れて解けたことがなければ、負の値
+	float GetUnexposedAtM()
+	{
+		return m_fUnexposedAtM;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士が撃ったときに、位置を知られる距離と比べた、知っている敵までの距離 (m) のうち、いちばん短いもの。
+	//! 敵を知っている状態で撃ったことが、まだなければ、負の値
+	float GetFiringEnemyM()
+	{
+		return m_fFiringEnemyM;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void NoteFiringEnemy(float distM)
+	{
+		if (m_fFiringEnemyM < 0 || distM < m_fFiringEnemyM)
+			m_fFiringEnemyM = distM;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	float GetExposedMs()
 	{
 		return m_fExposedMs;
@@ -219,7 +244,8 @@ class SKM_SquadState
 	}
 
 	//------------------------------------------------------------------------------------------------
-	void Unexpose(SKM_EExposeReason reason)
+	//! \param movedM 離れたことで解く (MOVED) ときの、露呈した位置からの距離。ほかの理由では、渡さない
+	void Unexpose(SKM_EExposeReason reason, float movedM = -1)
 	{
 		if (!m_bExposed)
 			return;
@@ -227,6 +253,9 @@ class SKM_SquadState
 		m_bExposed = false;
 		m_eExposeReason = reason;
 		m_fHidingSinceMs = -1;
+		if (movedM >= 0)
+			m_fUnexposedAtM = movedM;
+
 		SKM_Log.Line(string.Format("EXPOSED,0:%1,squad=%2", typename.EnumToString(SKM_EExposeReason, reason), m_sLabel));
 	}
 

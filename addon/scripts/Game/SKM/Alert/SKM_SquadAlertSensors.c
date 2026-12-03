@@ -87,10 +87,14 @@ class SKM_SquadAlertSensors
 
 		// 露呈した位置から離れたら、解ける。撃たれた場所に留まっている間は、解けない
 		vector pos;
-		if (SKM_Exposure.GetPos(utility, pos) && vector.DistanceXZ(pos, state.GetExposedPos()) > SKM_AlertTuning.s_fUnexposeMoveM)
+		if (SKM_Exposure.GetPos(utility, pos))
 		{
-			state.Unexpose(SKM_EExposeReason.MOVED);
-			return;
+			float movedM = vector.DistanceXZ(pos, state.GetExposedPos());
+			if (movedM > SKM_AlertTuning.s_fUnexposeMoveM)
+			{
+				state.Unexpose(SKM_EExposeReason.MOVED, movedM);
+				return;
+			}
 		}
 
 		// 留まっていても、遮蔽物に隠れたまま、きっかけのない時間が続いたら、解ける。

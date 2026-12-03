@@ -111,7 +111,7 @@ class SKMT_Runner
 	protected int m_iVoiceSilenced;
 	protected int m_iVoiceSettledAtS;
 	protected bool m_bVoiceGroupLost;
-	protected bool m_bVoiceKnewEnemy;
+	protected float m_fVoiceFiringEnemyM;
 	protected int m_iVoiceSpokenAtExposed;
 	protected bool m_bVoiceSawActive;
 	protected bool m_bVoiceSawHiding;
@@ -1050,7 +1050,7 @@ class SKMT_Runner
 		m_iVoiceSilenced = 0;
 		m_iVoiceSettledAtS = 0;
 		m_bVoiceGroupLost = false;
-		m_bVoiceKnewEnemy = false;
+		m_fVoiceFiringEnemyM = -1;
 		m_iVoiceSpokenAtExposed = 0;
 		m_bVoiceSawActive = false;
 		m_bVoiceSawHiding = false;
@@ -1114,15 +1114,16 @@ class SKMT_Runner
 		else if (m_sVoiceCase == "EXPOSE_FIRING" || m_sVoiceCase == "EXPOSE_FIRING_FAR")
 		{
 			// 敵にだけ、撃たせない。自分から撃って、露呈するのを見る。
-			// 遠くから撃つ場合は、敵を遠くに置けない (歩いてくる敵に気づくのは、45〜70 m)。代わりに、位置を知られる距離を、0 にする。
+			// 遠くから撃つ場合は、敵を遠くに置けない (歩いてくる敵に気づくのは、45〜70 m)。代わりに、位置を知られる距離を、負の値にする。
 			// 短い距離 (5 m など) にすると、歩いてくる敵が、その内側に入ったときに、正しく露呈して、このケースが失敗する。
-			// 0 なら、敵がどこまで近づいても、距離の外。距離を比べる処理を通ったことは、「敵を知っていた」ことで見る
+			// 0 でも、敵までの距離が、ちょうど 0 なら、内側になる。負の値なら、どの距離も外。
+			// 距離を比べる処理を通ったことは、Mod が、撃ったときに比べた距離を、覚えていることで見る
 			if (m_sVoiceCase == "EXPOSE_FIRING_FAR")
 			{
 				SaveExposeRanges();
-				SKM_AlertTuning.s_fExposeSuppressedM = 0;
-				SKM_AlertTuning.s_fExposeSmallArmsM = 0;
-				SKM_AlertTuning.s_fExposeHeavyM = 0;
+				SKM_AlertTuning.s_fExposeSuppressedM = -1;
+				SKM_AlertTuning.s_fExposeSmallArmsM = -1;
+				SKM_AlertTuning.s_fExposeHeavyM = -1;
 			}
 
 			if (!SpawnApproachingEnemy(origin, true))
@@ -1178,12 +1179,9 @@ class SKMT_Runner
 
 		vector pos;
 		if (SKM_Exposure.GetPos(utility, pos))
-		{
 			m_fVoiceMovedM = vector.DistanceXZ(pos, m_vMoveStart);
-			// 分隊が、敵を1人も知らなければ、敵までの距離は、とても大きい値になり、どの距離でも「外」になる
-			if (SKM_Exposure.GetNearestKnownEnemyM(utility, pos) < float.MAX)
-				m_bVoiceKnewEnemy = true;
-		}
+
+		m_fVoiceFiringEnemyM = state.GetFiringEnemyM();
 
 		m_bVoiceExposed = state.IsExposed();
 		m_eVoiceLastReason = state.GetExposeReason();
@@ -1197,7 +1195,8 @@ class SKMT_Runner
 		if (!m_bVoiceExposed && m_bVoiceSawExposed && !m_bVoiceSawUnexposed)
 		{
 			m_bVoiceSawUnexposed = true;
-			m_fVoiceUnexposedAtM = m_fVoiceMovedM;
+			// ここで測り直すと、解けた後に進んだ分が入り、早すぎる解除を見逃す。Mod が、解いた時点で測った距離を読む
+			m_fVoiceUnexposedAtM = state.GetUnexposedAtM();
 		}
 
 		m_iVoiceSpoken = state.GetVoicesSpoken();
@@ -1350,6 +1349,9 @@ class SKMT_Runner
 		if (m_sVoiceCase == "EXPOSE_FIRING")
 			SKMT_Log.Line(string.Format("VOICEAFTER,spokenAtExposed=%1,spoken=%2,watched=%3,until=%4", m_iVoiceSpokenAtExposed, m_iVoiceSpoken, m_iWatchedS, m_iVoiceSettledAtS));
 
+		if (m_sVoiceCase == "EXPOSE_MOVE" || m_sVoiceCase == "EXPOSE_FIRING_FAR")
+			SKMT_Log.Line(string.Format("VOICEMOD,unexposedAt=%1,firingEnemy=%2", Math.Round(m_fVoiceUnexposedAtM), Math.Round(m_fVoiceFiringEnemyM)));
+
 		string problem = JudgeVoice(voiceOn);
 		if (problem.IsEmpty())
 			Finish();
@@ -1452,8 +1454,8 @@ class SKMT_Runner
 			if (!Received(SKM_EAlertReason.FIRING))
 				return "the squad never fired";
 
-			if (!m_bVoiceKnewEnemy)
-				return "the squad knew no enemy, so the distance was never compared";
+			if (m_fVoiceFiringEnemyM < 0)
+				return "no soldier fired while the squad knew an enemy, so the distance was never compared";
 
 			if (m_bVoiceSawExposed)
 				return "the squad was exposed by firing from outside the exposing range";
@@ -1469,12 +1471,11 @@ class SKMT_Runner
 			if (!m_bVoiceSawUnexposed || m_eVoiceLastReason != SKM_EExposeReason.MOVED)
 				return "the squad did not become unexposed by moving away";
 
-			// 見るのは、解けた後。分隊は、離れる向きに動き続けているので、ここで読む距離は、解けた時点の距離より短くならない
-			if (m_fVoiceUnexposedAtM < SKM_AlertTuning.s_fUnexposeMoveM)
+			if (m_fVoiceUnexposedAtM <= SKM_AlertTuning.s_fUnexposeMoveM)
 				return "the squad became unexposed before it moved far enough";
 
-			// Mod が見るのは2秒おき、ここで見るのは5秒おき。走る分隊は、その間に、30 m ほど進む
-			if (m_fVoiceUnexposedAtM > SKM_AlertTuning.s_fUnexposeMoveM + 40)
+			// Mod が見るのは2秒おき。走る分隊は、その間に、15 m ほど進む
+			if (m_fVoiceUnexposedAtM > SKM_AlertTuning.s_fUnexposeMoveM + 20)
 				return "the squad stayed exposed long after it had moved away";
 
 			return string.Empty;
