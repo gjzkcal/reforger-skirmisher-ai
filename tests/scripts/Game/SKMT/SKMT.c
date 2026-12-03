@@ -98,7 +98,6 @@ class SKMT_Runner
 	protected string m_sVoiceCase;
 	protected int m_iVoiceLimitS;
 	protected bool m_bVoicePrepared;
-	protected bool m_bVoiceChecked;
 	protected bool m_bVoiceBypassUnexposed;
 	protected bool m_bVoiceBypassExposed;
 	protected bool m_bVoiceExposed;
@@ -111,6 +110,14 @@ class SKMT_Runner
 	protected int m_iVoiceSpoken;
 	protected int m_iVoiceSilenced;
 	protected int m_iVoiceSettledAtS;
+	protected bool m_bVoiceGroupLost;
+	protected bool m_bVoiceKnewEnemy;
+	protected int m_iVoiceSpokenAtExposed;
+	protected bool m_bVoiceSawActive;
+	protected bool m_bVoiceSawHiding;
+	protected int m_iRangeSmall;
+	protected int m_iRangeHeavy;
+	protected int m_iRangeWrong;
 	protected ref array<float> m_aSavedExposeM = {};
 	protected SCR_EBurningState m_eFireState;
 	protected vector m_vVehicleStart;
@@ -758,12 +765,8 @@ class SKMT_Runner
 		if (m_iWatchedS == CONTACT_STEP_S && m_bEnemyHoldsFire && !CheckHoldDecision())
 			return;
 
-		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup)
-		{
-			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Vehicle.GetOrigin()));
-			if (wp)
-				m_EnemyGroup.AddWaypoint(wp);
-		}
+		if (m_iWatchedS == ENEMY_MOVE_AT_S)
+			SendEnemyTo(m_Vehicle.GetOrigin());
 
 		int inVehicle = CountInVehicle();
 		if (inVehicle < m_iMinInVehicle)
@@ -1034,7 +1037,6 @@ class SKMT_Runner
 		m_iWatchedS = 0;
 		m_iVoiceLimitS = 90;
 		m_bVoicePrepared = false;
-		m_bVoiceChecked = false;
 		m_bVoiceBypassUnexposed = false;
 		m_bVoiceBypassExposed = false;
 		m_bVoiceExposed = false;
@@ -1047,6 +1049,14 @@ class SKMT_Runner
 		m_iVoiceSpoken = 0;
 		m_iVoiceSilenced = 0;
 		m_iVoiceSettledAtS = 0;
+		m_bVoiceGroupLost = false;
+		m_bVoiceKnewEnemy = false;
+		m_iVoiceSpokenAtExposed = 0;
+		m_bVoiceSawActive = false;
+		m_bVoiceSawHiding = false;
+		m_iRangeSmall = 0;
+		m_iRangeHeavy = 0;
+		m_iRangeWrong = 0;
 		m_aStageReceived.Clear();
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, GetSite()));
 		if (!m_Group)
@@ -1075,9 +1085,15 @@ class SKMT_Runner
 			return;
 		}
 
+		// 動いた距離は、Mod が、露呈した位置からの距離を測るのと、同じ位置で測る。別の位置で測ると、その差が、判定の余裕を食う
 		vector origin = m_Group.GetCenterOfMass();
-		m_vMoveStart = origin;
-		if (m_sVoiceCase == "VOICE_CHECK")
+		if (!SKM_Exposure.GetPos(utility, m_vMoveStart))
+		{
+			Fail("the squad has no position");
+			return;
+		}
+
+		if (m_sVoiceCase == "VOICE_CHECK" || m_sVoiceCase == "EXPOSE_RANGE")
 		{
 			m_iVoiceLimitS = 10;
 		}
@@ -1098,13 +1114,14 @@ class SKMT_Runner
 		else if (m_sVoiceCase == "EXPOSE_FIRING" || m_sVoiceCase == "EXPOSE_FIRING_FAR")
 		{
 			// 敵にだけ、撃たせない。自分から撃って、露呈するのを見る。
-			// 遠くから撃つ場合は、敵を遠くに置けない (歩いてくる敵に気づくのは、45〜70 m)。代わりに、位置を知られる距離を、5 m に縮める
+			// 遠くから撃つ場合は、敵を遠くに置けない (歩いてくる敵に気づくのは、45〜70 m)。代わりに、位置を知られる距離を、1 m に縮める。
+			// 撃たない敵が、撃っている兵士の 1 m 以内まで歩いてくると、正しく露呈して、このケースは失敗する
 			if (m_sVoiceCase == "EXPOSE_FIRING_FAR")
 			{
 				SaveExposeRanges();
-				SKM_AlertTuning.s_fExposeSuppressedM = 5;
-				SKM_AlertTuning.s_fExposeSmallArmsM = 5;
-				SKM_AlertTuning.s_fExposeHeavyM = 5;
+				SKM_AlertTuning.s_fExposeSuppressedM = 1;
+				SKM_AlertTuning.s_fExposeSmallArmsM = 1;
+				SKM_AlertTuning.s_fExposeHeavyM = 1;
 			}
 
 			if (!SpawnApproachingEnemy(origin, true))
@@ -1130,7 +1147,8 @@ class SKMT_Runner
 		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		if (!utility)
 		{
-			// 全員が倒れると、分隊が消える。最後に読んだ値で、判定する
+			// 全員が倒れると、分隊が消える。最後に読んだ値で、判定する。見続けるケースは、見終えていないので、失敗にする
+			m_bVoiceGroupLost = true;
 			EndVoice();
 			return;
 		}
@@ -1138,12 +1156,8 @@ class SKMT_Runner
 		m_iWatchedS += CONTACT_STEP_S;
 		KeepAwake(m_EnemyGroup);
 		SKM_SquadState state = utility.SKM_GetState();
-		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup)
-		{
-			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Group.GetCenterOfMass()));
-			if (wp)
-				m_EnemyGroup.AddWaypoint(wp);
-		}
+		if (m_iWatchedS == ENEMY_MOVE_AT_S)
+			SendEnemyTo(m_Group.GetCenterOfMass());
 
 		if (m_iWatchedS == CONTACT_STEP_S)
 			PrepareVoice(utility, state);
@@ -1161,18 +1175,22 @@ class SKMT_Runner
 				m_bVoicePrepared = false;
 		}
 
-		vector pos = m_Group.GetCenterOfMass();
-		IEntity leader = m_Group.GetLeaderEntity();
-		if (leader)
-			pos = leader.GetOrigin();
+		vector pos;
+		if (SKM_Exposure.GetPos(utility, pos))
+		{
+			m_fVoiceMovedM = vector.DistanceXZ(pos, m_vMoveStart);
+			// 分隊が、敵を1人も知らなければ、敵までの距離は、とても大きい値になり、どの距離でも「外」になる
+			if (SKM_Exposure.GetNearestKnownEnemyM(utility, pos) < float.MAX)
+				m_bVoiceKnewEnemy = true;
+		}
 
-		m_fVoiceMovedM = vector.DistanceXZ(pos, m_vMoveStart);
 		m_bVoiceExposed = state.IsExposed();
 		m_eVoiceLastReason = state.GetExposeReason();
 		if (m_bVoiceExposed && !m_bVoiceSawExposed)
 		{
 			m_bVoiceSawExposed = true;
 			m_eVoiceFirstReason = state.GetExposeReason();
+			m_iVoiceSpokenAtExposed = state.GetVoicesSpoken();
 		}
 
 		if (!m_bVoiceExposed && m_bVoiceSawExposed && !m_bVoiceSawUnexposed)
@@ -1184,6 +1202,20 @@ class SKMT_Runner
 		m_iVoiceSpoken = state.GetVoicesSpoken();
 		m_iVoiceSilenced = state.GetVoicesSilenced();
 		RememberReceived(state);
+		if (m_sVoiceCase == "EXPOSE_STAY")
+		{
+			int active;
+			int hiding;
+			SKM_SquadAlertSensors.CountHiding(utility, active, hiding);
+			if (active > 0)
+				m_bVoiceSawActive = true;
+
+			if (hiding > 0)
+				m_bVoiceSawHiding = true;
+
+			SKMT_Log.Line(string.Format("VOICECOVER,t=%1,active=%2,hiding=%3", m_iWatchedS, active, hiding));
+		}
+
 		SKMT_Log.Line(string.Format("VOICEWATCH,t=%1,exposed=%2,reason=%3,spoken=%4,silenced=%5,moved=%6,stage=%7", m_iWatchedS, m_bVoiceExposed, typename.EnumToString(SKM_EExposeReason, m_eVoiceLastReason), m_iVoiceSpoken, m_iVoiceSilenced, Math.Round(m_fVoiceMovedM), typename.EnumToString(SKM_EAlertStage, state.GetStage())));
 
 		if (m_iWatchedS < m_iVoiceLimitS && !VoiceIsSettled())
@@ -1210,7 +1242,40 @@ class SKMT_Runner
 			m_bVoiceBypassUnexposed = comms.CanBypass();
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 			m_bVoiceBypassExposed = comms.CanBypass();
-			m_bVoiceChecked = state.IsExposed();
+			m_bVoicePrepared = state.IsExposed();
+			return;
+		}
+
+		if (m_sVoiceCase == "EXPOSE_RANGE")
+		{
+			// 兵士ごとに、今持っている武器の種類と、撃つと位置を知られる距離を読む。機関銃手のいる分隊で、種類ごとに、距離が分かれるのを見る
+			array<AIAgent> agents = {};
+			m_Group.GetAgents(agents);
+			foreach (AIAgent member : agents)
+			{
+				SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(member);
+				if (!soldier || !soldier.m_UtilityComponent || !soldier.m_UtilityComponent.m_CombatComponent)
+					continue;
+
+				EWeaponType type = soldier.m_UtilityComponent.m_CombatComponent.GetCurrentWeaponType(true);
+				float range = SKM_Exposure.GetExposingRangeM(soldier);
+				SKMT_Log.Line(string.Format("VOICERANGE,weapon=%1,range=%2", typename.EnumToString(EWeaponType, type), range));
+				float expected = SKM_AlertTuning.s_fExposeSmallArmsM;
+				if (type == EWeaponType.WT_MACHINEGUN || type == EWeaponType.WT_ROCKETLAUNCHER || type == EWeaponType.WT_GRENADELAUNCHER || type == EWeaponType.WT_AUTOCANNON)
+				{
+					expected = SKM_AlertTuning.s_fExposeHeavyM;
+					m_iRangeHeavy++;
+				}
+				else
+				{
+					m_iRangeSmall++;
+				}
+
+				if (range != expected)
+					m_iRangeWrong++;
+			}
+
+			m_bVoicePrepared = true;
 			return;
 		}
 
@@ -1225,7 +1290,7 @@ class SKMT_Runner
 	//! 見たいことが、もう起きたか。撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく
 	protected bool VoiceIsSettled()
 	{
-		if (m_sVoiceCase == "EXPOSE_SHOT_AT" || m_sVoiceCase == "EXPOSE_FIRING")
+		if (m_sVoiceCase == "EXPOSE_SHOT_AT")
 			return m_bVoiceSawExposed;
 
 		if (m_sVoiceCase == "EXPOSE_MOVE")
@@ -1233,7 +1298,9 @@ class SKMT_Runner
 
 		// 起きないことを見るケースは、きっかけが届いてから、しばらく見続ける
 		bool started;
-		if (m_sVoiceCase == "EXPOSE_FIRING_FAR")
+		if (m_sVoiceCase == "EXPOSE_FIRING")
+			started = m_bVoiceSawExposed;
+		else if (m_sVoiceCase == "EXPOSE_FIRING_FAR")
 			started = Received(SKM_EAlertReason.FIRING);
 		else if (m_sVoiceCase == "VOICE_COUNT")
 			started = Received(SKM_EAlertReason.ENEMY_FOUND);
@@ -1244,9 +1311,19 @@ class SKMT_Runner
 			return false;
 
 		if (m_iVoiceSettledAtS == 0)
-			m_iVoiceSettledAtS = m_iWatchedS + 15;
+			m_iVoiceSettledAtS = m_iWatchedS + SettleWatchS();
 
 		return m_iWatchedS >= m_iVoiceSettledAtS;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! きっかけが届いてから、見続ける秒数。撃って露呈するケースは、露呈した後に、声が出るのを待つので、長めに見る
+	protected int SettleWatchS()
+	{
+		if (m_sVoiceCase == "EXPOSE_FIRING")
+			return 20;
+
+		return 15;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1264,7 +1341,10 @@ class SKMT_Runner
 		bool voiceOn = SKM_Settings.Get().m_bVoice;
 		SKMT_Log.Line(string.Format("VOICE,case=%1,voiceOn=%2,exposed=%3,first=%4,last=%5,spoken=%6,silenced=%7,moved=%8,received=%9", m_sVoiceCase, voiceOn, m_bVoiceExposed, typename.EnumToString(SKM_EExposeReason, m_eVoiceFirstReason), typename.EnumToString(SKM_EExposeReason, m_eVoiceLastReason), m_iVoiceSpoken, m_iVoiceSilenced, Math.Round(m_fVoiceMovedM), received));
 		if (m_sVoiceCase == "VOICE_CHECK")
-			SKMT_Log.Line(string.Format("VOICECHECK,checked=%1,bypassUnexposed=%2,bypassExposed=%3", m_bVoiceChecked, m_bVoiceBypassUnexposed, m_bVoiceBypassExposed));
+			SKMT_Log.Line(string.Format("VOICECHECK,checked=%1,bypassUnexposed=%2,bypassExposed=%3", m_bVoicePrepared, m_bVoiceBypassUnexposed, m_bVoiceBypassExposed));
+
+		if (m_sVoiceCase == "EXPOSE_FIRING")
+			SKMT_Log.Line(string.Format("VOICEAFTER,spokenAtExposed=%1,spoken=%2,watched=%3,until=%4", m_iVoiceSpokenAtExposed, m_iVoiceSpoken, m_iWatchedS, m_iVoiceSettledAtS));
 
 		string problem = JudgeVoice(voiceOn);
 		if (problem.IsEmpty())
@@ -1277,9 +1357,12 @@ class SKMT_Runner
 	//! 声と露呈のケースの結果を、期待と比べる。合っていれば空、違えば、その理由を返す
 	protected string JudgeVoice(bool voiceOn)
 	{
+		if (m_bVoiceGroupLost && m_sVoiceCase != "EXPOSE_SHOT_AT")
+			return "the squad vanished before the watch ended";
+
 		if (m_sVoiceCase == "VOICE_CHECK")
 		{
-			if (!m_bVoiceChecked)
+			if (!m_bVoicePrepared)
 				return "the check was not made, or the squad did not become exposed";
 
 			// 設定が無効のときは、本体の答えが、そのまま出る。露呈していなくても「省かない」でなければ、
@@ -1292,6 +1375,20 @@ class SKMT_Runner
 
 			if (voiceOn && m_bVoiceBypassExposed)
 				return "an exposed squad was silenced";
+
+			return string.Empty;
+		}
+
+		if (m_sVoiceCase == "EXPOSE_RANGE")
+		{
+			if (!m_bVoicePrepared)
+				return "the ranges were not read";
+
+			if (m_iRangeSmall == 0 || m_iRangeHeavy == 0)
+				return "the squad needs both a small arm and a heavy weapon, to tell the ranges apart";
+
+			if (m_iRangeWrong > 0)
+				return "a soldier's exposing range does not match the weapon type";
 
 			return string.Empty;
 		}
@@ -1333,6 +1430,13 @@ class SKMT_Runner
 			if (!m_bVoiceSawExposed || m_eVoiceFirstReason != SKM_EExposeReason.FIRED)
 				return "the squad was not exposed by firing";
 
+			// 露呈した後は、本体と同じに、声を出す。設定が無効のときも、本体が、ここで声を出すことを見る
+			if (m_iWatchedS < m_iVoiceSettledAtS)
+				return "the squad became exposed too late to watch what follows";
+
+			if (m_iVoiceSpoken <= m_iVoiceSpokenAtExposed)
+				return "the squad did not speak after it became exposed";
+
 			return string.Empty;
 		}
 
@@ -1343,6 +1447,9 @@ class SKMT_Runner
 
 			if (!Received(SKM_EAlertReason.FIRING))
 				return "the squad never fired";
+
+			if (!m_bVoiceKnewEnemy)
+				return "the squad knew no enemy, so the distance was never compared";
 
 			if (m_bVoiceSawExposed)
 				return "the squad was exposed by firing from outside the exposing range";
@@ -1362,6 +1469,10 @@ class SKMT_Runner
 			if (m_fVoiceUnexposedAtM < SKM_AlertTuning.s_fUnexposeMoveM - 10)
 				return "the squad became unexposed before it moved far enough";
 
+			// Mod が見るのは2秒おき、ここで見るのは5秒おき。走る分隊は、その間に、30 m ほど進む
+			if (m_fVoiceUnexposedAtM > SKM_AlertTuning.s_fUnexposeMoveM + 40)
+				return "the squad stayed exposed long after it had moved away";
+
 			return string.Empty;
 		}
 
@@ -1372,7 +1483,26 @@ class SKMT_Runner
 		if (m_bVoiceSawUnexposed || !m_bVoiceExposed)
 			return "the squad became unexposed although it stayed in the open";
 
+		// 行動を選び直している兵士が、1人もいないと、遮蔽物の条件は、数えるまでもなく偽になり、何も確かめていない
+		if (!m_bVoiceSawActive)
+			return "no soldier was active, so the cover condition was never evaluated";
+
+		if (m_bVoiceSawHiding)
+			return "a soldier hid in cover, so this is not the open-ground case";
+
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵の分隊がいれば、target へ歩かせる
+	protected void SendEnemyTo(vector target)
+	{
+		if (!m_EnemyGroup)
+			return;
+
+		AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
+		if (wp)
+			m_EnemyGroup.AddWaypoint(wp);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1707,12 +1837,8 @@ class SKMT_Runner
 				m_bSharePrepared = false;
 		}
 
-		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup && m_sStageCase != "STAGE_GUNSHOT_FAR" && m_sStageCase != "STAGE_GUNSHOT_NEAR" && !IsShareCase())
-		{
-			AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_Group.GetCenterOfMass()));
-			if (wp)
-				m_EnemyGroup.AddWaypoint(wp);
-		}
+		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_sStageCase != "STAGE_GUNSHOT_FAR" && m_sStageCase != "STAGE_GUNSHOT_NEAR" && !IsShareCase())
+			SendEnemyTo(m_Group.GetCenterOfMass());
 
 		if (m_sStageCase == "STAGE_KEEP" && m_iWatchedS <= STAGE_KEEP_UNTIL_S)
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);

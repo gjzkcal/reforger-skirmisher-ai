@@ -63,7 +63,7 @@ class SKM_AlertTuning
 	static float s_fExposeHeavyM = 400;
 	//! 露呈した位置から、これより離れたら、露呈が解ける
 	static float s_fUnexposeMoveM = 50;
-	//! 遮蔽物に隠れたまま、最後のきっかけから、この時間がたったら、露呈が解ける
+	//! 最後のきっかけの後、遮蔽物に隠れたまま、この時間がたったら、露呈が解ける
 	static int s_iUnexposeCoverMs = 30000;
 
 	//------------------------------------------------------------------------------------------------
@@ -104,6 +104,8 @@ class SKM_SquadState
 	protected vector m_vExposedPos;
 	protected float m_fExposedMs;
 	protected SKM_EExposeReason m_eExposeReason;
+	// 露呈している分隊が、遮蔽物に隠れ始めた時刻。隠れていない間と、露呈していない間は、負の値
+	protected float m_fHidingSinceMs = -1;
 	// 声を出した回数と、止めた回数。止めた回数は、本体が判定を見た回数で、1つの声につき、2回数えることがある
 	protected int m_iVoicesSpoken;
 	protected int m_iVoicesSilenced;
@@ -212,6 +214,7 @@ class SKM_SquadState
 
 		m_bExposed = true;
 		m_eExposeReason = reason;
+		m_fHidingSinceMs = -1;
 		SKM_Log.Line(string.Format("EXPOSED,1:%1,squad=%2", typename.EnumToString(SKM_EExposeReason, reason), m_sLabel));
 	}
 
@@ -223,7 +226,25 @@ class SKM_SquadState
 
 		m_bExposed = false;
 		m_eExposeReason = reason;
+		m_fHidingSinceMs = -1;
 		SKM_Log.Line(string.Format("EXPOSED,0:%1,squad=%2", typename.EnumToString(SKM_EExposeReason, reason), m_sLabel));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 露呈している分隊が、今、遮蔽物に隠れているかを伝える。隠れ始めた時刻を覚え、隠れるのをやめたら、忘れる
+	void TrackHiding(bool hiding, float nowMs)
+	{
+		if (!hiding)
+			m_fHidingSinceMs = -1;
+		else if (m_fHidingSinceMs < 0)
+			m_fHidingSinceMs = nowMs;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 遮蔽物に隠れ始めた時刻。隠れていなければ、負の値
+	float GetHidingSinceMs()
+	{
+		return m_fHidingSinceMs;
 	}
 
 	//------------------------------------------------------------------------------------------------

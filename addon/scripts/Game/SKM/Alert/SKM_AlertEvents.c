@@ -61,7 +61,7 @@ class SKM_AlertEvents
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊に、きっかけが届いた。交戦のきっかけなら、味方の分隊に、伝える。
+	//! 分隊に、きっかけが届いた。撃たれたきっかけなら、露呈させる。交戦のきっかけなら、味方の分隊に、伝える。
 	//! 伝えるのは、「この分隊が、ここで戦っている」まで。敵の位置は、伝えない
 	static void OnStimulated(notnull SCR_AIGroupUtilityComponent utility, SKM_EAlertStage stage, SKM_EAlertReason reason, float nowMs)
 	{

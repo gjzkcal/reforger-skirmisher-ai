@@ -16,6 +16,23 @@ modded class SCR_AICommsHandler
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 回線が空くのを待っている声は、本体が、CanBypass を見直さずに送る (本体の Update の、WAITING の分岐。1.9.0.37、
+	// 2026-12-03 に、本体のスクリプトで確かめた)。待っている間に、露呈が解けていたら、本体が送る前に、CanBypass のときと同じに「済んだ」にする。
+	// 送る処理 (TransmitRequest) の側では、止めない。本体は、何も送らなくても、声の長さの分 (2秒) だけ「送信中」にして、
+	// 近くの味方の回線を塞ぐ
+	override void Update(float timeSlice)
+	{
+		if (m_eState == SCR_EAICommunicationState.WAITING && m_CurrentRequest && SKM_Voice.ShouldSilence(m_Agent))
+		{
+			CompleteRequest(m_CurrentRequest);
+			m_CurrentRequest = null;
+			SwitchToState(SCR_EAICommunicationState.IDLE);
+		}
+
+		super.Update(timeSlice);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 本体が、声を、実際に送るときに通る。声を出した回数を、分隊ごとに数える
 	override protected void TransmitRequest(SCR_AITalkRequest rq)
 	{
