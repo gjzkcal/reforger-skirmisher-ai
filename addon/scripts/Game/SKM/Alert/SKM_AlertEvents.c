@@ -44,8 +44,12 @@ class SKM_AlertEvents
 	static void OnAttackSelected(AIAgent agent)
 	{
 		SCR_AIGroupUtilityComponent utility = FindSquadOf(agent);
-		if (utility && SKM_SquadAlertSensors.MayFire(utility))
-			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING);
+		if (!utility || !SKM_SquadAlertSensors.MayFire(utility))
+			return;
+
+		utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING);
+		if (utility.IsMilitary())
+			SKM_Exposure.OnFiring(utility, SCR_ChimeraAIAgent.Cast(agent), GetGame().GetWorld().GetWorldTime());
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -57,11 +61,18 @@ class SKM_AlertEvents
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊に、きっかけが届いた。交戦のきっかけなら、味方の分隊に、伝える。
+	//! 分隊に、きっかけが届いた。撃たれたきっかけなら、露呈させる。交戦のきっかけなら、味方の分隊に、伝える。
 	//! 伝えるのは、「この分隊が、ここで戦っている」まで。敵の位置は、伝えない
 	static void OnStimulated(notnull SCR_AIGroupUtilityComponent utility, SKM_EAlertStage stage, SKM_EAlertReason reason, float nowMs)
 	{
-		if (stage != SKM_EAlertStage.ENGAGED || !Replication.IsServer() || !utility.m_Owner)
+		if (!Replication.IsServer() || !utility.m_Owner)
+			return;
+
+		// 露呈は、味方に伝える処理の間引きとは、別に見る。撃たれたきっかけは、どれも、露呈の位置と時刻を新しくする
+		if (reason == SKM_EAlertReason.SHOT_AT)
+			SKM_Exposure.OnShotAt(utility, nowMs);
+
+		if (stage != SKM_EAlertStage.ENGAGED)
 			return;
 
 		// 撃ち合いの間、交戦のきっかけは、1秒に何度も届く。伝えたばかりなら、位置や陣営を引く前に、戻る

@@ -59,8 +59,77 @@ class SKM_SquadAlertSensors
 		if (IsAttacking(utility))
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING);
 
+		UpdateExposure(utility, state, nowMs);
+
 		// 下げるほうは、どの分隊でも進める
 		state.Update(nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃ち続けている間は、露呈を保ち、解ける条件を満たしたら、解く
+	protected void UpdateExposure(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadState state, float nowMs)
+	{
+		if (!utility.IsMilitary())
+			return;
+
+		if (MayFire(utility))
+		{
+			foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
+			{
+				SCR_ChimeraAIAgent agent = GetActiveAgent(info);
+				if (agent && IsFiringAction(agent.m_UtilityComponent.GetCurrentAction()))
+					SKM_Exposure.OnFiring(utility, agent, nowMs);
+			}
+		}
+
+		if (!state.IsExposed())
+			return;
+
+		// 露呈した位置から離れたら、解ける。撃たれた場所に留まっている間は、解けない
+		vector pos;
+		if (SKM_Exposure.GetPos(utility, pos))
+		{
+			float movedM = vector.DistanceXZ(pos, state.GetExposedPos());
+			if (movedM > SKM_AlertTuning.s_fUnexposeMoveM)
+			{
+				state.Unexpose(SKM_EExposeReason.MOVED, movedM);
+				return;
+			}
+		}
+
+		// 留まっていても、遮蔽物に隠れたまま、きっかけのない時間が続いたら、解ける。
+		// 時間は、隠れ始めた時刻と、最後のきっかけの時刻の、遅いほうから数える。開けた場所で過ごした時間は、数えない
+		int active;
+		int hiding;
+		CountHiding(utility, active, hiding);
+		state.TrackHiding(active > 0 && hiding * 2 > active, nowMs);
+		float hidingSinceMs = state.GetHidingSinceMs();
+		if (hidingSinceMs < 0)
+			return;
+
+		if (nowMs - Math.Max(hidingSinceMs, state.GetExposedMs()) >= SKM_AlertTuning.s_iUnexposeCoverMs)
+			state.Unexpose(SKM_EExposeReason.COVERED);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 行動を選び直している兵士の数と、そのうち、遮蔽物に隠れている兵士の数。
+	//! 「隠れている」は、本体の IsHidingInValidCover で読む。遮蔽物に着いていても、身を出して撃っている間は、数えない
+	//! (本体の「遮蔽物に着いている」の印 m_bInCover は、身を出している間も、真のまま。1.9.0.37、2026-12-03 に、本体のスクリプトで確かめた)
+	static void CountHiding(notnull SCR_AIGroupUtilityComponent utility, out int active, out int hiding)
+	{
+		active = 0;
+		hiding = 0;
+		foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
+		{
+			SCR_ChimeraAIAgent agent = GetActiveAgent(info);
+			if (!agent)
+				continue;
+
+			active++;
+			SCR_AICombatMoveState moveState = agent.m_UtilityComponent.m_CombatMoveState;
+			if (moveState && moveState.IsHidingInValidCover())
+				hiding++;
+		}
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -256,7 +325,7 @@ class SKM_SquadAlertSensors
 	//------------------------------------------------------------------------------------------------
 	//! 行動を選び直している兵士だけを返す。休止している兵士 (LOD が最大) と、意識のない兵士は、行動を選び直さないので、
 	//! 最後に選んだ行動が、そのまま残る。それを読むと、撃ち合いが終わった後も、撃っている、と読み続ける
-	protected SCR_ChimeraAIAgent GetActiveAgent(SCR_AIInfoComponent info)
+	protected static SCR_ChimeraAIAgent GetActiveAgent(SCR_AIInfoComponent info)
 	{
 		if (!info || info.HasUnitState(EUnitState.UNCONSCIOUS))
 			return null;
