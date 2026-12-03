@@ -1,13 +1,34 @@
-//! 動けなくなった、武装のある車両の銃手を、分隊の警戒の段階が高い間、車内に留める。
+//! 車内に留めている銃手の記録。留めたときの車両を一緒に覚える。兵士は、その後に、別の車両に乗り換えることがある
+class SKM_HeldGunner
+{
+	AIAgent m_Gunner;
+	IEntity m_Vehicle;
+	// 降車を、最後に伝えた時刻。まだ伝えていなければ、負の値
+	float m_fLastDismountMs = -1;
+	// 降車を伝えていないのに、銃座の外にいるのを、最初に見た時刻。銃座にいる間は、負の値
+	float m_fOutsideSinceMs = -1;
+}
+
+//! 動けなくなった、武装のある車両の銃手を、分隊の警戒の段階が高い間、車内に留める。分隊ごとに1つ持つ。
 //! 本体は、分隊が移動を組み立てるときに、動けない車両の全員に、降車を伝える (SCR_AILeaveStaticVehicles)。
-//! この Mod は、その依頼を、銃手だけが断る。運転手と、運ばれている歩兵は、本体のとおりに降りて、分隊と進む。
-//! 段階が、警戒以下に下がったら、断った依頼を出し直して、銃手も降ろす。銃手が、敵のいない場所に、1人で残り続けないようにするため
+//! この Mod は、その依頼を、銃手にだけ届けない。運転手と、運ばれている歩兵は、本体のとおりに降りて、分隊と進む。
+//! 留めた後は、2秒おきに、留める条件を見直す。車両が燃え始めたら、段階に関わらず降ろす。
+//! 段階が、警戒以下に下がり、分隊が車両から離れていたら、降ろして、分隊のところへ向かわせる。
+//! 銃手が、敵のいない場所に、1人で残り続けないようにするため。分隊が車両のそばにいる間は、銃座に残す
 class SKM_VehicleGunnerHold
 {
-	// 降りた銃手が、分隊長から、これより離れていたら、分隊長のところへ向かわせる
-	protected static const float REJOIN_MIN_M = 15;
-	// 降車を出し直してから、この時間がたっても車内にいる銃手は、追うのをやめる
-	protected static const float REJOIN_GIVE_UP_MS = 30000;
+	// 分隊が、車両から、これより離れていたら、「分隊は先へ進んだ」と見る。降りた銃手を、分隊長のところへ向かわせるかも、同じ距離で決める
+	protected static const float SQUAD_AWAY_M = 15;
+	// 降車を伝えても、車内にいる銃手に、伝え直すまでの時間。意識のない兵士は、依頼を受け取れない
+	protected static const float RESEND_MS = 10000;
+	// 自分で銃座を降りた銃手が、戻るのを待つ時間
+	protected static const float OUTSIDE_KEEP_MS = 60000;
+
+	// 本体の「動けない車両から降ろす」処理が、依頼を送っている間に、届けなかった兵士。その処理が、待つ相手から外すのに使う
+	protected static ref array<AIAgent> s_aRefused = {};
+
+	protected ref array<ref SKM_HeldGunner> m_aHeld = {};
+	protected string m_sLastReleaseReason;
 
 	//------------------------------------------------------------------------------------------------
 	//! この兵士が、今、銃手として車内に残るべきか
@@ -16,81 +37,177 @@ class SKM_VehicleGunnerHold
 		if (!agent || !Replication.IsServer() || !SKM_Settings.Get().m_bVehicle)
 			return false;
 
+		// 意識のない兵士は、留めない。依頼を受け取れないので、留めても、解くときに降ろせない
 		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(agent);
-		if (!soldier || !soldier.m_InfoComponent || !soldier.m_InfoComponent.HasUnitState(EUnitState.IN_TURRET))
+		if (!soldier || !soldier.m_InfoComponent || !soldier.m_InfoComponent.HasUnitState(EUnitState.IN_TURRET) || soldier.m_InfoComponent.HasUnitState(EUnitState.UNCONSCIOUS))
 			return false;
 
-		SCR_AIGroup group = SCR_AIGroup.Cast(agent.GetParentGroup());
-		if (!group)
-			return false;
-
-		SCR_AIGroupUtilityComponent utility = group.GetGroupUtilityComponent();
-		if (!utility || utility.SKM_GetState().GetStage() < SKM_EAlertStage.CONTACT_NEAR)
+		SCR_AIGroupUtilityComponent utility = FindSquadOf(agent);
+		if (!utility || !IsAiOnlySquad(utility) || utility.SKM_GetState().GetStage() < SKM_EAlertStage.CONTACT_NEAR)
 			return false;
 
 		return IsImmobileButArmed(FindVehicleOf(utility, agent));
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊が、この車両に、銃手を留める状態か。兵士ごとではなく、車両について答える
-	static bool IsHolding(notnull SCR_AIGroupUtilityComponent utility, SCR_AIGroupVehicle vehicle)
-	{
-		if (!Replication.IsServer() || !SKM_Settings.Get().m_bVehicle)
-			return false;
-
-		return utility.SKM_GetState().GetStage() >= SKM_EAlertStage.CONTACT_NEAR && IsImmobileButArmed(vehicle);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! 兵士が、降車の依頼を断るか。断るときは、段階が下がった後で出し直せるように、分隊に覚えさせる
+	//! 兵士に、本体の「動けない車両から降りる」依頼を、届けないか。届けないときは、後で条件を見直せるように、分隊に覚えさせる
 	static bool RefuseLeaveOrder(AIAgent agent)
 	{
 		if (!ShouldStay(agent))
 			return false;
 
-		SCR_AIGroup group = SCR_AIGroup.Cast(agent.GetParentGroup());
-		if (group.GetGroupUtilityComponent().SKM_GetState().NoteHeldGunner(agent))
-			SKM_Log.Line("VEHICLE,GUNNER_STAY");
-
+		SCR_AIGroupUtilityComponent utility = FindSquadOf(agent);
+		SCR_AIGroupVehicle vehicle = FindVehicleOf(utility, agent);
+		utility.SKM_GetGunnerHold().Note(agent, vehicle.GetEntity());
+		s_aRefused.Insert(agent);
 		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊の段階を更新した後に呼ぶ。段階が、警戒以下に下がっていれば、留めていた銃手に、降車を出し直す
-	static void Update(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadState state, float nowMs)
+	//! 前に呼んでから今までに、依頼を届けなかった兵士を、渡して、忘れる
+	static void TakeRefused(notnull array<AIAgent> outRefused)
 	{
-		if (!utility.m_Owner)
+		outRefused.Copy(s_aRefused);
+		s_aRefused.Clear();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊が、この車両に、今、銃手を留めているか。留めるべき銃手が、実際に銃座にいるときだけ、真
+	static bool IsHolding(notnull SCR_AIGroupUtilityComponent utility, SCR_AIGroupVehicle vehicle)
+	{
+		if (!vehicle || !utility.m_Owner)
+			return false;
+
+		array<AIAgent> agents = {};
+		utility.m_Owner.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			if (ShouldStay(agent) && FindVehicleOf(utility, agent) == vehicle)
+				return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool HasHeld()
+	{
+		return !m_aHeld.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! この Mod が、留めた銃手に、最後に降車を伝えた理由。伝えたことがなければ、空の文字列。
+	//! 銃手が降りた、という結果だけでは、本体が別の理由 (火のダメージなど) で降ろした場合と、見分けられない
+	string GetLastReleaseReason()
+	{
+		return m_sLastReleaseReason;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Note(AIAgent gunner, IEntity vehicle)
+	{
+		foreach (SKM_HeldGunner known : m_aHeld)
+		{
+			if (known.m_Gunner == gunner)
+			{
+				// 留め直した。降車を伝えた後に、段階が上がり直したときに通る
+				known.m_Vehicle = vehicle;
+				known.m_fLastDismountMs = -1;
+				known.m_fOutsideSinceMs = -1;
+				return;
+			}
+		}
+
+		SKM_HeldGunner held = new SKM_HeldGunner();
+		held.m_Gunner = gunner;
+		held.m_Vehicle = vehicle;
+		m_aHeld.Insert(held);
+		SKM_Log.Line("VEHICLE,GUNNER_STAY");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊の段階を更新した後に、2秒おきに呼ぶ。留めている銃手ごとに、留める条件を見直す
+	void Update(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadState state, float nowMs)
+	{
+		if (m_aHeld.IsEmpty() || !utility.m_Owner)
 			return;
 
 		AICommunicationComponent comms = utility.m_Owner.GetCommunicationComponent();
 		if (!comms)
 			return;
 
-		SendToSquad(utility, state, comms, nowMs);
-		if (!state.HasHeldGunners() || state.GetStage() >= SKM_EAlertStage.CONTACT_NEAR)
-			return;
-
-		array<AIAgent> gunners = {};
-		state.TakeHeldGunners(gunners);
-
-		int released;
-		foreach (AIAgent gunner : gunners)
+		for (int i = m_aHeld.Count() - 1; i >= 0; i--)
 		{
-			// 留めた後に、倒れた兵士と、ほかの理由で降りた兵士には、出さない
-			if (!gunner)
-				continue;
+			if (!Review(utility, state, comms, m_aHeld[i], nowMs))
+				m_aHeld.Remove(i);
+		}
+	}
 
-			SCR_AIGroupVehicle vehicle = FindVehicleOf(utility, gunner);
-			if (!vehicle || !vehicle.GetEntity())
-				continue;
+	//------------------------------------------------------------------------------------------------
+	//! 留めている銃手の1人を見直す。覚えておく必要がなくなったら、偽を返す
+	protected bool Review(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadState state, notnull AICommunicationComponent comms, notnull SKM_HeldGunner held, float nowMs)
+	{
+		SCR_ChimeraAIAgent gunner = SCR_ChimeraAIAgent.Cast(held.m_Gunner);
+		if (!gunner || !gunner.m_InfoComponent || !held.m_Vehicle)
+			return false;
 
-			SCR_AIMessageHandling.SendDismountMessage(gunner, vehicle.GetEntity(), released, null, comms, "SKM_VehicleGunnerHold");
-			state.NoteRejoiningGunner(gunner, nowMs);
-			released++;
+		// 死んだ兵士と、分隊を移った兵士は、忘れる。意識を失っただけの兵士は、覚えておく (意識が戻ったときに、降ろせるように)
+		IEntity soldier = gunner.GetControlledEntity();
+		if (!soldier || !SCR_AIDamageHandling.IsAlive(soldier) || gunner.GetParentGroup() != utility.m_Owner)
+			return false;
+
+		bool lowStage = state.GetStage() < SKM_EAlertStage.CONTACT_NEAR;
+		if (!IsInTurretOf(gunner, held.m_Vehicle))
+		{
+			// 別の車両や、別の席に移った兵士は、もう、この Mod が留めている銃手ではない
+			if (gunner.m_InfoComponent.HasUnitState(EUnitState.IN_VEHICLE))
+				return false;
+
+			if (held.m_fLastDismountMs >= 0)
+			{
+				SendToSquad(utility, comms, gunner, soldier);
+				return false;
+			}
+
+			// 本体は、運転手のいない車両の銃手を、敵が銃座の向けられる範囲の外にいるときに、一度降ろして、同じ銃座に戻らせる
+			// (SCR_AICombatComponent.TryAddDismountTurretActions。1.9.0.37、2026-12-03 に読んで確かめた)。
+			// この Mod は、運転手を先に降ろすので、その動きが起きる条件 (運転席に人がいない) を、自分で作っている。
+			// 降りている間に忘れると、戻った銃手を、後で降ろせない。段階に関わらず、しばらく覚えておく
+			if (held.m_fOutsideSinceMs < 0)
+				held.m_fOutsideSinceMs = nowMs;
+
+			return nowMs - held.m_fOutsideSinceMs < OUTSIDE_KEEP_MS;
 		}
 
-		if (released > 0)
-			SKM_Log.Line(string.Format("VEHICLE,GUNNER_RELEASE,reason=calm,gunners=%1", released));
+		held.m_fOutsideSinceMs = -1;
+
+		// プレイヤーが加わった分隊は、プレイヤーに任せる。直って動けるようになった車両は、本体が降ろさないので、何もしない
+		if (!IsAiOnlySquad(utility) || SCR_AIVehicleUsability.VehicleCanMove(held.m_Vehicle))
+			return false;
+
+		// 分隊の記録から外れた車両 (壊れた車両など) は、本体の「動けない車両から降ろす」処理が、もう見ない。ここで降ろす
+		bool unusable = SKM_VehicleFire.IsAboutToBurn(held.m_Vehicle) || !utility.m_VehicleMgr || !utility.m_VehicleMgr.FindVehicle(held.m_Vehicle);
+		if (unusable)
+			Dismount(comms, held, "unusable", nowMs);
+		else if (lowStage && IsSquadAway(utility, held.m_Vehicle, soldier))
+			Dismount(comms, held, "calm", nowMs);
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Dismount(notnull AICommunicationComponent comms, notnull SKM_HeldGunner held, string reason, float nowMs)
+	{
+		if (held.m_fLastDismountMs >= 0 && nowMs - held.m_fLastDismountMs < RESEND_MS)
+			return;
+
+		if (held.m_fLastDismountMs < 0)
+			SKM_Log.Line("VEHICLE,GUNNER_RELEASE,reason=" + reason);
+
+		m_sLastReleaseReason = reason;
+
+		held.m_fLastDismountMs = nowMs;
+		SCR_AIMessageHandling.SendDismountMessage(held.m_Gunner, held.m_Vehicle, 0, null, comms, "SKM_VehicleGunnerHold");
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -98,41 +215,79 @@ class SKM_VehicleGunnerHold
 	// 車両のそばに立ったままになる (2026-12-03 に、専用サーバーで起きた。40秒の間、車両から 2 m)。
 	// 車内にいる間は、伝えない。本体は、車内の兵士への移動の依頼を、「降りて、用が済んだら、同じ席に戻る」に組み替える
 	// (SCR_AIUtilityComponent.WrapBehaviorOutsideOfVehicle。1.9.0.37、2026-12-03 に読んで確かめた)
-	protected static void SendToSquad(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadState state, notnull AICommunicationComponent comms, float nowMs)
+	protected void SendToSquad(notnull SCR_AIGroupUtilityComponent utility, notnull AICommunicationComponent comms, notnull AIAgent gunner, notnull IEntity soldier)
 	{
-		array<AIAgent> gunners = state.GetRejoiningGunners();
-		if (gunners.IsEmpty())
+		IEntity destination = utility.m_Owner.GetLeaderEntity();
+		// 銃手が分隊長のときは、ほかの兵士のところへ向かわせる。分隊長が銃座に残っても、分隊の残りは、先へ進む
+		// (2026-12-03 に、専用サーバーで2回流して確かめた)
+		if (!destination || destination == soldier)
+			destination = FindOtherMember(utility, soldier);
+
+		if (!destination || vector.DistanceXZ(soldier.GetOrigin(), destination.GetOrigin()) < SQUAD_AWAY_M)
 			return;
 
-		bool giveUp = nowMs - state.GetRejoinSinceMs() > REJOIN_GIVE_UP_MS;
-		IEntity leader = utility.m_Owner.GetLeaderEntity();
-		for (int i = gunners.Count() - 1; i >= 0; i--)
-		{
-			SCR_ChimeraAIAgent gunner = SCR_ChimeraAIAgent.Cast(gunners[i]);
-			if (!gunner || !gunner.m_InfoComponent || giveUp)
-			{
-				gunners.Remove(i);
-				continue;
-			}
-
-			if (gunner.m_InfoComponent.HasUnitState(EUnitState.IN_VEHICLE))
-				continue;
-
-			gunners.Remove(i);
-			IEntity soldier = gunner.GetControlledEntity();
-			if (!soldier || !leader || soldier == leader)
-				continue;
-
-			if (vector.DistanceXZ(soldier.GetOrigin(), leader.GetOrigin()) < REJOIN_MIN_M)
-				continue;
-
-			SCR_AIMessageHandling.SendMoveMessage(gunner, leader, null, comms, "SKM_VehicleGunnerHold");
-			SKM_Log.Line("VEHICLE,GUNNER_REJOIN");
-		}
+		SCR_AIMessageHandling.SendMoveMessage(gunner, destination, null, comms, "SKM_VehicleGunnerHold");
+		SKM_Log.Line("VEHICLE,GUNNER_REJOIN");
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 動けないが、銃座があり、燃えてもいない車両か。
+	//! 分隊の、その兵士でない、意識のある兵士。いなければ、null
+	protected IEntity FindOtherMember(notnull SCR_AIGroupUtilityComponent utility, notnull IEntity soldier)
+	{
+		array<AIAgent> agents = {};
+		utility.m_Owner.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			IEntity other = agent.GetControlledEntity();
+			if (other && other != soldier && SCR_AIDamageHandling.IsConscious(other))
+				return other;
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊が、車両から離れているか。分隊長の位置で見る。分隊長がいないか、銃手自身が分隊長なら、兵士の位置の平均で見る
+	protected bool IsSquadAway(notnull SCR_AIGroupUtilityComponent utility, notnull IEntity vehicle, notnull IEntity gunner)
+	{
+		vector squadPos = utility.m_Owner.GetCenterOfMass();
+		IEntity leader = utility.m_Owner.GetLeaderEntity();
+		if (leader && leader != gunner)
+			squadPos = leader.GetOrigin();
+
+		return vector.DistanceXZ(squadPos, vehicle.GetOrigin()) >= SQUAD_AWAY_M;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool IsInTurretOf(notnull SCR_ChimeraAIAgent soldier, notnull IEntity vehicle)
+	{
+		if (!soldier.m_InfoComponent.HasUnitState(EUnitState.IN_TURRET))
+			return false;
+
+		return FindVehicleEntityOf(soldier) == vehicle;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static SCR_AIGroupUtilityComponent FindSquadOf(notnull AIAgent agent)
+	{
+		SCR_AIGroup group = SCR_AIGroup.Cast(agent.GetParentGroup());
+		if (!group)
+			return null;
+
+		return group.GetGroupUtilityComponent();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// プレイヤーが入っている分隊と、プレイヤーが指揮する AI の分隊では、留めない。
+	// プレイヤーが移動を命じたのに、銃手だけが残ると、プレイヤーの命令を、この Mod が変えたことになる
+	protected static bool IsAiOnlySquad(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		SCR_AIGroup group = utility.m_Owner;
+		return group && !group.IsSlave() && group.GetPlayerCount(true) == 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 動けないが、銃座があり、燃え始めてもいない車両か。
 	//! 「武装が使えるか」を判定する仕組みは、本体に見つかっていない (1.9.0.37、2026-12-03 に、本体のスクリプトを検索して確かめた)。
 	//! 銃座があることと、銃手が席にいることで、代えている。銃手が席にいることは、呼び出す側が見る
 	protected static bool IsImmobileButArmed(SCR_AIGroupVehicle vehicle)
@@ -140,36 +295,46 @@ class SKM_VehicleGunnerHold
 		if (!vehicle || vehicle.IsStatic() || !vehicle.HasWeapon())
 			return false;
 
+		// AI が操縦できない車両 (ヘリコプターなど) は、対象にしない。乗組員を留める側 (SKM_VehicleCrewHold) と、そろえている
+		SCR_AIVehicleUsageComponent usage = vehicle.GetVehicleUsageComponent();
 		IEntity entity = vehicle.GetEntity();
-		if (!entity)
+		if (!entity || !usage || !usage.CanBePiloted())
 			return false;
 
-		// 「動けない」は、移動系の損傷だけで見る。本体の CanMove は、燃えている車両でも偽になる。
-		// 燃えている車両と、着火しかけの車両には、留めない
+		// 「動けない」は、移動系の損傷だけで見る。本体の CanMove は、煙が出ているだけの車両でも、偽になる
 		if (SCR_AIVehicleUsability.VehicleCanMove(entity))
 			return false;
 
-		return !SCR_AIVehicleUsability.VehicleIsOnFire(entity) && !SKM_VehicleFire.IsAboutToBurn(entity);
+		// 火は、着火しかけから見る。本体の「燃えている」(VehicleIsOnFire) は、既定で、軽い煙から真になる
+		// (SCR_DamageManagerComponent の m_iMinimumBurningState。1.9.0.37、2026-12-03 に読んで確かめた)。
+		// この Mod は、軽い煙と濃い煙を、降りる理由にしない (SKM_VehicleFire)
+		return !SKM_VehicleFire.IsAboutToBurn(entity);
 	}
 
 	//------------------------------------------------------------------------------------------------
 	//! 兵士が乗っている車両の、分隊の側の記録。車両に乗っていないか、分隊が使っている車両でなければ、null
 	protected static SCR_AIGroupVehicle FindVehicleOf(notnull SCR_AIGroupUtilityComponent utility, notnull AIAgent agent)
 	{
-		if (!utility.m_VehicleMgr)
+		IEntity vehicle = FindVehicleEntityOf(agent);
+		if (!vehicle || !utility.m_VehicleMgr)
 			return null;
 
+		return utility.m_VehicleMgr.FindVehicle(vehicle);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static IEntity FindVehicleEntityOf(notnull AIAgent agent)
+	{
 		BaseCompartmentSlot slot;
 		IEntity seatOwner = SCR_AICompartmentHandling.GetAgentVehicleAndCompartment(agent, slot);
 		if (!seatOwner)
 			return null;
 
 		// 銃座の席は、車体ではなく、銃座のエンティティに付いていることがある。本体と同じ探し方で、車両まで上る
-		IEntity vehicleEntity;
-		SCR_AIVehicleUsageComponent usage = SCR_AIVehicleUsageComponent.FindOnNearestParent(seatOwner, vehicleEntity);
-		if (!usage)
+		IEntity vehicle;
+		if (!SCR_AIVehicleUsageComponent.FindOnNearestParent(seatOwner, vehicle))
 			return null;
 
-		return utility.m_VehicleMgr.FindVehicle(usage);
+		return vehicle;
 	}
 }

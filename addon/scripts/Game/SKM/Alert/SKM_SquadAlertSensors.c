@@ -64,8 +64,8 @@ class SKM_SquadAlertSensors
 		// 下げるほうは、どの分隊でも進める
 		state.Update(nowMs);
 
-		// 段階を読む側の機能。段階が下がった、その更新の中で動かす
-		SKM_VehicleGunnerHold.Update(utility, state, nowMs);
+		// 留めている銃手の条件 (段階、車両の状態、分隊の位置) を、段階を更新した、同じ周期で見直す
+		utility.SKM_GetGunnerHold().Update(utility, state, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------

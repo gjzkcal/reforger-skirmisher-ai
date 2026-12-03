@@ -58,6 +58,26 @@ class SKMT_Runner
 
 	static const float MOVE_DISTANCE_M = 60;
 	static const float MOVE_MIN_M = 15;
+	// 銃手のケースを見る時間。交戦を保つ既定の時間 (60秒) より短くして、見ている間、段階が高いままにする
+	static const int GUNNER_WATCH_S = 45;
+	// 段階が下がるのを待つケースで、テストの間だけ使う、段階を保つ時間
+	static const int GUNNER_SHORT_ENGAGED_S = 15;
+	static const int GUNNER_SHORT_NEAR_S = 10;
+	// 段階が下がってから、銃手が降りて、分隊のところへ来るまでを見る時間
+	static const int GUNNER_AFTER_DROP_S = 45;
+	// 銃手を留めた後の、2つ目の働きかけを出す時点
+	static const int GUNNER_ORDER_AT_S = 20;
+	// 分隊が車両のそばに留まるケースで、命じる移動の距離。この Mod が「分隊は離れた」と見る距離 (15 m) より短い
+	static const float GUNNER_NEAR_MOVE_M = 8;
+	// 上の、短い移動の、完了の半径。移動の距離より小さくする。大きいと、命じた時点で完了して、分隊が、移動を組み立てない
+	// (4 m の移動に、半径 5 m を付けたときに起きた。2026-12-03)
+	static const float GUNNER_NEAR_RADIUS_M = 2;
+	// 分隊が車両のそばに留まるケースで、段階が下がった後に、2回目の移動を命じる時点
+	static const int GUNNER_SECOND_MOVE_AT_S = 45;
+	// この Mod が「分隊は離れた」と見る距離 (SKM_VehicleGunnerHold.SQUAD_AWAY_M と同じ値)
+	static const float GUNNER_SQUAD_AWAY_M = 15;
+	// 降りた銃手が、分隊長から、この距離の中に来ていれば、分隊のところへ来た、と見る
+	static const float GUNNER_REJOINED_M = 25;
 	static const int MOVE_WAIT_MS = 25000;
 
 	protected static ref SKMT_Runner s_Instance;
@@ -83,7 +103,16 @@ class SKMT_Runner
 	protected int m_iGunnerLimitS;
 	protected bool m_bGunnerStayedAlone;
 	protected bool m_bGunnerLeftEarly;
-	protected float m_fGunnerSquadMovedM;
+	protected bool m_bGunnerHeldSeen;
+	protected bool m_bGunnerHeldBeforeOrder;
+	protected bool m_bGunnerOrdered;
+	protected bool m_bGunnerSawHigh;
+	protected bool m_bGunnerWaitedLow;
+	protected float m_fGunnerWaitSquadM;
+	protected SCR_EBurningState m_eGunnerFire;
+	protected float m_fGunnerRidersMovedM;
+	protected AIAgent m_GunnerAgent;
+	protected ref array<AIAgent> m_aGunnerRiders = {};
 	protected SCR_AIGroup m_ThirdGroup;
 	protected string m_sStageCase;
 	protected int m_iStageLimitS;
@@ -217,7 +246,7 @@ class SKMT_Runner
 			CaseVehicle(VEHICLE_UNARMED, true, SCR_EBurningState.NONE, true);
 		else if (name == "VEHICLE_ARMED_UNSHOT")
 			CaseVehicle(VEHICLE_ARMED, true);
-		else if (name == "GUNNER_STAY" || name == "GUNNER_LEAVE" || name == "GUNNER_ORDER_OUT")
+		else if (name == "GUNNER_STAY" || name == "GUNNER_LEADER" || name == "GUNNER_STAY_NEAR" || name == "GUNNER_SMOKE" || name == "GUNNER_HEAVYSMOKE" || name == "GUNNER_IGNITING" || name == "GUNNER_BURN_LATER" || name == "GUNNER_LEAVE" || name == "GUNNER_WAIT_NEAR" || name == "GUNNER_WARY" || name == "GUNNER_ORDER_OUT" || name == "GUNNER_OTHER_SENDER")
 		{
 			m_sGunnerCase = name;
 			CaseVehicle(VEHICLE_ARMED);
@@ -265,6 +294,8 @@ class SKMT_Runner
 		m_Vehicle = null;
 		m_bOrderGetOut = false;
 		m_sGunnerCase = string.Empty;
+		m_GunnerAgent = null;
+		m_aGunnerRiders.Clear();
 		m_bImmobile = false;
 		m_bDriverWounded = false;
 	}
@@ -667,13 +698,28 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 動けない、武装のある車両の銃手のケース。敵は出さない。段階を、スクリプトで上げて、分隊に移動か降車を命じる。
+	//! 動けない、武装のある車両の銃手のケース。敵は出さない。段階を、スクリプトで上げて、分隊に移動を命じる。
 	//! 本体が「動けない車両」から降ろす判定は、分隊が移動を組み立てるときに働く (SCR_AILeaveStaticVehicles)
 	protected void StartGunner()
 	{
-		if (!DescribeSeats().Contains("turret"))
+		// 判定は、乗ったときの席で、兵士を見分けて行う。車外の兵士の距離だけで見ると、最初から乗れなかった兵士が混ざる
+		// (機関銃付きの車両は3席で、4人目は乗れない)
+		m_GunnerAgent = null;
+		m_aGunnerRiders.Clear();
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
 		{
-			Fail("no gunner boarded");
+			string seat = SeatOf(agent);
+			if (seat == "turret")
+				m_GunnerAgent = agent;
+			else if (seat != string.Empty)
+				m_aGunnerRiders.Insert(agent);
+		}
+
+		if (!m_GunnerAgent || m_aGunnerRiders.IsEmpty())
+		{
+			Fail("no gunner, or nobody else, boarded");
 			return;
 		}
 
@@ -683,6 +729,28 @@ class SKMT_Runner
 			return;
 		}
 
+		// 本体は、分隊長を、銃座には座らせなかった (2026-12-03、41回の記録)。分隊長が銃座に残る場面は、指名して作る
+		if (m_sGunnerCase == "GUNNER_LEADER")
+		{
+			m_Group.SetNewLeader(m_GunnerAgent);
+			if (m_Group.GetLeaderAgent() != m_GunnerAgent)
+			{
+				Fail("the gunner did not become the leader");
+				return;
+			}
+		}
+
+		m_eGunnerFire = SCR_EBurningState.NONE;
+		if (m_sGunnerCase == "GUNNER_SMOKE")
+			m_eGunnerFire = SCR_EBurningState.SMOKING_LIGHT;
+		else if (m_sGunnerCase == "GUNNER_HEAVYSMOKE")
+			m_eGunnerFire = SCR_EBurningState.SMOKING_HEAVY;
+		else if (m_sGunnerCase == "GUNNER_IGNITING")
+			m_eGunnerFire = SCR_EBurningState.SMOKING_IGNITING;
+
+		if (m_eGunnerFire != SCR_EBurningState.NONE && !SetHullFire(m_eGunnerFire))
+			return;
+
 		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
 		if (!utility)
 		{
@@ -690,42 +758,83 @@ class SKMT_Runner
 			return;
 		}
 
-		m_iGunnerLimitS = 45;
-		// 段階が下がるのを待つケースでは、保つ時間を縮める。交戦が 15秒、接敵間近が 10秒で、25秒の後に、警戒に下がる
-		if (m_sGunnerCase == "GUNNER_LEAVE")
+		m_iGunnerLimitS = GUNNER_WATCH_S;
+		// 段階が下がるのを待つケースでは、保つ時間を縮める。交戦と接敵間近を合わせた時間の後に、警戒に下がる
+		if (m_sGunnerCase == "GUNNER_LEAVE" || m_sGunnerCase == "GUNNER_WAIT_NEAR")
 		{
 			SaveHoldTimes();
-			SKM_AlertTuning.s_iEngagedHoldMs = 15000;
-			SKM_AlertTuning.s_iContactNearHoldMs = 10000;
-			m_iGunnerLimitS = 70;
+			SKM_AlertTuning.s_iEngagedHoldMs = GUNNER_SHORT_ENGAGED_S * 1000;
+			SKM_AlertTuning.s_iContactNearHoldMs = GUNNER_SHORT_NEAR_S * 1000;
+			m_iGunnerLimitS = GUNNER_SHORT_ENGAGED_S + GUNNER_SHORT_NEAR_S + GUNNER_AFTER_DROP_S;
 		}
 
-		utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
-		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.ENGAGED)
+		// 留めるしきい値は、接敵間近。その両側 (接敵間近では留め、1つ下の警戒では留めない) から始めるケースを持つ。
+		// 交戦と平時からしか始めないと、しきい値を、1段ずらしても、気づけない
+		SKM_EAlertStage startStage = SKM_EAlertStage.ENGAGED;
+		SKM_EAlertReason startReason = SKM_EAlertReason.SHOT_AT;
+		if (m_sGunnerCase == "GUNNER_STAY_NEAR")
+			startStage = SKM_EAlertStage.CONTACT_NEAR;
+		else if (m_sGunnerCase == "GUNNER_WARY")
 		{
-			Fail("the stage was not raised");
+			startStage = SKM_EAlertStage.WARY;
+			startReason = SKM_EAlertReason.GUNSHOT_FAR;
+		}
+
+		utility.SKM_Stimulate(startStage, startReason);
+
+		if (utility.SKM_GetState().GetStage() != startStage)
+		{
+			Fail("the stage is not the one the case starts from");
 			return;
 		}
 
 		m_vVehicleStart = m_Vehicle.GetOrigin();
+		// 分隊が車両のそばに留まるケースでは、すぐ近くへの移動を命じる。移動を組み立てさせて、本体の降車の判定は通す
+		float distance = MOVE_DISTANCE_M;
+		float radius = 5;
+		if (m_sGunnerCase == "GUNNER_WAIT_NEAR")
+		{
+			distance = GUNNER_NEAR_MOVE_M;
+			radius = GUNNER_NEAR_RADIUS_M;
+		}
+
+		m_bGunnerStayedAlone = false;
+		m_bGunnerLeftEarly = false;
+		m_bGunnerHeldSeen = false;
+		m_bGunnerHeldBeforeOrder = false;
+		m_bGunnerOrdered = false;
+		m_bGunnerSawHigh = false;
+		m_bGunnerWaitedLow = false;
+		m_fGunnerWaitSquadM = -1;
+		m_fGunnerRidersMovedM = 0;
+		if (!OrderGunnerSquad(false, distance, radius))
+			return;
+
+		GetGame().GetCallqueue().CallLater(WatchGunner, CONTACT_STEP_S * 1000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 残っているウェイポイントを外して、移動か、降車のウェイポイントを渡す。
+	//! 機関銃付きの車両は3席で、4人目が乗れないので、乗車のウェイポイントは、完了しないまま残る。
+	//! 残したまま足すと、次の命令は、その後ろに並んで、始まらない
+	protected bool OrderGunnerSquad(bool getOut, float distance, float radius = 5)
+	{
 		vector target;
 		AIWaypoint wp;
-		if (m_sGunnerCase == "GUNNER_ORDER_OUT")
+		if (getOut)
 			wp = AIWaypoint.Cast(SpawnAt(WP_GETOUT, m_vVehicleStart));
-		else if (FindLandPoint(m_vVehicleStart, MOVE_DISTANCE_M, target))
+		else if (FindLandPoint(m_vVehicleStart, distance, target))
 			wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
 
 		if (!wp)
 		{
 			Fail("no waypoint");
-			return;
+			return false;
 		}
 
-		if (m_sGunnerCase != "GUNNER_ORDER_OUT")
-			wp.SetCompletionRadius(5);
+		if (!getOut)
+			wp.SetCompletionRadius(radius);
 
-		// 機関銃付きの車両は3席で、4人目が乗れないので、乗車のウェイポイントは、完了しないまま残る。
-		// 残したまま足すと、次の命令は、その後ろに並んで、始まらない
 		array<AIWaypoint> pending = {};
 		m_Group.GetWaypoints(pending);
 		foreach (AIWaypoint old : pending)
@@ -733,19 +842,16 @@ class SKMT_Runner
 			m_Group.RemoveWaypoint(old);
 		}
 
-		m_bGunnerStayedAlone = false;
-		m_bGunnerLeftEarly = false;
-		m_fGunnerSquadMovedM = 0;
 		m_Group.AddWaypoint(wp);
-		GetGame().GetCallqueue().CallLater(WatchGunner, CONTACT_STEP_S * 1000);
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void WatchGunner()
 	{
-		if (!m_Group || !m_Vehicle)
+		if (!m_Group || !m_Vehicle || !m_GunnerAgent)
 		{
-			Fail("group or vehicle gone");
+			Fail("group, vehicle, or gunner gone");
 			return;
 		}
 
@@ -760,41 +866,50 @@ class SKMT_Runner
 		m_iWatchedS += CONTACT_STEP_S;
 		SKM_EAlertStage stage = utility.SKM_GetState().GetStage();
 		bool high = stage >= SKM_EAlertStage.CONTACT_NEAR;
-		string seats = DescribeSeats();
-		bool gunnerIn = seats.Contains("turret");
-		bool othersIn = seats.Contains("pilot") || seats.Contains("cargo");
+		bool gunnerIn = SeatOf(m_GunnerAgent) == "turret";
 		int inVehicle = CountInVehicle();
+		bool held = utility.SKM_GetGunnerHold().HasHeld();
 
-		// 降りた兵士が、車両から、どこまで離れたか。残った銃手のために、分隊の移動が止まっていないかを見る
-		// いちばん車両の近くにいる兵士の距離も取る。降りた銃手が、車両のそばに残らず、分隊についていったかを見る
-		float moved;
-		float nearest = float.MAX;
-		array<AIAgent> agents = {};
-		m_Group.GetAgents(agents);
-		foreach (AIAgent agent : agents)
+		// 乗っていた兵士 (銃手を除く) が、車両から、どこまで離れたか。残った銃手のために、分隊の移動が止まっていないかを見る
+		float ridersMoved;
+		foreach (AIAgent rider : m_aGunnerRiders)
 		{
-			ChimeraCharacter character = ChimeraCharacter.Cast(agent.GetControlledEntity());
-			if (!character)
+			if (!rider || !rider.GetControlledEntity() || SeatOf(rider) != string.Empty)
 				continue;
 
-			float d = vector.DistanceXZ(character.GetOrigin(), m_vVehicleStart);
-			if (d < nearest)
-				nearest = d;
-
-			if (!character.IsInVehicle() && d > moved)
-				moved = d;
+			float d = vector.DistanceXZ(rider.GetControlledEntity().GetOrigin(), m_vVehicleStart);
+			if (d > ridersMoved)
+				ridersMoved = d;
 		}
 
-		if (moved > m_fGunnerSquadMovedM)
-			m_fGunnerSquadMovedM = moved;
+		if (ridersMoved > m_fGunnerRidersMovedM)
+			m_fGunnerRidersMovedM = ridersMoved;
 
-		if (high && gunnerIn && !othersIn)
+		// 降りた銃手が、分隊長のところへ来たか。銃手が分隊長のときは、測れない
+		float toLeader = -1;
+		IEntity leader = m_Group.GetLeaderEntity();
+		IEntity gunner = m_GunnerAgent.GetControlledEntity();
+		if (leader && gunner && leader != gunner)
+			toLeader = vector.DistanceXZ(leader.GetOrigin(), gunner.GetOrigin());
+
+		if (high)
+			m_bGunnerSawHigh = true;
+
+		if (held)
+			m_bGunnerHeldSeen = true;
+
+		if (high && gunnerIn && inVehicle == 1)
 			m_bGunnerStayedAlone = true;
 
-		if (high && !gunnerIn)
+		if (high && !gunnerIn && !m_bGunnerOrdered)
 			m_bGunnerLeftEarly = true;
 
-		SKMT_Log.Line(string.Format("GUNNERWATCH,t=%1,stage=%2,in=%3,agents=%4,moved=%5,held=%6,canMove=%7,seats=%8", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, m_Group.GetAgentsCount(), Math.Round(moved), utility.SKM_GetState().HasHeldGunners(), SCR_AIVehicleUsability.VehicleCanMove(m_Vehicle), seats));
+		string leaderSeat = "none";
+		if (leader == gunner)
+			leaderSeat = "turret";
+
+		SKMT_Log.Line(string.Format("GUNNERWATCH,t=%1,stage=%2,in=%3,gunnerIn=%4,held=%5,ridersMoved=%6,toLeader=%7,leader=%8,seats=%9", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, held, Math.Round(ridersMoved), Math.Round(toLeader), leaderSeat, DescribeSeats()));
+
 		// 降りないときに、分隊が、命令を処理していないだけかを見分ける
 		array<AIWaypoint> waypoints = {};
 		m_Group.GetWaypoints(waypoints);
@@ -802,7 +917,27 @@ class SKMT_Runner
 		if (utility.GetCurrentAction())
 			activity = utility.GetCurrentAction().Type().ToString();
 
-		SKMT_Log.Line(string.Format("GUNNERACT,t=%1,activity=%2,waypoints=%3,current=%4", m_iWatchedS, activity, waypoints.Count(), m_Group.GetCurrentWaypoint()));
+		SKMT_Log.Line(string.Format("GUNNERACT,t=%1,activity=%2,waypoints=%3", m_iWatchedS, activity, waypoints.Count()));
+
+		if (m_iWatchedS == GUNNER_ORDER_AT_S && !GiveSecondOrder(utility, gunnerIn, held))
+			return;
+
+		// 分隊が車両のそばに留まるケース。段階が下がっても、銃手が銃座に残っていることを見てから、遠くへの移動を命じる。
+		// 段階が低い間に、分隊が移動を組み立てると、本体が、銃手も降ろす
+		if (m_sGunnerCase == "GUNNER_WAIT_NEAR" && m_iWatchedS == GUNNER_SECOND_MOVE_AT_S)
+		{
+			m_bGunnerWaitedLow = !high && gunnerIn && inVehicle == 1;
+			if (leader)
+				m_fGunnerWaitSquadM = vector.DistanceXZ(leader.GetOrigin(), m_vVehicleStart);
+
+			m_bGunnerOrdered = true;
+			// 最初に与えた「撃たれた」が、この場所を、戦闘の場所として記録している。残したまま、近くへの移動を命じると、
+			// 「戦闘中の場所へ向かっている」として、段階が、接敵間近に上がり直す (2026-12-03 に起きた)
+			SKM_FightSites.Clear();
+			if (!OrderGunnerSquad(false, MOVE_DISTANCE_M))
+				return;
+		}
+
 		if (m_iWatchedS < m_iGunnerLimitS)
 		{
 			GetGame().GetCallqueue().CallLater(WatchGunner, CONTACT_STEP_S * 1000);
@@ -810,8 +945,11 @@ class SKMT_Runner
 		}
 
 		bool modOn = SKM_Settings.Get().m_bVehicle;
-		SKMT_Log.Line(string.Format("GUNNER,case=%1,vehicleOn=%2,stage=%3,inEnd=%4,gunnerIn=%5,stayedAlone=%6,leftEarly=%7,squadMoved=%8,nearest=%9", m_sGunnerCase, modOn, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, m_bGunnerStayedAlone, m_bGunnerLeftEarly, Math.Round(m_fGunnerSquadMovedM), Math.Round(nearest)));
-		string reason = JudgeGunner(modOn, high, gunnerIn, inVehicle, nearest);
+		SKMT_Log.Line(string.Format("GUNNER,case=%1,vehicleOn=%2,stage=%3,inEnd=%4,gunnerIn=%5,stayedAlone=%6,heldSeen=%7,ridersMoved=%8,toLeader=%9", m_sGunnerCase, modOn, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, m_bGunnerStayedAlone, m_bGunnerHeldSeen, Math.Round(m_fGunnerRidersMovedM), Math.Round(toLeader)));
+		string release = utility.SKM_GetGunnerHold().GetLastReleaseReason();
+		SCR_EBurningState fireEnd = GetHullFire();
+		SKMT_Log.Line(string.Format("GUNNERMOD,release=%1,fireEnd=%2,waitedLow=%3,waitSquad=%4", release, typename.EnumToString(SCR_EBurningState, fireEnd), m_bGunnerWaitedLow, Math.Round(m_fGunnerWaitSquadM)));
+		string reason = JudgeGunner(modOn, high, gunnerIn, inVehicle, toLeader, release, fireEnd);
 		if (reason != string.Empty)
 			Fail(reason);
 		else
@@ -819,64 +957,219 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 銃手のケースの判定。通れば、空の文字列
-	protected string JudgeGunner(bool modOn, bool high, bool gunnerIn, int inVehicle, float nearestM)
+	//! 銃手を留めた後に、2つ目の働きかけをするケース。留めが働いていたかを、働きかけの前に控える。
+	//! 働きかけの後に、銃手が降りたことだけを見ると、留めが働かずに、本体が降ろした場合と、見分けられない
+	protected bool GiveSecondOrder(notnull SCR_AIGroupUtilityComponent utility, bool gunnerIn, bool held)
 	{
+		if (m_sGunnerCase != "GUNNER_ORDER_OUT" && m_sGunnerCase != "GUNNER_OTHER_SENDER" && m_sGunnerCase != "GUNNER_BURN_LATER")
+			return true;
+
+		m_bGunnerHeldBeforeOrder = gunnerIn && held && CountInVehicle() == 1;
+		m_bGunnerOrdered = true;
 		if (m_sGunnerCase == "GUNNER_ORDER_OUT")
+			return OrderGunnerSquad(true, 0);
+
+		if (m_sGunnerCase == "GUNNER_BURN_LATER")
+			return SetHullFire(SCR_EBurningState.SMOKING_IGNITING);
+
+		// この Mod が届けないのは、本体の「動けない車両から降ろす」処理の依頼だけ。ほかの出し元の依頼は、留めている銃手にも届く。
+		// 降車のウェイポイントは、この経路を通らないので、ここで、別の出し元の名前で、直接送る
+		AICommunicationComponent comms = m_Group.GetCommunicationComponent();
+		if (!comms)
 		{
-			// 降車の命令は、設定に関わらず、段階が高くても、通す
-			if (!high)
-				return "the stage dropped before the end, so the order was not tested against a high stage";
-
-			if (inVehicle != 0)
-				return "somebody stayed in the vehicle against a get-out order";
-
-			return string.Empty;
+			Fail("no comms");
+			return false;
 		}
 
-		// 本体のままの動き (車両の機能が無効) も判定する。本体の更新で動きが変わったことに、気づけるようにするため
+		SCR_AIMessageHandling.SendDismountMessage(m_GunnerAgent, m_Vehicle, 0, null, comms, "SKMT");
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 銃手のケースの判定。通れば、空の文字列
+	protected string JudgeGunner(bool modOn, bool high, bool gunnerIn, int inVehicle, float toLeaderM, string release, SCR_EBurningState fireEnd)
+	{
+		// 本体のままの動き (車両の機能が無効) も判定する。本体の更新で動きが変わったことに、気づけるようにするため。
+		// 本体は、どのケースでも、動けない車両から、銃手を降ろす。車内の人数ではなく、銃手の席で見る。
+		// 本体は、動けない車両に運転手を送っては降ろすので、終わりの時点に、別の兵士が車内にいることがある
 		if (!modOn)
 		{
-			if (inVehicle != 0)
-				return "vanilla is expected to empty a vehicle that cannot move";
+			if (m_bGunnerHeldSeen)
+				return "a gunner was held although the vehicle feature is disabled";
+
+			if (gunnerIn)
+				return "vanilla is expected to make the gunner leave a vehicle that cannot move";
 
 			return string.Empty;
 		}
 
-		if (m_sGunnerCase == "GUNNER_STAY")
+		if (m_sGunnerCase == "GUNNER_STAY" || m_sGunnerCase == "GUNNER_LEADER" || m_sGunnerCase == "GUNNER_STAY_NEAR" || m_sGunnerCase == "GUNNER_SMOKE" || m_sGunnerCase == "GUNNER_HEAVYSMOKE")
 		{
 			if (!high)
 				return "the stage dropped before the end";
 
+			// 煙は、時間で弱まることがある。消えた後に留まっていても、煙の中で留まったことには、ならない
+			if (fireEnd != m_eGunnerFire)
+				return "the fire state changed during the case";
+
 			if (m_bGunnerLeftEarly || !gunnerIn)
 				return "the gunner left while the stage was high";
 
-			if (!m_bGunnerStayedAlone)
-				return "the driver or a passenger stayed in a vehicle that cannot move";
+			// 一度、銃手だけになったことではなく、終わりの時点で、銃手だけであることを見る。後から、別の兵士が席に戻ることがある
+			if (inVehicle != 1)
+				return "somebody else is in the vehicle that cannot move";
 
-			if (m_fGunnerSquadMovedM < MOVE_MIN_M)
-				return "the rest of the squad did not move away";
+			if (!m_bGunnerHeldSeen)
+				return "the gunner stayed, but not because the mod held them";
+
+			if (m_fGunnerRidersMovedM < MOVE_MIN_M)
+				return "the soldiers who got out did not move away";
+
+			return string.Empty;
+		}
+
+		if (m_sGunnerCase == "GUNNER_IGNITING" || m_sGunnerCase == "GUNNER_WARY")
+		{
+			// 留めないケース。段階が、ケースの前提のとおりだったことを、先に見る
+			if (m_sGunnerCase == "GUNNER_IGNITING" && !high)
+				return "the stage dropped before the end";
+
+			if (m_sGunnerCase == "GUNNER_WARY" && m_bGunnerSawHigh)
+				return "the stage rose above wary although nothing raised it";
+
+			if (m_bGunnerHeldSeen)
+				return "a gunner was held in a vehicle that the mod must not hold";
+
+			if (inVehicle != 0)
+				return "somebody stayed in the vehicle";
+
+			return string.Empty;
+		}
+
+		if (m_sGunnerCase == "GUNNER_ORDER_OUT" || m_sGunnerCase == "GUNNER_OTHER_SENDER" || m_sGunnerCase == "GUNNER_BURN_LATER")
+		{
+			if (!m_bGunnerHeldBeforeOrder)
+				return "the gunner was not held alone when the second order was given";
+
+			if (!high)
+				return "the stage dropped before the end, so the release was not tested against a high stage";
+
+			if (gunnerIn)
+				return "the gunner stayed although ordered out, or although the vehicle started to burn";
+
+			// 着火の後に降りた、という結果だけでは、本体が、火のダメージで降ろした場合と、見分けられない
+			if (m_sGunnerCase == "GUNNER_BURN_LATER" && release != "unusable")
+				return "the gunner left the burning vehicle, but not because the mod released them";
+
+			return string.Empty;
+		}
+
+		if (m_bGunnerLeftEarly)
+			return "the gunner left while the stage was high";
+
+		if (!m_bGunnerStayedAlone || !m_bGunnerHeldSeen)
+			return "the gunner was never seen held alone while the stage was high";
+
+		if (high)
+			return "the stage did not drop";
+
+		if (m_sGunnerCase == "GUNNER_WAIT_NEAR")
+		{
+			// 前提が崩れた (分隊が、そばに留まらなかった) 場合を、この Mod の誤りと、分けて出す
+			if (m_fGunnerWaitSquadM < 0 || m_fGunnerWaitSquadM >= GUNNER_SQUAD_AWAY_M)
+				return "the squad did not stay near the vehicle, so the case did not test what it is about";
+
+			// 分隊が車両のそばにいる間は、段階が下がっても、銃座に残る
+			if (!m_bGunnerWaitedLow)
+				return "the gunner left although the squad stayed near the vehicle";
+
+			// その後、分隊が移動を組み立てたら、本体が、銃手も降ろす。段階が低い間は、この Mod は、依頼を届ける。
+			// 車内の人数ではなく、銃手の席で見る。段階が低い間、本体は、動けない車両に運転手を送っては降ろすので、
+			// 終わりの時点に、別の兵士が車内にいることがある (2026-12-03 に、3回のうち1回で起きた)
+			if (gunnerIn)
+				return "the gunner stayed although the squad moved off while the stage was low";
 
 			return string.Empty;
 		}
 
 		// GUNNER_LEAVE
-		if (m_bGunnerLeftEarly)
-			return "the gunner left while the stage was high";
-
-		if (!m_bGunnerStayedAlone)
-			return "the gunner was never seen staying alone while the stage was high";
-
-		if (high)
-			return "the stage did not drop";
-
 		if (inVehicle != 0)
-			return "the gunner stayed after the stage dropped";
+			return "the gunner stayed after the stage dropped and the squad had moved away";
 
-		if (nearestM < MOVE_MIN_M)
-			return "a soldier stayed near the vehicle instead of following the squad";
+		if (release != "calm")
+			return "the gunner left, but not because the mod released them after the stage dropped";
+
+		if (toLeaderM < 0)
+			return "the gunner is the leader, so following the squad cannot be measured";
+
+		if (toLeaderM > GUNNER_REJOINED_M)
+			return "the gunner got out but did not come to the squad";
 
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士が乗っている席の種類。車両に乗っていなければ、空の文字列
+	protected string SeatOf(AIAgent agent)
+	{
+		if (!agent)
+			return string.Empty;
+
+		ChimeraCharacter character = ChimeraCharacter.Cast(agent.GetControlledEntity());
+		if (!character || !character.IsInVehicle())
+			return string.Empty;
+
+		CompartmentAccessComponent access = character.GetCompartmentAccessComponent();
+		if (!access)
+			return "cargo";
+
+		BaseCompartmentSlot slot = access.GetCompartment();
+		if (PilotCompartmentSlot.Cast(slot))
+			return "pilot";
+
+		if (TurretCompartmentSlot.Cast(slot))
+			return "turret";
+
+		return "cargo";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SCR_EBurningState GetHullFire()
+	{
+		SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(m_Vehicle);
+		if (!damageManager)
+			return SCR_EBurningState.NONE;
+
+		SCR_FlammableHitZone hull = SCR_FlammableHitZone.Cast(damageManager.GetDefaultHitZone());
+		if (!hull)
+			return SCR_EBurningState.NONE;
+
+		return hull.GetFireState();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 車体を、その火の段階にする。できなければ、ケースを失敗で終えて、偽を返す
+	protected bool SetHullFire(SCR_EBurningState fireState)
+	{
+		SCR_FlammableHitZone hull;
+		SCR_DamageManagerComponent damageManager = SCR_DamageManagerComponent.GetDamageManager(m_Vehicle);
+		if (damageManager)
+			hull = SCR_FlammableHitZone.Cast(damageManager.GetDefaultHitZone());
+
+		if (!hull)
+		{
+			Fail("no flammable hull");
+			return false;
+		}
+
+		hull.SetFireState(fireState);
+		if (hull.GetFireState() != fireState)
+		{
+			Fail("the fire state was not applied");
+			return false;
+		}
+
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
