@@ -41,7 +41,7 @@ class SKM_AlertEvents
 
 	//------------------------------------------------------------------------------------------------
 	//! 兵士が、攻撃の行動を選んだ。撃ってよい分隊なら、撃ち始めた、と見る
-	//! param action 選ばれた行動
+	//! \param action 選ばれた行動
 	static void OnAttackSelected(AIAgent agent, AIActionBase action)
 	{
 		SCR_AIGroupUtilityComponent utility = FindSquadOf(agent);

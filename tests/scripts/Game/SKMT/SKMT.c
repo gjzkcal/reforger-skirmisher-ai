@@ -62,6 +62,25 @@ class SKMT_Runner
 
 	protected static ref SKMT_Runner s_Instance;
 
+	// 露呈の判定を、テスト用の書き換え (このファイルの末尾の SKM_Exposure と SKM_AlertEvents) から見るための値。
+	// 判定の結果 (露呈したか) だけでは、分隊の知っている敵と、撃つ兵士が狙っている相手の、どちらの距離で決まったかを、見分けられない
+	// 真の間、Mod には、分隊が敵を1人も知らないように見せる
+	static bool s_bHideSquadEnemies;
+	// 隠している間に、分隊の知っている敵までの距離が、引かれた回数
+	static int s_iHiddenHits;
+	// 分隊の知っている敵までの距離のうち、いちばん短いもの。敵を知っている状態で、引かれたことがなければ、負の値
+	static float s_fSquadEnemyM = -1;
+	// 兵士が攻撃の行動を選んだ処理の中か
+	static bool s_bInSelection;
+	// 行動を選んだ時点で、狙っている相手までの距離が、取れた回数
+	static int s_iOwnAtSelection;
+	// 狙っている相手までの距離から、実際にいちばん近い敵までの距離を引いた値の、最小。取れたことがなければ、とても大きい値
+	static float s_fOwnMinusNearestM = float.MAX;
+	// 狙っている相手までの距離が、実際にいちばん近い敵より、これ以上近ければ、別の点で測っている。
+	// 正しく測っていても、最後に見た位置と、今の位置の差で、6〜7 m は近く出た (2026-12-04、2回)。
+	// 撃つ兵士の位置で測る誤りなら、敵に気づく距離 (45〜70 m) だけ、近く出る
+	static const float OWN_TARGET_SLACK_M = 20;
+
 	protected ref array<string> m_aCases = {};
 	protected int m_iIndex = -1;
 	protected ref array<IEntity> m_aSpawned = {};
@@ -106,8 +125,6 @@ class SKMT_Runner
 	protected SKM_EExposeReason m_eVoiceFirstReason;
 	protected SKM_EExposeReason m_eVoiceLastReason;
 	protected float m_fVoiceMovedM;
-	// 真の間、Mod には、分隊が敵を1人も知らないように見せる (この下の、SKM_Exposure の書き換え)
-	static bool s_bHideSquadEnemies;
 	protected float m_fVoiceUnexposedAtM;
 	protected int m_iVoiceSpoken;
 	protected int m_iVoiceSilenced;
@@ -243,6 +260,11 @@ class SKMT_Runner
 		RestoreHoldTimes();
 		RestoreExposeRanges();
 		s_bHideSquadEnemies = false;
+		s_iHiddenHits = 0;
+		s_fSquadEnemyM = -1;
+		s_bInSelection = false;
+		s_iOwnAtSelection = 0;
+		s_fOwnMinusNearestM = float.MAX;
 		// 戦闘の場所の記録は、分隊が消えても残る。残すと、後のケースの分隊が、目的地の近くの記録に反応する
 		SKM_FightSites.Clear();
 
@@ -1360,6 +1382,15 @@ class SKMT_Runner
 		if (m_sVoiceCase == "EXPOSE_MOVE" || m_sVoiceCase == "EXPOSE_FIRING_FAR" || m_sVoiceCase == "EXPOSE_FIRING_UNKNOWN")
 			SKMT_Log.Line(string.Format("VOICEMOD,unexposedAt=%1,firingEnemy=%2", Math.Round(m_fVoiceUnexposedAtM), Math.Round(m_fVoiceFiringEnemyM)));
 
+		if (m_sVoiceCase == "EXPOSE_FIRING_FAR" || m_sVoiceCase == "EXPOSE_FIRING_UNKNOWN")
+		{
+			float ownMinusNearest = -999;
+			if (s_fOwnMinusNearestM < float.MAX)
+				ownMinusNearest = Math.Round(s_fOwnMinusNearestM);
+
+			SKMT_Log.Line(string.Format("EXPOSEPATH,hiddenHits=%1,squadEnemy=%2,ownAtSelection=%3,ownMinusNearest=%4", s_iHiddenHits, Math.Round(s_fSquadEnemyM), s_iOwnAtSelection, ownMinusNearest));
+		}
+
 		string problem = JudgeVoice(voiceOn);
 		if (problem.IsEmpty())
 			Finish();
@@ -1462,9 +1493,18 @@ class SKMT_Runner
 			if (!m_bVoiceSawExposed || m_eVoiceFirstReason != SKM_EExposeReason.FIRED)
 				return "the squad was not exposed by firing at an enemy that only the shooter knows";
 
-			// 比べた距離が、撃つ兵士の相手までの、実際にありうる距離か。歩いてくる敵に気づくのは、45〜70 m
-			if (m_fVoiceFiringEnemyM < 0 || m_fVoiceFiringEnemyM > SKM_AlertTuning.s_fExposeSmallArmsM)
-				return "the distance to the shooter's own target was not compared";
+			// 分隊の知っている敵を隠す書き換えが、実際に効いたか。効いていなければ、分隊の側の距離で露呈して、このケースは、
+			// EXPOSE_FIRING と同じものを見ているだけになる
+			if (s_iHiddenHits == 0 || s_fSquadEnemyM >= 0)
+				return "the squad's known enemies were not hidden, so the exposure does not show the shooter's own target";
+
+			// 行動を選んだ時点で、狙っている相手までの距離が取れたか。取れていなくても、2秒おきの見直しが、後から露呈させる
+			if (s_iOwnAtSelection == 0)
+				return "the shooter's own target was never measured at the moment the attack was selected";
+
+			// 測った先が、実際の敵か。撃つ兵士の位置など、別の点で測ると、いちばん近い敵より、ずっと近い距離になる
+			if (s_fOwnMinusNearestM == float.MAX || s_fOwnMinusNearestM < -OWN_TARGET_SLACK_M)
+				return "the distance to the shooter's own target is much shorter than the distance to any enemy";
 
 			return string.Empty;
 		}
@@ -1477,8 +1517,9 @@ class SKMT_Runner
 			if (!Received(SKM_EAlertReason.FIRING))
 				return "the squad never fired";
 
-			if (m_fVoiceFiringEnemyM < 0)
-				return "no soldier fired while the squad knew an enemy, so the distance was never compared";
+			// 撃つ兵士が狙っている相手までの距離は、分隊が敵を知らなくても、取れる。分隊の側の距離が引かれたことは、別に見る
+			if (m_fVoiceFiringEnemyM < 0 || s_fSquadEnemyM < 0)
+				return "no soldier fired while the squad knew an enemy, so the distance to a known enemy was never compared";
 
 			if (m_bVoiceSawExposed)
 				return "the squad was exposed by firing from outside the exposing range";
@@ -1531,6 +1572,30 @@ class SKMT_Runner
 		AIWaypoint wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
 		if (wp)
 			m_EnemyGroup.AddWaypoint(wp);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵の分隊の、生きている兵士のうち、from にいちばん近い者までの距離。いなければ、とても大きい値
+	static float NearestEnemySoldierM(vector from)
+	{
+		float nearest = float.MAX;
+		if (!s_Instance || !s_Instance.m_EnemyGroup)
+			return nearest;
+
+		array<AIAgent> agents = {};
+		s_Instance.m_EnemyGroup.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			IEntity soldier = agent.GetControlledEntity();
+			if (!soldier || !SCR_AIDamageHandling.IsAlive(soldier))
+				continue;
+
+			float distance = vector.Distance(from, soldier.GetOrigin());
+			if (distance < nearest)
+				nearest = distance;
+		}
+
+		return nearest;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -2448,15 +2513,52 @@ modded class ArmaReforgerScripted
 	}
 }
 
-//! テストの間だけ、分隊が敵を1人も知らないように見せる。兵士が見つけた敵を、分隊が知る前に撃つ場面の代わり
+//! テストの間だけ、分隊が敵を1人も知らないように見せる。兵士が見つけた敵を、分隊が知る前に撃つ場面の代わり。
+//! あわせて、露呈の判定が、どちらの距離を引いたかを、記録する
 modded class SKM_Exposure
 {
 	//------------------------------------------------------------------------------------------------
 	static override float GetNearestKnownEnemyM(notnull SCR_AIGroupUtilityComponent utility, vector from)
 	{
 		if (SKMT_Runner.s_bHideSquadEnemies)
+		{
+			SKMT_Runner.s_iHiddenHits++;
 			return float.MAX;
+		}
 
-		return super.GetNearestKnownEnemyM(utility, from);
+		float squadM = super.GetNearestKnownEnemyM(utility, from);
+		if (squadM < float.MAX && (SKMT_Runner.s_fSquadEnemyM < 0 || squadM < SKMT_Runner.s_fSquadEnemyM))
+			SKMT_Runner.s_fSquadEnemyM = squadM;
+
+		return squadM;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	static override float GetOwnTargetM(vector from, AIActionBase action)
+	{
+		float ownM = super.GetOwnTargetM(from, action);
+		if (ownM == float.MAX)
+			return ownM;
+
+		if (SKMT_Runner.s_bInSelection)
+			SKMT_Runner.s_iOwnAtSelection++;
+
+		float nearestM = SKMT_Runner.NearestEnemySoldierM(from);
+		if (nearestM < float.MAX && ownM - nearestM < SKMT_Runner.s_fOwnMinusNearestM)
+			SKMT_Runner.s_fOwnMinusNearestM = ownM - nearestM;
+
+		return ownM;
+	}
+}
+
+//! 露呈の判定が、兵士が攻撃の行動を選んだ処理の中から呼ばれたかを、見分ける
+modded class SKM_AlertEvents
+{
+	//------------------------------------------------------------------------------------------------
+	static override void OnAttackSelected(AIAgent agent, AIActionBase action)
+	{
+		SKMT_Runner.s_bInSelection = true;
+		super.OnAttackSelected(agent, action);
+		SKMT_Runner.s_bInSelection = false;
 	}
 }
