@@ -77,7 +77,7 @@ class SKMT_Runner
 	// 狙っている相手までの距離から、実際にいちばん近い敵までの距離を引いた値の、最小。取れたことがなければ、とても大きい値
 	static float s_fOwnMinusNearestM = float.MAX;
 	// 狙っている相手までの距離が、実際にいちばん近い敵より、これ以上近ければ、別の点で測っている。
-	// 正しく測っていても、最後に見た位置と、今の位置の差で、6〜7 m は近く出た (2026-12-04、2回)。
+	// 正しく測っていても、最後に見た位置と、今の位置の差で、1〜8 m は近く出た (2026-12-04、5回)。
 	// 撃つ兵士の位置で測る誤りなら、敵に気づく距離 (45〜70 m) だけ、近く出る
 	static const float OWN_TARGET_SLACK_M = 20;
 
@@ -1493,9 +1493,10 @@ class SKMT_Runner
 			if (!m_bVoiceSawExposed || m_eVoiceFirstReason != SKM_EExposeReason.FIRED)
 				return "the squad was not exposed by firing at an enemy that only the shooter knows";
 
-			// 分隊の知っている敵を隠す書き換えが、実際に効いたか。効いていなければ、分隊の側の距離で露呈して、このケースは、
-			// EXPOSE_FIRING と同じものを見ているだけになる
-			if (s_iHiddenHits == 0 || s_fSquadEnemyM >= 0)
+			// 分隊の知っている敵を隠す書き換えが、実際に呼ばれたか。呼ばれていなければ、分隊の側の距離で露呈して、このケースは、
+			// EXPOSE_FIRING と同じものを見ているだけになる。隠す切り替えは、ケースの間、ずっと立っているので、
+			// 呼ばれていれば、分隊の側の距離は、一度も出ていない
+			if (s_iHiddenHits == 0)
 				return "the squad's known enemies were not hidden, so the exposure does not show the shooter's own target";
 
 			// 行動を選んだ時点で、狙っている相手までの距離が取れたか。取れていなくても、2秒おきの見直しが、後から露呈させる
