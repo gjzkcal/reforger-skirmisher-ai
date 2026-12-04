@@ -158,6 +158,10 @@ class SKM_VehicleGunnerHold
 		if (!soldier || !SCR_AIDamageHandling.IsAlive(soldier) || gunner.GetParentGroup() != utility.m_Owner)
 			return false;
 
+		// プレイヤーが加わった分隊は、プレイヤーに任せる。銃座を出た後の銃手にも、移動を伝えない
+		if (!IsAiOnlySquad(utility))
+			return false;
+
 		bool lowStage = state.GetStage() < SKM_EAlertStage.CONTACT_NEAR;
 		if (!IsInTurretOf(gunner, held.m_Vehicle))
 		{
@@ -174,7 +178,12 @@ class SKM_VehicleGunnerHold
 			// 本体は、運転手のいない車両の銃手を、敵が銃座の向けられる範囲の外にいるときに、一度降ろして、同じ銃座に戻らせる
 			// (SCR_AICombatComponent.TryAddDismountTurretActions。1.9.0.37、2026-12-03 に読んで確かめた)。
 			// この Mod は、運転手を先に降ろすので、その動きが起きる条件 (運転席に人がいない) を、自分で作っている。
-			// 降りている間に忘れると、戻った銃手を、後で降ろせない。段階に関わらず、しばらく覚えておく
+			// 降りている間に忘れると、戻った銃手を、後で降ろせない。段階に関わらず、しばらく覚えておく。
+			// 段階が下がっていたら、分隊のところへ向かわせて、忘れる。この Mod でない出し元に降ろされた銃手は、
+			// 分隊が移動を終えていると、途中で止まった (2026-12-04 に、専用サーバーの記録で見た。分隊長から 34 m)
+			if (lowStage && SendToSquad(utility, comms, gunner, soldier))
+				return false;
+
 			if (held.m_fOutsideSinceMs < 0)
 				held.m_fOutsideSinceMs = nowMs;
 
@@ -183,8 +192,8 @@ class SKM_VehicleGunnerHold
 
 		held.m_fOutsideSinceMs = -1;
 
-		// プレイヤーが加わった分隊は、プレイヤーに任せる。直って動けるようになった車両は、本体が降ろさないので、何もしない
-		if (!IsAiOnlySquad(utility) || SCR_AIVehicleUsability.VehicleCanMove(held.m_Vehicle))
+		// 直って動けるようになった車両は、本体が降ろさないので、何もしない
+		if (SCR_AIVehicleUsability.VehicleCanMove(held.m_Vehicle))
 			return false;
 
 		// 分隊の記録から外れた車両 (壊れた車両など) は、本体の「動けない車両から降ろす」処理が、もう見ない。ここで降ろす
@@ -213,23 +222,34 @@ class SKM_VehicleGunnerHold
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 降りた銃手を、分隊長のところへ向かわせる。分隊が、すでに目的地に着いて、移動を終えていると、後から降りた兵士は、
+	// 降りた銃手を、分隊のところへ向かわせる。向かわせたら、真。分隊が、すでに目的地に着いて、移動を終えていると、後から降りた兵士は、
 	// 車両のそばに立ったままになる (2026-12-03 に、専用サーバーで起きた。40秒の間、車両から 2 m)。
 	// 車内にいる間は、伝えない。本体は、車内の兵士への移動の依頼を、「降りて、用が済んだら、同じ席に戻る」に組み替える
 	// (SCR_AIUtilityComponent.WrapBehaviorOutsideOfVehicle。1.9.0.37、2026-12-03 に読んで確かめた)
-	protected void SendToSquad(notnull SCR_AIGroupUtilityComponent utility, notnull AICommunicationComponent comms, notnull AIAgent gunner, notnull IEntity soldier)
+	protected bool SendToSquad(notnull SCR_AIGroupUtilityComponent utility, notnull AICommunicationComponent comms, notnull AIAgent gunner, notnull IEntity soldier)
 	{
-		IEntity destination = utility.m_Owner.GetLeaderEntity();
-		// 銃手が分隊長のときは、ほかの兵士のところへ向かわせる。分隊長が銃座に残っても、分隊の残りは、先へ進む
-		// (2026-12-03 に、専用サーバーで2回流して確かめた)
-		if (!destination || destination == soldier)
-			destination = FindOtherMember(utility, soldier);
-
+		IEntity destination = FindSquadAnchor(utility, soldier);
 		if (!destination || vector.DistanceXZ(soldier.GetOrigin(), destination.GetOrigin()) < SQUAD_AWAY_M)
-			return;
+			return false;
 
 		SCR_AIMessageHandling.SendMoveMessage(gunner, destination, null, comms, "SKM_VehicleGunnerHold");
 		SKM_Log.Line("VEHICLE,GUNNER_REJOIN");
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊の位置を代表する兵士。分隊長。分隊長がいないか、その兵士自身が分隊長か、分隊長に意識がなければ、
+	//! 意識のある、ほかの兵士。いなければ、null。
+	//! 銃手が分隊長のときも、分隊の残りは、先へ進む (2026-12-03 に、専用サーバーで2回流して確かめた)。
+	//! 意識のない分隊長は、倒れた場所に残るので、分隊の位置にならない。本体は、分隊長が意識を失うと、分隊長を別の兵士に替えた
+	//! (1.9.0.37、2026-12-04 に、専用サーバーで1回見た。5秒後には、替わっていた)。替わるまでの間と、替わらない場合に備えている
+	protected IEntity FindSquadAnchor(notnull SCR_AIGroupUtilityComponent utility, notnull IEntity soldier)
+	{
+		IEntity leader = utility.m_Owner.GetLeaderEntity();
+		if (leader && leader != soldier && SCR_AIDamageHandling.IsConscious(leader))
+			return leader;
+
+		return FindOtherMember(utility, soldier);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -249,16 +269,13 @@ class SKM_VehicleGunnerHold
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊が、車両から離れているか。分隊長の位置で見る。分隊長がいないか、銃手自身が分隊長なら、ほかの兵士の位置で見る。
+	//! 分隊が、車両から離れているか。分隊の位置を代表する兵士 (FindSquadAnchor) の位置で見る。
 	//! 兵士の位置の平均 (GetCenterOfMass) は、使わない。車両にいる銃手が平均に入るので、人数の少ない分隊ほど、
 	//! 離れたと見るまでの距離が延びる (2人の分隊で、2倍)。
 	//! ほかに、意識のある兵士がいなければ、偽。向かわせる先がないので、銃座に残す
 	protected bool IsSquadAway(notnull SCR_AIGroupUtilityComponent utility, notnull IEntity vehicle, notnull IEntity gunner)
 	{
-		IEntity squad = utility.m_Owner.GetLeaderEntity();
-		if (!squad || squad == gunner)
-			squad = FindOtherMember(utility, gunner);
-
+		IEntity squad = FindSquadAnchor(utility, gunner);
 		return squad && vector.DistanceXZ(squad.GetOrigin(), vehicle.GetOrigin()) >= SQUAD_AWAY_M;
 	}
 
