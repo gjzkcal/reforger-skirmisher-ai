@@ -3,6 +3,7 @@ modded class SCR_AIGroupUtilityComponent
 {
 	protected ref SKM_SquadState m_SKM_State;
 	protected ref SKM_SquadAlertSensors m_SKM_Sensors;
+	protected ref SKM_VehicleGunnerHold m_SKM_GunnerHold;
 
 	//------------------------------------------------------------------------------------------------
 	//! この分隊の状態。最初に呼ばれたときに作る
@@ -16,6 +17,16 @@ modded class SCR_AIGroupUtilityComponent
 			m_SKM_State.SetLabel(m_Owner.ToString());
 
 		return m_SKM_State;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! この分隊が、動けない車両に留めている銃手の記録。最初に呼ばれたときに作る
+	SKM_VehicleGunnerHold SKM_GetGunnerHold()
+	{
+		if (!m_SKM_GunnerHold)
+			m_SKM_GunnerHold = new SKM_VehicleGunnerHold();
+
+		return m_SKM_GunnerHold;
 	}
 
 	//------------------------------------------------------------------------------------------------
