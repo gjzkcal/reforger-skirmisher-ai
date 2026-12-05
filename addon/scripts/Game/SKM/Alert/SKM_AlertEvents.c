@@ -41,7 +41,8 @@ class SKM_AlertEvents
 
 	//------------------------------------------------------------------------------------------------
 	//! 兵士が、攻撃の行動を選んだ。撃ってよい分隊なら、撃ち始めた、と見る
-	static void OnAttackSelected(AIAgent agent)
+	//! \param action 選ばれた行動
+	static void OnAttackSelected(AIAgent agent, AIActionBase action)
 	{
 		SCR_AIGroupUtilityComponent utility = FindSquadOf(agent);
 		if (!utility || !SKM_SquadAlertSensors.MayFire(utility))
@@ -49,7 +50,7 @@ class SKM_AlertEvents
 
 		utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING);
 		if (utility.IsMilitary())
-			SKM_Exposure.OnFiring(utility, SCR_ChimeraAIAgent.Cast(agent), GetGame().GetWorld().GetWorldTime());
+			SKM_Exposure.OnFiring(utility, SCR_ChimeraAIAgent.Cast(agent), GetGame().GetWorld().GetWorldTime(), action);
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -13,8 +13,9 @@ class SKM_Exposure
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 兵士が、撃つ行動を取っている。その武器の音で位置を知られる距離の中に、分隊が知っている敵がいれば、露呈する
-	static void OnFiring(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent shooter, float nowMs)
+	//! 兵士が、撃つ行動を取っている。その武器の音で位置を知られる距離の中に、分隊が知っている敵か、その兵士が狙っている敵がいれば、露呈する
+	//! \param action 兵士が取っている、撃つ行動
+	static void OnFiring(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent shooter, float nowMs, AIActionBase action)
 	{
 		if (!shooter)
 			return;
@@ -24,7 +25,13 @@ class SKM_Exposure
 		if (!soldier)
 			return;
 
-		float enemyM = GetNearestKnownEnemyM(utility, soldier.GetOrigin());
+		// 兵士が見た敵を、分隊が知るのは、約2秒おきの、知覚の取り込みのとき (SCR_AIGroupUtilityComponent の
+		// PERCEPTION_UPDATE_TIMER_MS ごとに、SCR_AIGroupPerception の更新が呼ばれ、敵のまとまりも、そこで作り直される。
+		// 1.9.0.37、2026-12-04 に、本体のスクリプトで確かめた)。兵士が見つけた直後の敵は、まだ、分隊の知っている敵に入っていない。
+		// 分隊の側だけを見ると、見つけてすぐに撃って倒した場合に、露呈しない。撃つ兵士は、自分が狙っている相手を知っている
+		// NOTE: 同じクラスの static メソッドを、クラス名を付けて呼んでいる。クラス名を付けずに呼ぶと、modded class の
+		// static override が、呼ばれなかった (1.9.0.37、2026-12-04 に、専用サーバーで確かめた)
+		float enemyM = Math.Min(SKM_Exposure.GetNearestKnownEnemyM(utility, soldier.GetOrigin()), SKM_Exposure.GetOwnTargetM(soldier.GetOrigin(), action));
 		if (enemyM < float.MAX)
 			utility.SKM_GetState().NoteFiringEnemy(enemyM);
 
@@ -34,6 +41,29 @@ class SKM_Exposure
 		vector pos;
 		if (GetPos(utility, pos))
 			utility.SKM_GetState().Expose(SKM_EExposeReason.FIRED, pos, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃つ行動が狙っている相手までの距離。その兵士が、相手を最後に見た位置で測る。相手を持たない行動 (制圧射撃) では、とても大きい値。
+	//! 制圧射撃は、敵のいそうな場所を撃つ行動で、狙う相手の兵士を持たない。
+	//! 車両に乗っている敵と、航空機も、数える。本体は、この2つを、分隊の知っている敵に入れないが (SCR_AIGroupPerception.UpdateTargetsFromMembers。
+	//! 1.9.0.37、2026-12-04 に読んで確かめた)、それは、分隊の戦い方の都合。撃たれた相手は、撃たれた方向を知る
+	static float GetOwnTargetM(vector from, AIActionBase action)
+	{
+		SCR_AIAttackBehavior attack = SCR_AIAttackBehavior.Cast(action);
+		if (!attack || !attack.m_Target || !attack.m_Target.m_Value)
+			return float.MAX;
+
+		// 倒れた相手と、無力化された相手は、数えない (分隊の側の GetNearestKnownEnemyM と、そろえる)。音を聞く者が、いない。
+		// 本体は、相手が倒れても、狙う相手を選び直すまで、攻撃の行動を残す。その間に、2秒おきの見直しが、ここを通る。
+		// 味方に変わった相手も、数えない。見るものは、本体が、前の相手がどうなったかを見るときと、同じ
+		// (SCR_AITargetReaction.ReportPreviousTarget。1.9.0.37、2026-12-04 に読んで確かめた)
+		BaseTarget target = attack.m_Target.m_Value;
+		DamageManagerComponent damage = target.GetDamageManagerComponent();
+		if (!target.GetTargetEntity() || target.GetTargetCategory() == ETargetCategory.FRIENDLY || target.IsDisarmed() || (damage && damage.IsDestroyed()))
+			return float.MAX;
+
+		return vector.Distance(from, target.GetLastSeenPosition());
 	}
 
 	//------------------------------------------------------------------------------------------------

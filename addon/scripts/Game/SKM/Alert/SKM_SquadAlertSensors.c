@@ -81,8 +81,12 @@ class SKM_SquadAlertSensors
 			foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
 			{
 				SCR_ChimeraAIAgent agent = GetActiveAgent(info);
-				if (agent && IsFiringAction(agent.m_UtilityComponent.GetCurrentAction()))
-					SKM_Exposure.OnFiring(utility, agent, nowMs);
+				if (!agent)
+					continue;
+
+				AIActionBase action = agent.m_UtilityComponent.GetCurrentAction();
+				if (IsFiringAction(action))
+					SKM_Exposure.OnFiring(utility, agent, nowMs, action);
 			}
 		}
 

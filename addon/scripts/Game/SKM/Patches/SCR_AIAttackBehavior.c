@@ -10,6 +10,6 @@ modded class SCR_AIAttackBehavior
 	{
 		super.OnActionSelected();
 		if (m_Utility)
-			SKM_AlertEvents.OnAttackSelected(m_Utility.GetOwner());
+			SKM_AlertEvents.OnAttackSelected(m_Utility.GetOwner(), this);
 	}
 }
