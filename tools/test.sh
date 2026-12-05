@@ -137,6 +137,8 @@ grep "SKM,\|SKMT," "$OUT" | sed 's/^.*\(SKMT\?,\)/\1/'
 grep -q "SKMT,END" "$OUT" || { echo "END まで進まなかった"; exit 1; }
 grep -qi "virtual machine exception" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
 grep -q "SKMT,FAIL" "$OUT" && { echo "失敗したケースがある"; exit 1; }
+# 合格だが、見たかった経路を通らなかったケース。失敗にはしない (本体の動きが、回によって変わるため)。流し直す目安に、最後に出す
+grep -q "SKMT,UNTESTED" "$OUT" && echo "確かめられなかったケースがある (SKMT,UNTESTED の行)"
 if [ -n "${SKMT_EXPECT:-}" ]; then
   grep -qF "$SKMT_EXPECT" "$OUT" || { echo "期待した行がない: $SKMT_EXPECT"; exit 1; }
   echo "期待どおり: $SKMT_EXPECT"

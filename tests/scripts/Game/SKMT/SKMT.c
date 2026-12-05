@@ -115,6 +115,8 @@ class SKMT_Runner
 	protected bool m_bGunnerHeldEnd;
 	// この Mod が、銃手を、分隊のところへ向かわせた回数
 	protected int m_iGunnerRejoins;
+	// 段階が下がった後に、車両の外の銃手が、分隊から、この Mod が「離れている」と見る距離にいたか
+	protected bool m_bGunnerOutFarLow;
 	protected float m_fGunnerWaitSquadM;
 	protected SCR_EBurningState m_eGunnerFire;
 	protected float m_fGunnerRidersMovedM;
@@ -817,6 +819,7 @@ class SKMT_Runner
 		m_bGunnerOrdered = false;
 		m_bGunnerSawHigh = false;
 		m_bGunnerWaitedLow = false;
+		m_bGunnerOutFarLow = false;
 		m_fGunnerWaitSquadM = -1;
 		m_fGunnerRidersMovedM = 0;
 		// 銃手が、この Mod でない出し元に降ろされた後に、段階が下がるケースでは、段階が高いうちに、銃座を出させる。
@@ -937,6 +940,11 @@ class SKMT_Runner
 		if (high)
 			m_bGunnerSawHigh = true;
 
+		// 別の席に乗り直した銃手は、数えない。この Mod は、車内の兵士を、向かわせない。
+		// 終わりの時点も、数えない。この Mod の見直しは2秒おきなので、最後の見直しの後に離れた銃手は、向かわせる機会がない
+		if (!high && SeatOf(m_GunnerAgent) == string.Empty && toLeader >= SKM_VehicleGunnerHold.SQUAD_AWAY_M && m_iWatchedS < m_iGunnerLimitS)
+			m_bGunnerOutFarLow = true;
+
 		if (held)
 			m_bGunnerHeldSeen = true;
 
@@ -993,12 +1001,19 @@ class SKMT_Runner
 		SCR_EBurningState fireEnd = GetHullFire();
 		m_bGunnerHeldEnd = held;
 		m_iGunnerRejoins = utility.SKM_GetGunnerHold().GetRejoinCount();
-		SKMT_Log.Line(string.Format("GUNNERMOD,release=%1,fireEnd=%2,waitedLow=%3,waitSquad=%4,heldEnd=%5,rejoins=%6", release, typename.EnumToString(SCR_EBurningState, fireEnd), m_bGunnerWaitedLow, Math.Round(m_fGunnerWaitSquadM), m_bGunnerHeldEnd, m_iGunnerRejoins));
+		SKMT_Log.Line(string.Format("GUNNERMOD,release=%1,fireEnd=%2,waitedLow=%3,waitSquad=%4,heldEnd=%5,rejoins=%6,outFarLow=%7", release, typename.EnumToString(SCR_EBurningState, fireEnd), m_bGunnerWaitedLow, Math.Round(m_fGunnerWaitSquadM), m_bGunnerHeldEnd, m_iGunnerRejoins, m_bGunnerOutFarLow));
 		string reason = JudgeGunner(modOn, high, gunnerIn, inVehicle, toLeader, release, fireEnd);
 		if (reason != string.Empty)
+		{
 			Fail(reason);
-		else
-			Finish();
+			return;
+		}
+
+		// 合格にはするが、見たかった経路を通っていない回を、記録で見分けられるようにする
+		if (m_sGunnerCase == "GUNNER_OUT_REJOIN" && modOn && m_iGunnerRejoins == 0)
+			SKMT_Log.Line("UNTESTED,GUNNER_OUT_REJOIN,the gunner came near the squad by themselves, so the mod's sending was not exercised");
+
+		Finish();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1158,9 +1173,12 @@ class SKMT_Runner
 			if (release != string.Empty)
 				return "the mod released the gunner itself, so the case did not test what it is about";
 
-			// 銃手が来た、という結果だけでは、本体の隊形の移動で付いて行った場合と、見分けられない
-			if (m_iGunnerRejoins == 0)
-				return "the mod did not send the gunner, ordered out by another sender, to the squad";
+			// 銃手が来た、という結果だけでは、本体の隊形の移動で付いて行った場合と、見分けられない。
+			// 向かわせなかったことを誤りにするのは、銃手が、分隊から離れたところにいるのを見た回だけ。
+			// 別の出し元に降ろされた銃手は、自分で分隊のそばまで来ることがあり、そのとき、この Mod は向かわせない
+			// (2026-12-06 に、専用サーバーで起きた。段階が下がった後、5秒おきに見て、分隊長から 2〜13 m)
+			if (m_iGunnerRejoins == 0 && m_bGunnerOutFarLow)
+				return "the mod did not send the gunner, ordered out by another sender and away from the squad, to the squad";
 
 			if (toLeaderM < 0)
 				return "nobody to measure the gunner's distance to";
