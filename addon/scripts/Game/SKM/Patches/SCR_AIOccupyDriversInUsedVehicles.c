@@ -9,9 +9,6 @@ modded class SCR_AIOccupyDriversInUsedVehicles
 	protected override ENodeResult Testing_State(bool isScheduled)
 	{
 		ENodeResult result = super.Testing_State(isScheduled);
-		if (!m_Utility)
-			return result;
-
 		for (int i = m_aVehiclesToOccupy.Count() - 1; i >= 0; i--)
 		{
 			if (SKM_VehicleGunnerHold.IsHolding(m_Utility, m_aVehiclesToOccupy[i]))
