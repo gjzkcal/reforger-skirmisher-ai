@@ -30,6 +30,9 @@
 - AI の声は、兵士ごとの `SCR_AICommsHandler` を通る。出す側が `CanBypass()` を見て、偽なら `SCR_AITalkRequest` を作り、`AddRequest` に渡す。実際に送る直前に通るのは `TransmitRequest` (protected)。声の種類は `ECommunicationType` [確認。2026-12-02]
 - 「撃たれた」の声 (`REPORT_UNDER_FIRE`) は、兵士が、撃たれたことへの反応の行動 (`SCR_AIObserveThreatSystemBehavior`、`SCR_AIObserveUnknownFireBehavior`) を選んだときに、20% の確率でだけ出る。出す側は、依頼を作る前に、引数なしの `CanBypass()` を見る。これは、兵士の LOD が 0 でない、AI が有効でない、VoN のコンポーネントがない、従属の分隊の分隊長、のどれかで真になり、声は出ない。送る直前には、依頼を渡した `CanBypass(request)` も見る。こちらは、依頼のフラグに応じて、分隊に1人しかいない場合 (`transmitIfNoReceivers` が偽の依頼。「撃たれた」の声は偽) と、車両の乗客の場合 (`transmitIfPassenger` が偽の依頼。「撃たれた」の声は真なので、乗客でも出る) にも真になる。プレイヤーが近くにいない戦闘では、AI は、ほぼ声を出さない [確認。2026-12-02。流して確かめてはいない]
 - 被弾と死亡の声は、別の経路 (`SCR_CommunicationSoundComponent` の `SoundEventHit`、`SoundEventDeath`) で、`SCR_AICommsHandler` を通らない [確認。2026-12-02]
+- 分隊長の意識を失わせる (`CharacterControllerComponent.SetUnconscious(true)`) と、本体は、分隊長を別の兵士に替えた。5秒後には、`GetLeaderEntity()` が、別の兵士 (このときは、銃座の銃手) を返した。残った兵士は、命じられた移動を進めず、車両から 6 m のところに留まった [確認。2026-12-04、専用サーバーで1回]
+- この Mod でない出し元 (`SendDismountMessage` を、別の名前で呼ぶ) に降ろされた銃手は、分隊の移動に、途中まで付いて行って、止まった。分隊が、60 m 先への移動を終えた後、分隊長から 20〜46 m のところに残った [確認。2026-12-04、専用サーバーで3回 (34 m、46 m、20 m)]
+- 車両の戦闘の処理 (`SCR_AIVehicleCombatActivity.OnAgentLifeStateChanged`) は、運転席 (`PILOT`) の兵士が倒れたときにだけ働く。乗組員の組が、倒れた運転手と銃手の2人なら、銃手を、新しい運転手の候補にする。分隊が3人以上なら、別の兵士に、銃座への乗車を伝え、銃手に、その兵士のところへの移動を伝える。銃手を運転席へ移す処理 (`GunnerRetreatLogic`) は、本体で無効になっている [確認。2026-12-05。流して確かめてはいない]
 - AI だけの分隊を列挙する仕組みは、本体のスクリプトに見つからなかった。`SCR_GroupsManagerComponent` が持つのは、プレイヤーが入れる分隊だけ。`AIWorld.GetAIAgents` は、兵士を返す [確認。2026-12-02。エンジン側は見ていない]
 - 分隊にウェイポイントが足されると、`SCR_AIGroup.OnWaypointAdded(AIWaypoint wp)` が呼ばれる (`GetOnWaypointAdded()` で購読もできる)。`AddWaypoint` 自体は `proto` で、書き換えられない。分隊のウェイポイントは `GetWaypoints(out array<AIWaypoint>)`、目的地は `wp.GetOrigin()` で取れる [確認。2026-12-02。`GetWaypoints` と `GetOrigin` は、専用サーバーで動かして確かめた]
 - 専用サーバーでも、兵士の LOD を 0 にすれば、AI は声を出す。双方に撃たせずに、敵の分隊を歩いて近づかせると、見つけた側の分隊が、約15秒の間に、4回、声を送った (`SCR_AICommsHandler.TransmitRequest` を通った回数。2026-12-03、専用サーバーで1回) [実測]
@@ -77,6 +80,16 @@
 - 車両の戦闘の行動が選ばれたとき、武装のある車両の運転手が、負傷 (出血) しているか、意識がないと、運ばれている歩兵の1人を運転席に呼ぶ。武装のない車両では、乗組員を全員降ろすので、この動きはない (`SCR_AIVehicleCombatActivity.VehicleUsageLogic`) [確認]
 - AI の兵士の「負傷」の状態 (`EUnitState.WOUNDED`) は、出血しているかどうかで決まる (`SCR_AIInfoComponent.EvaluateWoundedState`) [確認]
 - 車内で火のダメージを1回受けると、最優先で降りる (`SCR_AICombatComponent.Event_OnDamage`) [確認]
+- 「動けない車両から降ろす」処理 (`SCR_AILeaveStaticVehicles`) は、その車両の移動の組にいる全員 (運転手、銃手、歩兵) に、`SCR_AIMessageHandling.SendDismountMessage` で降車を伝え、伝えた全員が車両から出るまで待つ。待つ相手には、依頼が届いたかを見ずに、全員を入れる (`SendingMessages_State` が、`m_aInformedAgents` に足す)。出し元の名前 (`NODE_NAME`) が、引数で渡る。このメソッドを呼ぶのは、この処理と、車両の戦闘の処理 (`SCR_AIVehicleCombatActivity`) の2つ [確認。2026-12-03]
+- 銃手を見分けるには、兵士の `m_InfoComponent.HasUnitState(EUnitState.IN_TURRET)` を読む。`SCR_AIGroupVehicle.HasWeapon()` は、銃座の席があるかだけを返す。損傷も、弾も、人が乗っているかも、見ない。銃座の武装が使えるかを返す仕組みは、本体のスクリプトに見つからなかった [確認。2026-12-03]
+- 「運転手のいない車両に、運転手を送る」処理 (`SCR_AIOccupyDriversInUsedVehicles`) は、車両が動けるかを見ない。同じ車両の移動の組にいる兵士から先に選ぶ。エンジンを壊した、機関銃付きの UAZ で、銃手だけを車内に残したところ、10秒以内に、銃手が運転席に移り、次の「動けない車両から降ろす」判定で、降ろされた [実測。2026-12-03、専用サーバーで1回]
+- 銃手が1人、動けない車両に残っていても、降りた兵士の移動は、止まらなかった。60 m 先の移動のウェイポイントに、30秒ほどで着いた [実測。2026-12-03、専用サーバーで3回]
+- 分隊が、目的地に着いて、移動を終えた後に、車両から降りた兵士は、分隊のところへ来ない。40秒の間、車両から 2 m にいた [実測。2026-12-03、専用サーバーで1回]。兵士に、`SCR_AIMessageHandling.SendMoveMessage` で、分隊長への移動を伝えると、走って向かった [実測。同じ日、2回]
+- 車内の兵士に、移動の依頼を送ると、本体は、「降りて、用が済んだら、同じ席に戻る」に組み替える (`SCR_AIUtilityComponent.WrapBehaviorOutsideOfVehicle`) [確認。2026-12-03。流して確かめてはいない]
+- 動けない車両の銃座に、分隊長が1人で残っていても、降りた兵士は、60 m 先の移動のウェイポイントまで進み、ウェイポイントは完了した。本体は、4人の分隊を機関銃付きの UAZ に乗せるとき、分隊長を、銃座には座らせなかった (41回の記録)。テストでは、`AIGroup.SetNewLeader` で、銃手を分隊長に指名した [実測。2026-12-03、専用サーバーで2回]
+- 兵士あての移動の依頼 (`SCR_AIMessageHandling.SendMoveMessage`) は、兵士が1人で移動する行動 (`SCR_AIMoveIndividuallyBehavior`) になる。依頼の「車両を使ってよい」の値を読むのは、分隊あての依頼だけ (`SCR_AIGoalReaction_Move`) [確認。2026-12-03]
+- 車体のヒットゾーンの火の段階は、スクリプトで、後から変えられる。留めている銃手の車両を、着火しかけ (`SMOKING_IGNITING`) にすると、この Mod が、次の更新 (2秒以内) で降車を伝え、銃手は降りた [実測。2026-12-03、1回]
+- 機関銃付きの UAZ (`UAZ469_PKM`) は、3席。4人の分隊に、乗車のウェイポイントを渡すと、3人が乗り、ウェイポイントは、完了しないまま残る。その後ろに足したウェイポイントは、始まらない [実測。2026-12-03]
 
 ## 負荷
 
