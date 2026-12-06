@@ -763,7 +763,8 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 動けない、武装のある車両の銃手のケース。敵は出さない。段階を、スクリプトで上げて、分隊に移動を命じる。
+	//! 動けない、武装のある車両の銃手のケース。段階を、スクリプトで上げて、分隊に移動を命じる。
+	//! 敵を出すのは、敵のいるケース (GUNNER_ENEMY_) だけ (SpawnGunnerEnemy)。
 	//! 本体が「動けない車両」から降ろす判定は、分隊が移動を組み立てるときに働く (SCR_AILeaveStaticVehicles)
 	protected void StartGunner()
 	{
@@ -1086,7 +1087,11 @@ class SKMT_Runner
 		if (enemyM == float.MAX)
 			enemyM = -1;
 
+		// 敵の兵士は、分隊を出してから6秒ほどで出そろう。そろう前は、まだ出ていない兵士を、出した位置にいるとして見る。
+		// この間を判定から外すと、分隊が動き出すときの降車の依頼 (留め損ねが、いちばん起きやすい場面) を見られない
 		float excess = MaxEnemyExcessDeg();
+		if (m_iWatchedS < ENEMY_MOVE_AT_S)
+			excess = Math.Max(excess, m_fGunnerSiteExcess);
 
 		if (knows)
 			m_bGunnerEnemyKnown = true;
@@ -1116,7 +1121,12 @@ class SKMT_Runner
 		if (life == "ok" && high && !burning && seat == "turret" && IsInArc(excess))
 			m_iGunnerInArcInTurret++;
 
-		if (life == "ok" && high && !burning && !dismountAsked && leftTurret && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
+		// 撃たれて壊れた車両からは、本体が乗員を降ろす。撃ち合いの結果なので、留め損ねとして数えない
+		SCR_DamageManagerComponent vehicleDamage = SCR_DamageManagerComponent.GetDamageManager(m_Vehicle);
+		bool wrecked;
+		if (vehicleDamage)
+			wrecked = vehicleDamage.GetState() == EDamageState.DESTROYED;
+		if (life == "ok" && high && !burning && !wrecked && !dismountAsked && leftTurret && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
 			m_iGunnerLeftInArc++;
 
 		m_sGunnerPrevSeat = seat;
