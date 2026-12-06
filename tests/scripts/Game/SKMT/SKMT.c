@@ -65,8 +65,8 @@ class SKMT_Runner
 	// 本体が、運転手のいない車両の銃手を、銃座から降ろす、はみ出しの角度 (SCR_AICombatComponent の
 	// TURRET_TARGET_EXCESS_ANGLE_THRESHOLD_DEG。protected で読めないので写す。1.9.0.37、2026-12-06)
 	static const float TURRET_EXCESS_LIMIT_DEG = 3;
-	// 降ろそうとしてから、銃座を出るまでに、降りる動作の数秒がかかる。その間に銃座を出ても、留め損ねとして数えない時間
-	static const float GUNNER_DISMOUNT_GRACE_MS = 10000;
+	// 降ろそうとしてから、銃座を出るまでに、降りる動作の数秒がかかる。その間に銃座を出ても、留め損ねとして数えない時間の上限
+	static const float GUNNER_DISMOUNT_GRACE_MS = 30000;
 	// 段階が下がるのを待つケースで、テストの間だけ使う、段階を保つ時間
 	static const int GUNNER_SHORT_ENGAGED_S = 15;
 	static const int GUNNER_SHORT_NEAR_S = 10;
@@ -160,6 +160,8 @@ class SKMT_Runner
 	protected float m_fGunnerDismountAskedMs;
 	// 留め損ねを見る機会があった記録の数。敵が近づくと、銃の上下の限界で、範囲の外になりうるので、機会があったかを確かめる
 	protected int m_iGunnerInArcInTurret;
+	// 敵に撃たせるので、最初の記録の前に、銃手が倒れることがある。そのときは、留めたかを見られない
+	protected bool m_bGunnerSeenOk;
 	protected int m_iGunnerOtherSeat;
 	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
 	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
@@ -897,6 +899,7 @@ class SKMT_Runner
 			m_iGunnerTurretDismounts = 0;
 			m_fGunnerDismountAskedMs = -1;
 			m_iGunnerInArcInTurret = 0;
+			m_bGunnerSeenOk = false;
 			m_iGunnerOtherSeat = 0;
 			m_mGunnerMsgs.Clear();
 			m_iGunnerLimitS = GUNNER_ENEMY_WATCH_S;
@@ -1091,6 +1094,9 @@ class SKMT_Runner
 		if (held)
 			m_bGunnerHeldSeen = true;
 
+		if (life == "ok")
+			m_bGunnerSeenOk = true;
+
 		if (life == "ok" && seat == "turret" && firing)
 			m_iGunnerFiringInTurret++;
 
@@ -1100,12 +1106,17 @@ class SKMT_Runner
 
 		// 本体は、狙う相手がいないと、脅威の方角や、最後に見た位置でも降ろすので、敵の今の位置だけでは、本体の降ろし方を除ききれない。
 		// 本体が銃座から降ろす処理を通った回と、この Mod が降車を伝えた回は、数えない
-		// 記録は5秒おきなので、降ろそうとした時刻は、記録の時刻ではなく、ワールドの時刻で控えて比べる
+		// 降りる動作が、ほかの行動に待たされて遅れることがあるので、時間で区切らず、銃座を出たのを見た時点で、降ろそうとした記録を使い切る。
+		// 上限は、出なかった後の、別の退出まで除かないため。記録は5秒おきなので、時刻は、ワールドの時刻で控えて比べる
+		bool leftTurret = m_sGunnerPrevSeat == "turret" && seat == "out";
 		bool dismountAsked = m_fGunnerDismountAskedMs >= 0 && GetGame().GetWorld().GetWorldTime() - m_fGunnerDismountAskedMs <= GUNNER_DISMOUNT_GRACE_MS;
+		if (leftTurret)
+			m_fGunnerDismountAskedMs = -1;
+
 		if (life == "ok" && high && !burning && seat == "turret" && IsInArc(excess))
 			m_iGunnerInArcInTurret++;
 
-		if (life == "ok" && high && !burning && !dismountAsked && m_sGunnerPrevSeat == "turret" && seat == "out" && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
+		if (life == "ok" && high && !burning && !dismountAsked && leftTurret && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
 			m_iGunnerLeftInArc++;
 
 		m_sGunnerPrevSeat = seat;
@@ -1146,7 +1157,7 @@ class SKMT_Runner
 			SKMT_Log.Line(string.Format("GUNNERMSGS,%1,count=%2", key, count));
 		}
 
-		string failure = JudgeGunnerEnemy(modOn, endedEarly);
+		string failure = JudgeGunnerEnemy(modOn, endedEarly, release);
 		if (failure != string.Empty)
 			Fail(failure);
 		else
@@ -1157,7 +1168,7 @@ class SKMT_Runner
 	//! 判定するのは、この Mod が有効で、銃が向く側に敵を出したケースだけ。銃が向かない側の敵で、銃手が降りて戦うのは、
 	//! 本体の動き (EvaluateDismountTurret) で、値を出すだけにする。撃ったかは、撃ち合いの結果なので、判定に使わず、
 	//! 見られなかった回を UNTESTED で示す
-	protected string JudgeGunnerEnemy(bool modOn, string endedEarly)
+	protected string JudgeGunnerEnemy(bool modOn, string endedEarly, string release)
 	{
 		if (!modOn || m_sGunnerCase != "GUNNER_ENEMY_FRONT")
 			return string.Empty;
@@ -1168,6 +1179,12 @@ class SKMT_Runner
 			if (endedEarly != string.Empty)
 			{
 				SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the case ended early before the hold was seen: " + endedEarly);
+				return string.Empty;
+			}
+
+			if (!m_bGunnerSeenOk)
+			{
+				SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was never seen able to act");
 				return string.Empty;
 			}
 
@@ -1183,6 +1200,14 @@ class SKMT_Runner
 		// 敵を知る前でも、終わりが早まった回でも、銃が向く間に出たことは、誤りとして見る
 		if (m_iGunnerLeftInArc > 0)
 			return "the held gunner left the turret while the enemy was within the gun's arc";
+
+		// この Mod が自分で降ろした後の退出は、留め損ねとして数えていない。前のケースは車両を燃やさないので、降ろすことは想定していない。
+		// 降ろす理由 unusable には、撃たれた車両が分隊の記録から外れた場合も入り、撃ち合いの結果に左右されるので、失敗にはしない
+		if (release != string.Empty)
+		{
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the mod released the gunner during the case (reason=" + release + ")");
+			return string.Empty;
+		}
 
 		if (endedEarly != string.Empty)
 		{
