@@ -65,6 +65,8 @@ class SKMT_Runner
 	// 本体が、運転手のいない車両の銃手を、銃座から降ろす、はみ出しの角度 (SCR_AICombatComponent の
 	// TURRET_TARGET_EXCESS_ANGLE_THRESHOLD_DEG。protected で読めないので写す。1.9.0.37、2026-12-06)
 	static const float TURRET_EXCESS_LIMIT_DEG = 3;
+	// 降ろそうとしてから、銃座を出るまでに、降りる動作の数秒がかかる。その間に銃座を出ても、留め損ねとして数えない時間
+	static const float GUNNER_DISMOUNT_GRACE_MS = 10000;
 	// 段階が下がるのを待つケースで、テストの間だけ使う、段階を保つ時間
 	static const int GUNNER_SHORT_ENGAGED_S = 15;
 	static const int GUNNER_SHORT_NEAR_S = 10;
@@ -154,8 +156,10 @@ class SKMT_Runner
 	protected float m_fGunnerSiteExcess;
 	// 本体が、銃が向かないとして、銃手に、銃座から降りる行動を積んだ回数 (SCR_AICombatComponent.TryAddDismountTurretActions)
 	protected int m_iGunnerTurretDismounts;
-	// 本体か、この Mod が、銃手を降ろそうとした直前の記録の時刻 (秒)。なければ -1
-	protected int m_iGunnerDismountAskedAtS;
+	// 本体か、この Mod が、銃手を降ろそうとした、ワールドの時刻 (ミリ秒)。なければ -1
+	protected float m_fGunnerDismountAskedMs;
+	// 留め損ねを見る機会があった記録の数。敵が近づくと、銃の上下の限界で、範囲の外になりうるので、機会があったかを確かめる
+	protected int m_iGunnerInArcInTurret;
 	protected int m_iGunnerOtherSeat;
 	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
 	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
@@ -891,7 +895,8 @@ class SKMT_Runner
 			m_fGunnerPrevExcess = -1;
 			m_fGunnerSiteExcess = -1;
 			m_iGunnerTurretDismounts = 0;
-			m_iGunnerDismountAskedAtS = -1;
+			m_fGunnerDismountAskedMs = -1;
+			m_iGunnerInArcInTurret = 0;
 			m_iGunnerOtherSeat = 0;
 			m_mGunnerMsgs.Clear();
 			m_iGunnerLimitS = GUNNER_ENEMY_WATCH_S;
@@ -1095,8 +1100,11 @@ class SKMT_Runner
 
 		// 本体は、狙う相手がいないと、脅威の方角や、最後に見た位置でも降ろすので、敵の今の位置だけでは、本体の降ろし方を除ききれない。
 		// 本体が銃座から降ろす処理を通った回と、この Mod が降車を伝えた回は、数えない
-		// 降ろそうとしてから、銃座を出るまでに、降りる動作の数秒がかかり、次の記録の間にずれ込むことがあるので、2回分の記録の間を除く
-		bool dismountAsked = m_iGunnerDismountAskedAtS >= 0 && m_iWatchedS - m_iGunnerDismountAskedAtS <= 2 * CONTACT_STEP_S;
+		// 記録は5秒おきなので、降ろそうとした時刻は、記録の時刻ではなく、ワールドの時刻で控えて比べる
+		bool dismountAsked = m_fGunnerDismountAskedMs >= 0 && GetGame().GetWorld().GetWorldTime() - m_fGunnerDismountAskedMs <= GUNNER_DISMOUNT_GRACE_MS;
+		if (life == "ok" && high && !burning && seat == "turret" && IsInArc(excess))
+			m_iGunnerInArcInTurret++;
+
 		if (life == "ok" && high && !burning && !dismountAsked && m_sGunnerPrevSeat == "turret" && seat == "out" && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
 			m_iGunnerLeftInArc++;
 
@@ -1132,7 +1140,7 @@ class SKMT_Runner
 		if (utility)
 			release = utility.SKM_GetGunnerHold().GetLastReleaseReason();
 
-		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2", m_iGunnerLeftInArc, m_iGunnerTurretDismounts));
+		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2,inArcInTurret=%3", m_iGunnerLeftInArc, m_iGunnerTurretDismounts, m_iGunnerInArcInTurret));
 		foreach (string key, int count : m_mGunnerMsgs)
 		{
 			SKMT_Log.Line(string.Format("GUNNERMSGS,%1,count=%2", key, count));
@@ -1188,6 +1196,12 @@ class SKMT_Runner
 			return string.Empty;
 		}
 
+		if (m_iGunnerInArcInTurret == 0)
+		{
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was never seen in the turret while all enemies were within the gun's arc");
+			return string.Empty;
+		}
+
 		if (m_iGunnerFiringInTurret == 0)
 			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was not seen firing from the turret");
 
@@ -1201,7 +1215,7 @@ class SKMT_Runner
 			return;
 
 		s_Instance.m_iGunnerTurretDismounts++;
-		s_Instance.m_iGunnerDismountAskedAtS = s_Instance.m_iWatchedS;
+		s_Instance.m_fGunnerDismountAskedMs = GetGame().GetWorld().GetWorldTime();
 		SKMT_Log.Line(string.Format("GUNNERTURRETDISMOUNT,t=%1", s_Instance.m_iWatchedS));
 	}
 
@@ -1224,7 +1238,7 @@ class SKMT_Runner
 
 		// 留めた銃手を降ろしてよいのは、この Mod が自分で伝えた降車だけ。分隊の降車の依頼は、留め損ねを見る対象なので、除く理由にしない
 		if (kind == "DISMOUNT" && who == "gunner" && sendFrom == "SKM_VehicleGunnerHold")
-			s_Instance.m_iGunnerDismountAskedAtS = s_Instance.m_iWatchedS;
+			s_Instance.m_fGunnerDismountAskedMs = GetGame().GetWorld().GetWorldTime();
 
 		string key = string.Format("kind=%1,from=%2,to=%3,seat=%4", kind, sendFrom, who, seat);
 		int count;
@@ -1358,7 +1372,11 @@ class SKMT_Runner
 		if (leader == gunner)
 			leaderSeat = "turret";
 
-		SKMT_Log.Line(string.Format("GUNNERWATCH,t=%1,stage=%2,in=%3,gunnerIn=%4,held=%5,ridersMoved=%6,toLeader=%7,leader=%8,seats=%9", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, held, Math.Round(ridersMoved), Math.Round(toLeader), leaderSeat, DescribeSeats()) + ",gunnerSeat=" + SeatOf(m_GunnerAgent));
+		string gunnerSeat = SeatOf(m_GunnerAgent);
+		if (gunnerSeat == string.Empty)
+			gunnerSeat = "out";
+
+		SKMT_Log.Line(string.Format("GUNNERWATCH,t=%1,stage=%2,in=%3,gunnerIn=%4,held=%5,ridersMoved=%6,toLeader=%7,leader=%8,seats=%9", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, held, Math.Round(ridersMoved), Math.Round(toLeader), leaderSeat, DescribeSeats()) + ",gunnerSeat=" + gunnerSeat);
 
 		// 降りないときに、分隊が、命令を処理していないだけかを見分ける
 		array<AIWaypoint> waypoints = {};
