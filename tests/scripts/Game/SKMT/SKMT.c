@@ -65,7 +65,8 @@ class SKMT_Runner
 	// 本体が、運転手のいない車両の銃手を、銃座から降ろす、はみ出しの角度 (SCR_AICombatComponent の
 	// TURRET_TARGET_EXCESS_ANGLE_THRESHOLD_DEG。protected で読めないので写す。1.9.0.37、2026-12-06)
 	static const float TURRET_EXCESS_LIMIT_DEG = 3;
-	// 降ろそうとしてから、銃座を出るまでに、降りる動作の数秒がかかる。その間に銃座を出ても、留め損ねとして数えない時間の上限
+	// 本体が銃座から降ろそうとしてから、銃座を出るまでに、降りる動作の数秒がかかる。その間に銃座を出ても、留め損ねとして数えない時間の上限。
+	// 前の記録の時点で測るので、実際に除く幅は、記録の間隔 (5秒) の分だけ長い
 	static const float GUNNER_DISMOUNT_GRACE_MS = 30000;
 	// 段階が下がるのを待つケースで、テストの間だけ使う、段階を保つ時間
 	static const int GUNNER_SHORT_ENGAGED_S = 15;
@@ -145,7 +146,7 @@ class SKMT_Runner
 	protected bool m_bGunnerOutFarLow;
 	protected bool m_bGunnerEnemyKnown;
 	// 敵のいるケースの回数は、5秒おきの記録の数で、秒数ではない
-	// 撃ったかは、撃つ行動を選んでいたかで見る (SKM_SquadAlertSensors.IsFiringAction)。本体には、発砲の瞬間を伝える仕組みがない
+	// 撃ったかは、発砲ではなく、撃つ行動を選んでいたかで見る (SKM_SquadAlertSensors.IsFiringAction)。警戒の段階の「撃ち始めた」と、読み方をそろえる
 	protected int m_iGunnerFiringInTurret;
 	protected int m_iGunnerOutHigh;
 	// 前の記録で、銃座にいて、生きている敵の全員に銃が向いていたのに、次の記録までに、銃座を離れていた回数。
@@ -159,12 +160,14 @@ class SKMT_Runner
 	protected float m_fGunnerSiteExcess;
 	// 本体が、銃が向かないとして、銃手に、銃座から降りる行動を積んだ回数 (SCR_AICombatComponent.TryAddDismountTurretActions)
 	protected int m_iGunnerTurretDismounts;
-	// 本体か、この Mod が、銃手を降ろそうとした、ワールドの時刻 (ミリ秒)。なければ -1
+	// 本体が、銃座から銃手を降ろそうとした、ワールドの時刻 (ミリ秒)。なければ -1
 	protected float m_fGunnerDismountAskedMs;
 	// 留め損ねを見る機会があった記録の数。敵が近づくと、銃の上下の限界で、範囲の外になりうるので、機会があったかを確かめる
 	protected int m_iGunnerInArcInTurret;
 	// 敵に撃たせるので、最初の記録の前に、銃手が倒れることがある。そのときは、留めたかを見られない
 	protected bool m_bGunnerSeenOk;
+	// この Mod が、銃手に降車を伝えたか。伝えた後は、留めるのをやめているので、いつ銃座を出ても、留め損ねではない
+	protected bool m_bGunnerReleaseSent;
 	protected int m_iGunnerOtherSeat;
 	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
 	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
@@ -901,6 +904,7 @@ class SKMT_Runner
 			m_fGunnerDismountAskedMs = -1;
 			m_iGunnerInArcInTurret = 0;
 			m_bGunnerSeenOk = false;
+			m_bGunnerReleaseSent = false;
 			m_iGunnerOtherSeat = 0;
 			m_mGunnerMsgs.Clear();
 			m_iGunnerLimitS = GUNNER_ENEMY_WATCH_S;
@@ -1116,7 +1120,7 @@ class SKMT_Runner
 			m_iGunnerOutHigh++;
 
 		// 本体は、狙う相手がいないと、脅威の方角や、最後に見た位置でも降ろすので、敵の今の位置だけでは、本体の降ろし方を除ききれない。
-		// 本体が銃座から降ろす処理を通った回と、この Mod が降車を伝えた回は、数えない
+		// 本体が銃座から降ろす処理を通った回は、数えない。この Mod が降車を伝えた後の退出は、いつでも数えない
 		// 降りる動作が、ほかの行動に待たされて遅れることがあるので、時間で区切らず、銃座を出たのを見た時点で、降ろそうとした記録を使い切る。
 		// 上限は、出なかった後の、別の退出まで除かないため。記録は5秒おきなので、時刻は、ワールドの時刻で控えて比べる。
 		// 出た時刻は、前の記録より後としか分からないので、前の記録の時点で上限の内なら、上限の内に出た見込みがあるとして、数えない
@@ -1135,7 +1139,7 @@ class SKMT_Runner
 		bool wrecked;
 		if (vehicleDamage)
 			wrecked = vehicleDamage.GetState() == EDamageState.DESTROYED;
-		if (life == "ok" && high && !burning && !wrecked && !dismountAsked && leftTurret && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
+		if (life == "ok" && high && !burning && !wrecked && !dismountAsked && !m_bGunnerReleaseSent && leftTurret && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
 			m_iGunnerLeftInArc++;
 
 		m_sGunnerPrevSeat = seat;
@@ -1284,7 +1288,7 @@ class SKMT_Runner
 
 		// 留めた銃手を降ろしてよいのは、この Mod が自分で伝えた降車だけ。分隊の降車の依頼は、留め損ねを見る対象なので、除く理由にしない
 		if (kind == "DISMOUNT" && who == "gunner" && sendFrom == "SKM_VehicleGunnerHold")
-			s_Instance.m_fGunnerDismountAskedMs = GetGame().GetWorld().GetWorldTime();
+			s_Instance.m_bGunnerReleaseSent = true;
 
 		string key = string.Format("kind=%1,from=%2,to=%3,seat=%4", kind, sendFrom, who, seat);
 		int count;
