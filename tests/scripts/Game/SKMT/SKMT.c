@@ -145,9 +145,8 @@ class SKMT_Runner
 	protected bool m_bGunnerEnemyKnown;
 	protected int m_iGunnerFiringInTurret;
 	protected int m_iGunnerOutHigh;
-	// 前の記録で、銃座にいて、敵の分隊長に銃が向いていたのに、次の記録までに、銃座を出ていた回数。
-	// 本体が降ろすのは、銃が向かない相手がいるとき。向く相手しかいないのに出たら、本体の降ろし方では説明できない。
-	// 本体が見るのは、銃手が知っている、いちばん近い敵の位置。テストは、敵の分隊長の位置で代えている
+	// 前の記録で、銃座にいて、生きている敵の全員に銃が向いていたのに、次の記録までに、銃座を出ていた回数。
+	// 本体が降ろすのは、銃が向かない相手がいるとき。向く相手しかいないのに出たら、本体の降ろし方では説明できない
 	protected int m_iGunnerLeftInArc;
 	protected string m_sGunnerPrevSeat;
 	protected float m_fGunnerPrevExcess;
@@ -916,6 +915,32 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 生きている敵の兵士の全員のうち、銃の向けられる範囲から、いちばんはみ出している者の、はみ出しの角度 (度)。
+	//! 本体は、銃手が知っている、いちばん近い相手で決める。テストからは、銃手がどの相手を知っているかを読めないので、
+	//! 全員を見る。全員が範囲の内なら、本体がどの相手を選んでも、範囲の内になる。読めなければ -1
+	protected float MaxEnemyExcessDeg()
+	{
+		if (!m_GunnerTurret || !m_EnemyGroup)
+			return -1;
+
+		float maxExcess = -1;
+		array<AIAgent> agents = {};
+		m_EnemyGroup.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			IEntity soldier = agent.GetControlledEntity();
+			if (!soldier || !SCR_AIDamageHandling.IsAlive(soldier))
+				continue;
+
+			float excess = m_GunnerTurret.GetAimingAngleExcess(soldier.GetOrigin() + Vector(0, 1, 0)).Length();
+			if (excess > maxExcess)
+				maxExcess = excess;
+		}
+
+		return maxExcess;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected bool IsGunnerEnemyCase()
 	{
 		return m_sGunnerCase == "GUNNER_ENEMY_FRONT" || m_sGunnerCase == "GUNNER_ENEMY_REAR";
@@ -960,9 +985,15 @@ class SKMT_Runner
 		float excess = m_GunnerTurret.GetAimingAngleExcess(enemyPos + Vector(0, 1, 0)).Length();
 		m_fGunnerSiteExcess = excess;
 		SKMT_Log.Line(string.Format("GUNNERENEMYSITE,case=%1,vehicleYaw=%2,enemyDir=<%3,%4>,excessDeg=%5", m_sGunnerCase, Math.Round(m_Vehicle.GetYawPitchRoll()[0]), dir[0], dir[2], excess));
-		if (enemyPos[1] > 1)
-			m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
+		// 向きを決めて出すので、FindLandPoint のように、陸を探して向きを変えられない。海の上に当たるのは、場所の都合で、Mod の誤りではない
+		if (!IsOnLand(enemyPos))
+		{
+			SKMT_Log.Line("UNTESTED," + m_sGunnerCase + ",the enemy site is not on land");
+			Finish();
+			return false;
+		}
 
+		m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
 		if (!m_EnemyGroup)
 		{
 			Fail("no enemy group");
@@ -1041,10 +1072,7 @@ class SKMT_Runner
 		if (enemyM == float.MAX)
 			enemyM = -1;
 
-		// 敵の分隊長の位置に、銃が向くか。向けられる範囲からの、はみ出しの角度 (度)。本体は、3度を超えると、銃座から降ろす
-		float excess = -1;
-		if (m_GunnerTurret && m_EnemyGroup && m_EnemyGroup.GetLeaderEntity())
-			excess = m_GunnerTurret.GetAimingAngleExcess(m_EnemyGroup.GetLeaderEntity().GetOrigin() + Vector(0, 1, 0)).Length();
+		float excess = MaxEnemyExcessDeg();
 
 		if (knows)
 			m_bGunnerEnemyKnown = true;
@@ -1116,8 +1144,17 @@ class SKMT_Runner
 		if (!modOn || m_sGunnerCase != "GUNNER_ENEMY_FRONT")
 			return string.Empty;
 
+		// 留めた記録は、5秒おきの見張りでだけ控えるので、最初の記録の前に終わった回は、留めたかを見られていない
 		if (!m_bGunnerHeldSeen)
+		{
+			if (endedEarly != string.Empty)
+			{
+				SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the case ended early before the hold was seen: " + endedEarly);
+				return string.Empty;
+			}
+
 			return "the mod did not hold the gunner";
+		}
 
 		if (!IsInArc(m_fGunnerSiteExcess))
 		{
