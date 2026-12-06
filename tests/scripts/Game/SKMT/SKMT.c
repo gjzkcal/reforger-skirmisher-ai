@@ -147,7 +147,7 @@ class SKMT_Runner
 	// 敵のいるケースの回数は、5秒おきの記録の数で、秒数ではない
 	protected int m_iGunnerFiringInTurret;
 	protected int m_iGunnerOutHigh;
-	// 前の記録で、銃座にいて、生きている敵の全員に銃が向いていたのに、次の記録までに、銃座を出ていた回数。
+	// 前の記録で、銃座にいて、生きている敵の全員に銃が向いていたのに、次の記録までに、銃座を離れていた回数。
 	// 本体が降ろすのは、銃が向かない相手がいるとき。向く相手しかいないのに出たら、本体の降ろし方では説明できない
 	protected int m_iGunnerLeftInArc;
 	protected string m_sGunnerPrevSeat;
@@ -907,6 +907,10 @@ class SKMT_Runner
 			if (!SpawnGunnerEnemy())
 				return;
 
+			// 最初の記録 (5秒目) の前に銃座を出た回も見るため、出した時点の席と、出した位置の角度を、前の記録とする。
+			// 分隊が動き出すときの降車の依頼は、この間に届く
+			m_sGunnerPrevSeat = SeatOf(m_GunnerAgent);
+			m_fGunnerPrevExcess = m_fGunnerSiteExcess;
 			GetGame().GetCallqueue().CallLater(WatchGunnerEnemy, CONTACT_STEP_S * 1000);
 			return;
 		}
@@ -1113,7 +1117,8 @@ class SKMT_Runner
 		// 本体が銃座から降ろす処理を通った回と、この Mod が降車を伝えた回は、数えない
 		// 降りる動作が、ほかの行動に待たされて遅れることがあるので、時間で区切らず、銃座を出たのを見た時点で、降ろそうとした記録を使い切る。
 		// 上限は、出なかった後の、別の退出まで除かないため。記録は5秒おきなので、時刻は、ワールドの時刻で控えて比べる
-		bool leftTurret = m_sGunnerPrevSeat == "turret" && seat == "out";
+		// 銃座から、車外へ出た回だけでなく、別の席へ移った回も、銃座を離れたとして見る
+		bool leftTurret = m_sGunnerPrevSeat == "turret" && seat != "turret";
 		bool dismountAsked = m_fGunnerDismountAskedMs >= 0 && GetGame().GetWorld().GetWorldTime() - m_fGunnerDismountAskedMs <= GUNNER_DISMOUNT_GRACE_MS;
 		if (leftTurret)
 			m_fGunnerDismountAskedMs = -1;
