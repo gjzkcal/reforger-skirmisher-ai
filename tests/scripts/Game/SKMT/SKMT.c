@@ -141,7 +141,7 @@ class SKMT_Runner
 	protected int m_iGunnerRejoins;
 	// 段階が下がった後に、車両の外の銃手が、分隊から、この Mod が「離れている」と見る距離にいたか
 	protected bool m_bGunnerOutFarLow;
-	// 敵のいるケースで、5秒おきの記録から数えるもの
+	// 敵のいるケースの回数は、5秒おきの記録の数で、秒数ではない
 	protected bool m_bGunnerEnemyKnown;
 	protected int m_iGunnerFiringInTurret;
 	protected int m_iGunnerOutHigh;
@@ -152,6 +152,9 @@ class SKMT_Runner
 	protected float m_fGunnerPrevExcess;
 	// 敵を出した位置の、はみ出しの角度。前のケースで、銃が向く位置に出せたか (準備が効いたか) を見る
 	protected float m_fGunnerSiteExcess;
+	// 本体が、銃が向かないとして、銃手を銃座から降ろそうとした回数 (SCR_AICombatComponent.TryAddDismountTurretActions)
+	protected int m_iGunnerTurretDismounts;
+	protected int m_iGunnerPrevTurretDismounts;
 	protected int m_iGunnerOtherSeat;
 	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
 	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
@@ -886,6 +889,8 @@ class SKMT_Runner
 			m_sGunnerPrevSeat = string.Empty;
 			m_fGunnerPrevExcess = -1;
 			m_fGunnerSiteExcess = -1;
+			m_iGunnerTurretDismounts = 0;
+			m_iGunnerPrevTurretDismounts = 0;
 			m_iGunnerOtherSeat = 0;
 			m_mGunnerMsgs.Clear();
 			m_iGunnerLimitS = GUNNER_ENEMY_WATCH_S;
@@ -1087,11 +1092,16 @@ class SKMT_Runner
 		if (life == "ok" && high && !burning && seat == "out")
 			m_iGunnerOutHigh++;
 
-		if (life == "ok" && high && !burning && m_sGunnerPrevSeat == "turret" && seat == "out" && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
+		// 本体は、狙う相手がいないと、脅威の方角や、最後に見た位置でも降ろすので、敵の今の位置だけでは、本体の降ろし方を除ききれない。
+		// 本体が銃座から降ろす処理を通った回と、この Mod が降車を伝えた回は、数えない
+		bool vanillaTurretDismount = m_iGunnerTurretDismounts != m_iGunnerPrevTurretDismounts;
+		bool modReleased = utility.SKM_GetGunnerHold().GetLastReleaseReason() != string.Empty;
+		if (life == "ok" && high && !burning && !vanillaTurretDismount && !modReleased && m_sGunnerPrevSeat == "turret" && seat == "out" && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
 			m_iGunnerLeftInArc++;
 
 		m_sGunnerPrevSeat = seat;
 		m_fGunnerPrevExcess = excess;
+		m_iGunnerPrevTurretDismounts = m_iGunnerTurretDismounts;
 
 		if (life == "ok" && (seat == "pilot" || seat == "cargo"))
 			m_iGunnerOtherSeat++;
@@ -1122,7 +1132,7 @@ class SKMT_Runner
 		if (utility)
 			release = utility.SKM_GetGunnerHold().GetLastReleaseReason();
 
-		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1", m_iGunnerLeftInArc));
+		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2", m_iGunnerLeftInArc, m_iGunnerTurretDismounts));
 		foreach (string key, int count : m_mGunnerMsgs)
 		{
 			SKMT_Log.Line(string.Format("GUNNERMSGS,%1,count=%2", key, count));
@@ -1182,6 +1192,16 @@ class SKMT_Runner
 			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was not seen firing from the turret");
 
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	static void NoteTurretDismount(AIAgent agent)
+	{
+		if (!s_Instance || !s_Instance.IsGunnerEnemyCase() || !agent || agent != s_Instance.m_GunnerAgent)
+			return;
+
+		s_Instance.m_iGunnerTurretDismounts++;
+		SKMT_Log.Line(string.Format("GUNNERTURRETDISMOUNT,t=%1", s_Instance.m_iWatchedS));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -3585,5 +3605,18 @@ modded class SCR_AIMessageHandling
 	{
 		SKMT_Runner.NoteSquadMessage("MOVE", agent, sendFrom);
 		super.SendMoveMessage(agent, moveToEntity, relatedActivity, myComms, sendFrom);
+	}
+}
+
+//------------------------------------------------------------------------------------------------
+//! 本体が、銃が向かないとして、銃座から降ろそうとしたかを、テストの記録に控える。降ろし方そのものは、変えない
+modded class SCR_AICombatComponent
+{
+	override void TryAddDismountTurretActions(vector targetPos, bool addGetOut = true, bool addGetIn = true, float dangerLookPriority = 0)
+	{
+		if (addGetOut)
+			SKMT_Runner.NoteTurretDismount(GetAiAgent());
+
+		super.TryAddDismountTurretActions(targetPos, addGetOut, addGetIn, dangerLookPriority);
 	}
 }
