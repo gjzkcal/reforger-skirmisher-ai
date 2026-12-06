@@ -60,6 +60,11 @@ class SKMT_Runner
 	static const float MOVE_MIN_M = 15;
 	// 銃手のケースを見る時間。交戦を保つ既定の時間 (60秒) より短くして、見ている間、段階が高いままにする
 	static const int GUNNER_WATCH_S = 45;
+	// 敵のいるケースを見る時間。敵は 150 m 先から歩いて来るので、撃ち合いが始まって、しばらく続くまでを見る
+	static const int GUNNER_ENEMY_WATCH_S = 90;
+	// 本体が、運転手のいない車両の銃手を、銃座から降ろす、はみ出しの角度 (SCR_AICombatComponent の
+	// TURRET_TARGET_EXCESS_ANGLE_THRESHOLD_DEG。protected で読めないので写す。1.9.0.37、2026-12-06)
+	static const float TURRET_EXCESS_LIMIT_DEG = 3;
 	// 段階が下がるのを待つケースで、テストの間だけ使う、段階を保つ時間
 	static const int GUNNER_SHORT_ENGAGED_S = 15;
 	static const int GUNNER_SHORT_NEAR_S = 10;
@@ -136,6 +141,23 @@ class SKMT_Runner
 	protected int m_iGunnerRejoins;
 	// 段階が下がった後に、車両の外の銃手が、分隊から、この Mod が「離れている」と見る距離にいたか
 	protected bool m_bGunnerOutFarLow;
+	// 敵のいるケースで、5秒おきの記録から数えるもの
+	protected bool m_bGunnerEnemyKnown;
+	protected int m_iGunnerFiringInTurret;
+	protected int m_iGunnerOutHigh;
+	// 前の記録で、銃座にいて、敵の分隊長に銃が向いていたのに、次の記録までに、銃座を出ていた回数。
+	// 本体が降ろすのは、銃が向かない相手がいるとき。向く相手しかいないのに出たら、本体の降ろし方では説明できない。
+	// 本体が見るのは、銃手が知っている、いちばん近い敵の位置。テストは、敵の分隊長の位置で代えている
+	protected int m_iGunnerLeftInArc;
+	protected string m_sGunnerPrevSeat;
+	protected float m_fGunnerPrevExcess;
+	// 敵を出した位置の、はみ出しの角度。前のケースで、銃が向く位置に出せたか (準備が効いたか) を見る
+	protected float m_fGunnerSiteExcess;
+	protected int m_iGunnerOtherSeat;
+	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
+	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
+	// 銃手が座っている銃座。敵の位置に、銃が向くかを読む
+	protected TurretComponent m_GunnerTurret;
 	protected float m_fGunnerWaitSquadM;
 	protected SCR_EBurningState m_eGunnerFire;
 	protected float m_fGunnerRidersMovedM;
@@ -274,7 +296,7 @@ class SKMT_Runner
 			CaseVehicle(VEHICLE_UNARMED, true, SCR_EBurningState.NONE, true);
 		else if (name == "VEHICLE_ARMED_UNSHOT")
 			CaseVehicle(VEHICLE_ARMED, true);
-		else if (name == "GUNNER_STAY" || name == "GUNNER_LEADER" || name == "GUNNER_STAY_NEAR" || name == "GUNNER_SMOKE" || name == "GUNNER_HEAVYSMOKE" || name == "GUNNER_IGNITING" || name == "GUNNER_BURN_LATER" || name == "GUNNER_LEAVE" || name == "GUNNER_LEADER_LEAVE" || name == "GUNNER_LEAVE_SHORT" || name == "GUNNER_REPAIRED" || name == "GUNNER_OUT_REJOIN" || name == "GUNNER_WAIT_NEAR" || name == "GUNNER_WARY" || name == "GUNNER_ORDER_OUT" || name == "GUNNER_OTHER_SENDER")
+		else if (IsGunnerCaseName(name))
 		{
 			m_sGunnerCase = name;
 			CaseVehicle(VEHICLE_ARMED);
@@ -856,7 +878,298 @@ class SKMT_Runner
 		if (!OrderGunnerSquad(false, distance, radius))
 			return;
 
+		if (IsGunnerEnemyCase())
+		{
+			m_bGunnerEnemyKnown = false;
+			m_iGunnerFiringInTurret = 0;
+			m_iGunnerOutHigh = 0;
+			m_iGunnerLeftInArc = 0;
+			m_sGunnerPrevSeat = string.Empty;
+			m_fGunnerPrevExcess = -1;
+			m_fGunnerSiteExcess = -1;
+			m_iGunnerOtherSeat = 0;
+			m_mGunnerMsgs.Clear();
+			m_iGunnerLimitS = GUNNER_ENEMY_WATCH_S;
+			if (!SpawnGunnerEnemy())
+				return;
+
+			GetGame().GetCallqueue().CallLater(WatchGunnerEnemy, CONTACT_STEP_S * 1000);
+			return;
+		}
+
 		GetGame().GetCallqueue().CallLater(WatchGunner, CONTACT_STEP_S * 1000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 名前を || でつないだ1つの式にすると、18個目で、コンパイルが「Formula too complex」で止まった (1.9.0.37、2026-12-06)
+	protected bool IsGunnerCaseName(string name)
+	{
+		array<string> names = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
+		return names.Contains(name);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! はみ出しの角度が、本体が銃座から降ろさない範囲か。負の値は、読めなかったことを表す
+	protected bool IsInArc(float excessDeg)
+	{
+		return excessDeg >= 0 && excessDeg <= TURRET_EXCESS_LIMIT_DEG;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsGunnerEnemyCase()
+	{
+		return m_sGunnerCase == "GUNNER_ENEMY_FRONT" || m_sGunnerCase == "GUNNER_ENEMY_REAR";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵の分隊を、車両の向きから見て、決まった側に出す。前のケースは、左前 30度。後ろのケースは、左後ろ 150度。
+	//! 本体は、運転手のいない車両の銃手を、敵が、銃の向けられる範囲の外にいると、銃座から降ろす
+	//! (SCR_AICombatComponent.EvaluateDismountTurret。1.9.0.37、2026-12-06 に読んで確かめた)。銃の向く側と、向かない側の、両方を見る。
+	//! 降りた兵士は、右前へ進む (FindLandPoint が最初に選ぶ向き) ので、どちらも、その反対の、左の側にする。
+	//! 敵は、撃ってよい。少し後に、車両へ歩かせる (WatchGunnerEnemy)
+	protected bool SpawnGunnerEnemy()
+	{
+		m_GunnerTurret = null;
+		ChimeraCharacter gunnerChar = ChimeraCharacter.Cast(m_GunnerAgent.GetControlledEntity());
+		if (gunnerChar && gunnerChar.GetCompartmentAccessComponent() && gunnerChar.GetCompartmentAccessComponent().GetCompartment())
+		{
+			IEntity turretEntity = gunnerChar.GetCompartmentAccessComponent().GetCompartment().GetOwner();
+			TurretControllerComponent controller = TurretControllerComponent.Cast(turretEntity.FindComponent(TurretControllerComponent));
+			if (controller)
+				m_GunnerTurret = controller.GetTurretComponent();
+		}
+
+		if (!m_GunnerTurret)
+		{
+			Fail("no turret component for the gunner's seat");
+			return false;
+		}
+
+		float angleDeg = -30;
+		if (m_sGunnerCase == "GUNNER_ENEMY_REAR")
+			angleDeg = -150;
+
+		vector forward = m_Vehicle.GetTransformAxis(2);
+		vector right = m_Vehicle.GetTransformAxis(0);
+		vector dir = forward * Math.Cos(angleDeg * Math.DEG2RAD) + right * Math.Sin(angleDeg * Math.DEG2RAD);
+		dir[1] = 0;
+		dir.Normalize();
+		vector enemyPos = m_vVehicleStart + dir * CONTACT_DISTANCE_M;
+		enemyPos[1] = GetGame().GetWorld().GetSurfaceY(enemyPos[0], enemyPos[2]);
+		// 準備が効いたか。前のケースは、銃が向く位置、後ろのケースは、向かない位置に、敵を出せているか
+		float excess = m_GunnerTurret.GetAimingAngleExcess(enemyPos + Vector(0, 1, 0)).Length();
+		m_fGunnerSiteExcess = excess;
+		SKMT_Log.Line(string.Format("GUNNERENEMYSITE,case=%1,vehicleYaw=%2,enemyDir=<%3,%4>,excessDeg=%5", m_sGunnerCase, Math.Round(m_Vehicle.GetYawPitchRoll()[0]), dir[0], dir[2], excess));
+		if (enemyPos[1] > 1)
+			m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
+
+		if (!m_EnemyGroup)
+		{
+			Fail("no enemy group");
+			return false;
+		}
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵のいるケースの見張り。撃ち合いの結果 (誰が、いつ倒れるか) は、回ごとに違うので、銃手の席、行動、届いた依頼を控える
+	protected void WatchGunnerEnemy()
+	{
+		m_iWatchedS += CONTACT_STEP_S;
+		// 全員が倒れると、分隊のエンティティが消える。交戦の結果であって、テストの失敗ではない (JudgeGunnerEnemy は UNTESTED にする)
+		if (!m_Group || !m_Vehicle)
+		{
+			EndGunnerEnemy(null, "squad or vehicle gone");
+			return;
+		}
+
+		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		if (!utility)
+		{
+			Fail("no utility");
+			return;
+		}
+
+		KeepAwake(m_Group);
+		// 敵の兵士は、分隊を出してから少し後に出そろうので、毎回かける
+		KeepAwake(m_EnemyGroup);
+		if (m_iWatchedS == ENEMY_MOVE_AT_S)
+			SendEnemyTo(m_vVehicleStart);
+
+		SKM_EAlertStage stage = utility.SKM_GetState().GetStage();
+		bool high = stage >= SKM_EAlertStage.CONTACT_NEAR;
+		bool held = utility.SKM_GetGunnerHold().HasHeld();
+		bool burning = SKM_VehicleFire.IsAboutToBurn(m_Vehicle);
+
+		string life = "gone";
+		IEntity gunner;
+		if (m_GunnerAgent)
+			gunner = m_GunnerAgent.GetControlledEntity();
+
+		if (gunner && !SCR_AIDamageHandling.IsAlive(gunner))
+			life = "dead";
+		else if (gunner && !SCR_AIDamageHandling.IsConscious(gunner))
+			life = "down";
+		else if (gunner)
+			life = "ok";
+
+		string seat = SeatOf(m_GunnerAgent);
+		if (seat == string.Empty)
+			seat = "out";
+
+		string action = "none";
+		bool firing;
+		bool getOutQueued;
+		SCR_ChimeraAIAgent chimera = SCR_ChimeraAIAgent.Cast(m_GunnerAgent);
+		if (chimera && chimera.m_UtilityComponent)
+		{
+			AIActionBase current = chimera.m_UtilityComponent.GetCurrentAction();
+			if (current)
+				action = current.Type().ToString();
+
+			firing = SKM_SquadAlertSensors.IsFiringAction(current);
+			getOutQueued = chimera.m_UtilityComponent.FindActionOfType(SCR_AIGetOutVehicle) != null;
+		}
+
+		bool knows = KnowsEnemy(m_Group);
+		int enemies;
+		if (m_EnemyGroup)
+			enemies = m_EnemyGroup.GetAgentsCount();
+
+		float enemyM = NearestEnemySoldierM(m_vVehicleStart);
+		if (enemyM == float.MAX)
+			enemyM = -1;
+
+		// 敵の分隊長の位置に、銃が向くか。向けられる範囲からの、はみ出しの角度 (度)。本体は、3度を超えると、銃座から降ろす
+		float excess = -1;
+		if (m_GunnerTurret && m_EnemyGroup && m_EnemyGroup.GetLeaderEntity())
+			excess = m_GunnerTurret.GetAimingAngleExcess(m_EnemyGroup.GetLeaderEntity().GetOrigin() + Vector(0, 1, 0)).Length();
+
+		if (knows)
+			m_bGunnerEnemyKnown = true;
+
+		if (held)
+			m_bGunnerHeldSeen = true;
+
+		if (life == "ok" && seat == "turret" && firing)
+			m_iGunnerFiringInTurret++;
+
+		// 留めるはずの間 (段階が高く、車両が燃えかけていない) に、動ける銃手が、銃座にいなかった記録
+		if (life == "ok" && high && !burning && seat == "out")
+			m_iGunnerOutHigh++;
+
+		if (life == "ok" && high && !burning && m_sGunnerPrevSeat == "turret" && seat == "out" && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
+			m_iGunnerLeftInArc++;
+
+		m_sGunnerPrevSeat = seat;
+		m_fGunnerPrevExcess = excess;
+
+		if (life == "ok" && (seat == "pilot" || seat == "cargo"))
+			m_iGunnerOtherSeat++;
+
+		string line = string.Format("GUNNERENEMY,t=%1,stage=%2,gunner=%3,seat=%4,action=%5,firing=%6,getOutQueued=%7,held=%8,knows=%9", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), life, seat, action, firing, getOutQueued, held, knows);
+		SKMT_Log.Line(line + string.Format(",enemies=%1,enemyM=%2,excessDeg=%3,agents=%4,burning=%5,seats=%6", enemies, Math.Round(enemyM), Math.Round(excess), m_Group.GetAgentsCount(), burning, DescribeSeats()));
+
+		string activity = "none";
+		if (utility.GetCurrentAction())
+			activity = utility.GetCurrentAction().Type().ToString();
+
+		SKMT_Log.Line(string.Format("GUNNERACT,t=%1,activity=%2", m_iWatchedS, activity));
+
+		if (m_iWatchedS < m_iGunnerLimitS)
+		{
+			GetGame().GetCallqueue().CallLater(WatchGunnerEnemy, CONTACT_STEP_S * 1000);
+			return;
+		}
+
+		EndGunnerEnemy(utility, string.Empty);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void EndGunnerEnemy(SCR_AIGroupUtilityComponent utility, string endedEarly)
+	{
+		bool modOn = SKM_Settings.Get().m_bVehicle;
+		string release = string.Empty;
+		if (utility)
+			release = utility.SKM_GetGunnerHold().GetLastReleaseReason();
+
+		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1", m_iGunnerLeftInArc));
+		foreach (string key, int count : m_mGunnerMsgs)
+		{
+			SKMT_Log.Line(string.Format("GUNNERMSGS,%1,count=%2", key, count));
+		}
+
+		string failure = JudgeGunnerEnemy(modOn, endedEarly);
+		if (failure != string.Empty)
+			Fail(failure);
+		else
+			Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 判定するのは、この Mod が有効で、銃が向く側に敵を出したケースだけ。銃が向かない側の敵で、銃手が降りて戦うのは、
+	//! 本体の動き (EvaluateDismountTurret) で、値を出すだけにする。撃ったかは、撃ち合いの結果なので、判定に使わず、
+	//! 見られなかった回を UNTESTED で示す
+	protected string JudgeGunnerEnemy(bool modOn, string endedEarly)
+	{
+		if (!modOn || m_sGunnerCase != "GUNNER_ENEMY_FRONT")
+			return string.Empty;
+
+		if (!m_bGunnerHeldSeen)
+			return "the mod did not hold the gunner";
+
+		if (!IsInArc(m_fGunnerSiteExcess))
+		{
+			SKMT_Log.Line(string.Format("UNTESTED,GUNNER_ENEMY_FRONT,the enemy was not placed within the gun's arc (excessDeg=%1)", m_fGunnerSiteExcess));
+			return string.Empty;
+		}
+
+		// 敵を知る前でも、終わりが早まった回でも、銃が向く間に出たことは、誤りとして見る
+		if (m_iGunnerLeftInArc > 0)
+			return "the held gunner left the turret while the enemy was within the gun's arc";
+
+		if (endedEarly != string.Empty)
+		{
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the case ended early: " + endedEarly);
+			return string.Empty;
+		}
+
+		if (!m_bGunnerEnemyKnown)
+		{
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the squad never knew the enemy");
+			return string.Empty;
+		}
+
+		if (m_iGunnerFiringInTurret == 0)
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was not seen firing from the turret");
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊から兵士へ送られる依頼を控える (敵のいるケースの間だけ)。この Mod が届けなかった依頼も、ここを通る
+	static void NoteSquadMessage(string kind, AIAgent agent, string sendFrom)
+	{
+		if (!s_Instance || !s_Instance.IsGunnerEnemyCase() || !agent || !s_Instance.m_Group || agent.GetParentGroup() != s_Instance.m_Group)
+			return;
+
+		string who = "other";
+		if (agent == s_Instance.m_GunnerAgent)
+			who = "gunner";
+		else if (s_Instance.m_aGunnerRiders.Contains(agent))
+			who = "rider";
+
+		string seat = s_Instance.SeatOf(agent);
+		if (seat == string.Empty)
+			seat = "out";
+
+		string key = string.Format("kind=%1,from=%2,to=%3,seat=%4", kind, sendFrom, who, seat);
+		int count;
+		s_Instance.m_mGunnerMsgs.Find(key, count);
+		s_Instance.m_mGunnerMsgs.Set(key, count + 1);
+		if (count == 0)
+			SKMT_Log.Line(string.Format("GUNNERMSG,t=%1,%2", s_Instance.m_iWatchedS, key));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -983,7 +1296,7 @@ class SKMT_Runner
 		if (leader == gunner)
 			leaderSeat = "turret";
 
-		SKMT_Log.Line(string.Format("GUNNERWATCH,t=%1,stage=%2,in=%3,gunnerIn=%4,held=%5,ridersMoved=%6,toLeader=%7,leader=%8,seats=%9", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, held, Math.Round(ridersMoved), Math.Round(toLeader), leaderSeat, DescribeSeats()));
+		SKMT_Log.Line(string.Format("GUNNERWATCH,t=%1,stage=%2,in=%3,gunnerIn=%4,held=%5,ridersMoved=%6,toLeader=%7,leader=%8,seats=%9", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, held, Math.Round(ridersMoved), Math.Round(toLeader), leaderSeat, DescribeSeats()) + ",gunnerSeat=" + SeatOf(m_GunnerAgent));
 
 		// 降りないときに、分隊が、命令を処理していないだけかを見分ける
 		array<AIWaypoint> waypoints = {};
@@ -3212,5 +3525,28 @@ modded class SKM_AlertEvents
 		SKMT_Runner.s_bInSelection = true;
 		super.OnAttackSelected(agent, action);
 		SKMT_Runner.s_bInSelection = false;
+	}
+}
+
+//------------------------------------------------------------------------------------------------
+//! 分隊から兵士への依頼を、テストの記録に控える。依頼そのものは、変えない
+modded class SCR_AIMessageHandling
+{
+	static override void SendDismountMessage(notnull AIAgent agent, notnull IEntity vehicleEntity, int soldierId, SCR_AIActivityBase relatedActivity, notnull AICommunicationComponent myComms, string sendFrom = string.Empty)
+	{
+		SKMT_Runner.NoteSquadMessage("DISMOUNT", agent, sendFrom);
+		super.SendDismountMessage(agent, vehicleEntity, soldierId, relatedActivity, myComms, sendFrom);
+	}
+
+	static override void SendGetInMessage(notnull AIAgent agent, notnull IEntity vehicleEntity, EAICompartmentType roleInVehicle, SCR_AIActivityBase relatedActivity, notnull AICommunicationComponent myComms, string sendFrom = string.Empty)
+	{
+		SKMT_Runner.NoteSquadMessage("GETIN_" + typename.EnumToString(EAICompartmentType, roleInVehicle), agent, sendFrom);
+		super.SendGetInMessage(agent, vehicleEntity, roleInVehicle, relatedActivity, myComms, sendFrom);
+	}
+
+	static override void SendMoveMessage(notnull AIAgent agent, IEntity moveToEntity, SCR_AIActivityBase relatedActivity, notnull AICommunicationComponent myComms, string sendFrom = string.Empty)
+	{
+		SKMT_Runner.NoteSquadMessage("MOVE", agent, sendFrom);
+		super.SendMoveMessage(agent, moveToEntity, relatedActivity, myComms, sendFrom);
 	}
 }
