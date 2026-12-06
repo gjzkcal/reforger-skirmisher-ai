@@ -141,8 +141,8 @@ class SKMT_Runner
 	protected int m_iGunnerRejoins;
 	// 段階が下がった後に、車両の外の銃手が、分隊から、この Mod が「離れている」と見る距離にいたか
 	protected bool m_bGunnerOutFarLow;
-	// 敵のいるケースの回数は、5秒おきの記録の数で、秒数ではない
 	protected bool m_bGunnerEnemyKnown;
+	// 敵のいるケースの回数は、5秒おきの記録の数で、秒数ではない
 	protected int m_iGunnerFiringInTurret;
 	protected int m_iGunnerOutHigh;
 	// 前の記録で、銃座にいて、生きている敵の全員に銃が向いていたのに、次の記録までに、銃座を出ていた回数。
@@ -152,9 +152,10 @@ class SKMT_Runner
 	protected float m_fGunnerPrevExcess;
 	// 敵を出した位置の、はみ出しの角度。前のケースで、銃が向く位置に出せたか (準備が効いたか) を見る
 	protected float m_fGunnerSiteExcess;
-	// 本体が、銃が向かないとして、銃手を銃座から降ろそうとした回数 (SCR_AICombatComponent.TryAddDismountTurretActions)
+	// 本体が、銃が向かないとして、銃手に、銃座から降りる行動を積んだ回数 (SCR_AICombatComponent.TryAddDismountTurretActions)
 	protected int m_iGunnerTurretDismounts;
-	protected int m_iGunnerPrevTurretDismounts;
+	// 本体か、この Mod が、銃手を降ろそうとした直前の記録の時刻 (秒)。なければ -1
+	protected int m_iGunnerDismountAskedAtS;
 	protected int m_iGunnerOtherSeat;
 	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
 	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
@@ -890,7 +891,7 @@ class SKMT_Runner
 			m_fGunnerPrevExcess = -1;
 			m_fGunnerSiteExcess = -1;
 			m_iGunnerTurretDismounts = 0;
-			m_iGunnerPrevTurretDismounts = 0;
+			m_iGunnerDismountAskedAtS = -1;
 			m_iGunnerOtherSeat = 0;
 			m_mGunnerMsgs.Clear();
 			m_iGunnerLimitS = GUNNER_ENEMY_WATCH_S;
@@ -1094,14 +1095,13 @@ class SKMT_Runner
 
 		// 本体は、狙う相手がいないと、脅威の方角や、最後に見た位置でも降ろすので、敵の今の位置だけでは、本体の降ろし方を除ききれない。
 		// 本体が銃座から降ろす処理を通った回と、この Mod が降車を伝えた回は、数えない
-		bool vanillaTurretDismount = m_iGunnerTurretDismounts != m_iGunnerPrevTurretDismounts;
-		bool modReleased = utility.SKM_GetGunnerHold().GetLastReleaseReason() != string.Empty;
-		if (life == "ok" && high && !burning && !vanillaTurretDismount && !modReleased && m_sGunnerPrevSeat == "turret" && seat == "out" && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
+		// 降ろそうとしてから、銃座を出るまでに、降りる動作の数秒がかかり、次の記録の間にずれ込むことがあるので、2回分の記録の間を除く
+		bool dismountAsked = m_iGunnerDismountAskedAtS >= 0 && m_iWatchedS - m_iGunnerDismountAskedAtS <= 2 * CONTACT_STEP_S;
+		if (life == "ok" && high && !burning && !dismountAsked && m_sGunnerPrevSeat == "turret" && seat == "out" && IsInArc(m_fGunnerPrevExcess) && IsInArc(excess))
 			m_iGunnerLeftInArc++;
 
 		m_sGunnerPrevSeat = seat;
 		m_fGunnerPrevExcess = excess;
-		m_iGunnerPrevTurretDismounts = m_iGunnerTurretDismounts;
 
 		if (life == "ok" && (seat == "pilot" || seat == "cargo"))
 			m_iGunnerOtherSeat++;
@@ -1201,6 +1201,7 @@ class SKMT_Runner
 			return;
 
 		s_Instance.m_iGunnerTurretDismounts++;
+		s_Instance.m_iGunnerDismountAskedAtS = s_Instance.m_iWatchedS;
 		SKMT_Log.Line(string.Format("GUNNERTURRETDISMOUNT,t=%1", s_Instance.m_iWatchedS));
 	}
 
@@ -1220,6 +1221,10 @@ class SKMT_Runner
 		string seat = s_Instance.SeatOf(agent);
 		if (seat == string.Empty)
 			seat = "out";
+
+		// 留めた銃手を降ろしてよいのは、この Mod が自分で伝えた降車だけ。分隊の降車の依頼は、留め損ねを見る対象なので、除く理由にしない
+		if (kind == "DISMOUNT" && who == "gunner" && sendFrom == "SKM_VehicleGunnerHold")
+			s_Instance.m_iGunnerDismountAskedAtS = s_Instance.m_iWatchedS;
 
 		string key = string.Format("kind=%1,from=%2,to=%3,seat=%4", kind, sendFrom, who, seat);
 		int count;
@@ -3614,9 +3619,16 @@ modded class SCR_AICombatComponent
 {
 	override void TryAddDismountTurretActions(vector targetPos, bool addGetOut = true, bool addGetIn = true, float dangerLookPriority = 0)
 	{
-		if (addGetOut)
-			SKMT_Runner.NoteTurretDismount(GetAiAgent());
+		// 本体は、降りる行動がもう積まれていると、何もせずに戻る。実際に積んだ回だけを数える
+		if (!m_Utility)
+		{
+			super.TryAddDismountTurretActions(targetPos, addGetOut, addGetIn, dangerLookPriority);
+			return;
+		}
 
+		bool hadGetOut = m_Utility.FindActionOfType(SCR_AIGetOutVehicle) != null;
 		super.TryAddDismountTurretActions(targetPos, addGetOut, addGetIn, dangerLookPriority);
+		if (addGetOut && !hadGetOut && m_Utility.FindActionOfType(SCR_AIGetOutVehicle) != null)
+			SKMT_Runner.NoteTurretDismount(GetAiAgent());
 	}
 }
