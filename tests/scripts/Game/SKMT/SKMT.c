@@ -168,6 +168,9 @@ class SKMT_Runner
 	protected bool m_bGunnerSeenOk;
 	// この Mod が、銃手に降車を伝えたか。伝えた後は、留めるのをやめているので、いつ銃座を出ても、留め損ねではない
 	protected bool m_bGunnerReleaseSent;
+	// 撃つ行動の記録がなかった回のうち、最後まで動ける銃手が銃座にいた回 (#34 の症状) と、途中で倒されたか、銃座を出た回を分ける
+	protected bool m_bGunnerOkInTurretLast;
+	protected int m_iGunnerTargetChanges;
 	protected int m_iGunnerOtherSeat;
 	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
 	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
@@ -905,6 +908,8 @@ class SKMT_Runner
 			m_iGunnerInArcInTurret = 0;
 			m_bGunnerSeenOk = false;
 			m_bGunnerReleaseSent = false;
+			m_bGunnerOkInTurretLast = false;
+			m_iGunnerTargetChanges = 0;
 			m_iGunnerOtherSeat = 0;
 			m_mGunnerMsgs.Clear();
 			m_iGunnerLimitS = GUNNER_ENEMY_WATCH_S;
@@ -1115,6 +1120,8 @@ class SKMT_Runner
 		if (life == "ok" && seat == "turret" && firing)
 			m_iGunnerFiringInTurret++;
 
+		m_bGunnerOkInTurretLast = life == "ok" && seat == "turret";
+
 		// 留めるはずの間 (段階が高く、車両が燃えかけていない) に、動ける銃手が、銃座にいなかった記録
 		if (life == "ok" && high && !burning && seat == "out")
 			m_iGunnerOutHigh++;
@@ -1157,6 +1164,8 @@ class SKMT_Runner
 			activity = utility.GetCurrentAction().Type().ToString();
 
 		SKMT_Log.Line(string.Format("GUNNERACT,t=%1,activity=%2", m_iWatchedS, activity));
+		if (chimera)
+			SKMT_Log.Line(string.Format("GUNNERTARGET,t=%1,%2", m_iWatchedS, DescribeGunnerTargets(chimera)));
 
 		if (m_iWatchedS < m_iGunnerLimitS)
 		{
@@ -1175,7 +1184,7 @@ class SKMT_Runner
 		if (utility)
 			release = utility.SKM_GetGunnerHold().GetLastReleaseReason();
 
-		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2,inArcInTurret=%3", m_iGunnerLeftInArc, m_iGunnerTurretDismounts, m_iGunnerInArcInTurret));
+		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2,inArcInTurret=%3,targetChanges=%4", m_iGunnerLeftInArc, m_iGunnerTurretDismounts, m_iGunnerInArcInTurret, m_iGunnerTargetChanges));
 		foreach (string key, int count : m_mGunnerMsgs)
 		{
 			SKMT_Log.Line(string.Format("GUNNERMSGS,%1,count=%2", key, count));
@@ -1252,10 +1261,53 @@ class SKMT_Runner
 			return string.Empty;
 		}
 
-		if (m_iGunnerFiringInTurret == 0)
-			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was never seen choosing a firing action in the turret");
+		if (m_iGunnerFiringInTurret == 0 && m_bGunnerOkInTurretLast)
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner stayed in the turret to the end but was never seen choosing a firing action");
+		else if (m_iGunnerFiringInTurret == 0)
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was lost or left the turret before a firing action was seen");
 
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 銃手が、敵をどう知っているか。分隊が敵を知っていても (knows=1)、降りた仲間の知覚や、聞いた銃声からのことがあり、
+	//! 銃手が撃てる目標を持っているとは限らない。本体は、銃手が目標を選んだときにだけ、攻撃の行動を作る
+	//! (SCR_AITargetReaction_SelectedTargetChanged、1.9.0.37、2026-12-07 に読んで確かめた)
+	protected string DescribeGunnerTargets(SCR_ChimeraAIAgent chimera)
+	{
+		SCR_AIUtilityComponent utility = chimera.m_UtilityComponent;
+		if (!utility || !utility.m_CombatComponent || !utility.m_PerceptionComponent || !utility.m_ThreatSystem)
+			return "unreadable";
+
+		string selected = "none";
+		BaseTarget target = utility.m_CombatComponent.GetCurrentTarget();
+		if (target)
+			selected = string.Format("%1/seen=%2/m=%3", typename.EnumToString(ETargetCategory, target.GetTargetCategory()), Math.Round(target.GetTimeSinceSeen()), Math.Round(target.GetDistance()));
+
+		PerceptionComponent perception = utility.m_PerceptionComponent;
+		string closestEnemy = "none";
+		BaseTarget closest = perception.GetClosestTarget(ETargetCategory.ENEMY, 1000000, 1000000);
+		if (closest)
+			closestEnemy = string.Format("seen=%1/m=%2", Math.Round(closest.GetTimeSinceSeen()), Math.Round(closest.GetDistance()));
+
+		SCR_AIThreatSystem threat = utility.m_ThreatSystem;
+		string line = string.Format("selected=%1,detected=%2,enemy=%3,closestEnemy=%4", selected, perception.GetTargetCount(ETargetCategory.DETECTED), perception.GetTargetCount(ETargetCategory.ENEMY), closestEnemy);
+		return line + string.Format(",threat=%1/%2,attackQueued=%3,lod=%4", typename.EnumToString(EAIThreatState, threat.GetState()), threat.GetThreatMeasure(), utility.FindActionOfInheritedType(SCR_AIAttackBehavior) != null, chimera.GetLOD());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 銃手が選んだ目標が変わった時点。5秒おきの記録では、記録の間に選んで外した目標が、見えない
+	static void NoteGunnerTargetChanged(AIAgent agent, BaseTarget target)
+	{
+		if (!s_Instance || !s_Instance.IsGunnerEnemyCase() || !agent || agent != s_Instance.m_GunnerAgent)
+			return;
+
+		s_Instance.m_iGunnerTargetChanges++;
+		string to = "none";
+		if (target)
+			to = string.Format("%1/m=%2", typename.EnumToString(ETargetCategory, target.GetTargetCategory()), Math.Round(target.GetDistance()));
+
+		SKMT_Log.Line(string.Format("GUNNERTARGETCHANGE,t=%1,to=%2", s_Instance.m_iWatchedS, to));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -3718,5 +3770,17 @@ modded class SCR_AICombatComponent
 		super.TryAddDismountTurretActions(targetPos, addGetOut, addGetIn, dangerLookPriority);
 		if (addGetOut && !hadGetOut && m_Utility.FindActionOfType(SCR_AIGetOutVehicle) != null)
 			SKMT_Runner.NoteTurretDismount(GetAiAgent());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 目標が変わったことは、本体の反応 (SCR_AITargetReaction_SelectedTargetChanged) でも拾えるが、そのクラスは設定から作られるので、
+	// 書き換えると、作られなくなるおそれがある (enforce-script-pitfalls.md)。それを呼ぶ前の、このメソッドで拾う
+	override void EvaluateWeaponAndTarget(out bool outWeaponEvent, out bool outSelectedTargetChanged,
+		out BaseTarget outPrevTarget, out BaseTarget outCurrentTarget,
+		out bool outRetreatTargetChanged, out bool outCompartmentChanged)
+	{
+		super.EvaluateWeaponAndTarget(outWeaponEvent, outSelectedTargetChanged, outPrevTarget, outCurrentTarget, outRetreatTargetChanged, outCompartmentChanged);
+		if (outSelectedTargetChanged)
+			SKMT_Runner.NoteGunnerTargetChanged(GetAiAgent(), outCurrentTarget);
 	}
 }
