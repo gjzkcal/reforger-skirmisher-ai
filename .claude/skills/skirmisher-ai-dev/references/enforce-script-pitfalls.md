@@ -91,7 +91,7 @@ prefab や設定のファイルの中に、クラスの名前で書かれてい�
 
 2026-12-06。
 
-`name == "A" || name == "B" || ...` と、比べる式を `||` で 18個つないだら、コンパイルが「Formula too complex」で止まった (変える前の16個では通っていた。17個は試していない)。名前の配列を作って `Contains` で引く形に直した (`tests/scripts/Game/SKMT/SKMT.c` の `IsGunnerCaseName`)。
+`name == "A" || name == "B" || ...` と、比べる式を `||` で 18個つないだら、コンパイルが「Formula too complex」で止まった (変える前の16個では通っていた。17個は試していない)。名前の配列を作って `Contains` で引く形に直した (今は、ケースの一覧の `tests/scripts/Game/SKMT/SKMT_Cases.c` の `Names`)。
 
 止まるのはコンパイルなので、テストの記録が出ない。`tools/test.sh` の後に、いちばん新しい記録を読むスクリプトは、前の回の記録を読んでしまう。読む前に、記録が新しくできたかを確かめる。
 
