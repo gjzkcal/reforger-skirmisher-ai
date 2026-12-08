@@ -72,6 +72,10 @@ class SKMT_Runner
 		}
 
 		SKMT_Log.Line(string.Format("BEGIN,cases=%1,server=%2", m_aCases.Count(), Replication.IsServer()));
+		// 1件も流さずに END まで進むと、FAIL の行がないので、tools/test.sh が合格にする
+		if (m_aCases.IsEmpty())
+			SKMT_Log.Line(string.Format("FAIL,%1,no cases", suite));
+
 		Next();
 	}
 

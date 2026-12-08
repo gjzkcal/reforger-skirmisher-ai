@@ -9,23 +9,32 @@ class SKMT_Cases
 	//! 組の名前と ALL は、その中のケースに広げて cases に足す。それ以外は、ケースの名前として、そのまま足す
 	static void Expand(string token, notnull array<string> cases)
 	{
-		array<string> groups = {"BASIC", "STAGE", "VOICE", "VEHICLE", "GUNNER"};
-		array<string> names = {};
+		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER"};
 		if (token == ALL)
 		{
 			foreach (string group : groups)
 			{
-				Names(group, names);
+				AddGroup(group, cases);
 			}
 		}
 		else if (groups.Contains(token))
 		{
-			Names(token, names);
+			AddGroup(token, cases);
 		}
 		else
 		{
-			names.Insert(token);
+			cases.Insert(token);
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static void AddGroup(string group, notnull array<string> cases)
+	{
+		array<string> names = {};
+		Names(group, names);
+		// 組を、ここの一覧に足して、Names に足し忘れると、0件になる。FAIL の行がないと、tools/test.sh が合格にする
+		if (names.IsEmpty())
+			SKMT_Log.Line(string.Format("FAIL,%1,no cases in group", group));
 
 		cases.InsertAll(names);
 	}
