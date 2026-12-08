@@ -176,6 +176,7 @@ class SKMT_Runner
 	protected ref map<string, int> m_mGunnerMsgs = new map<string, int>();
 	// 銃手が座っている銃座。敵の位置に、銃が向くかを読む
 	protected TurretComponent m_GunnerTurret;
+	protected ref array<IEntity> m_aSightTrees = {};
 	protected float m_fGunnerWaitSquadM;
 	protected SCR_EBurningState m_eGunnerFire;
 	protected float m_fGunnerRidersMovedM;
@@ -1167,6 +1168,10 @@ class SKMT_Runner
 		if (chimera)
 			SKMT_Log.Line(string.Format("GUNNERTARGET,t=%1,%2", m_iWatchedS, DescribeGunnerTargets(chimera)));
 
+		ChimeraCharacter gunnerChar = ChimeraCharacter.Cast(gunner);
+		if (gunnerChar && seat == "turret")
+			SKMT_Log.Line(string.Format("GUNNERSIGHT,t=%1,%2", m_iWatchedS, DescribeGunnerSight(gunnerChar)));
+
 		if (m_iWatchedS < m_iGunnerLimitS)
 		{
 			GetGame().GetCallqueue().CallLater(WatchGunnerEnemy, CONTACT_STEP_S * 1000);
@@ -1293,6 +1298,129 @@ class SKMT_Runner
 		SCR_AIThreatSystem threat = utility.m_ThreatSystem;
 		string line = string.Format("selected=%1,detected=%2,enemy=%3,closestEnemy=%4", selected, perception.GetTargetCount(ETargetCategory.DETECTED), perception.GetTargetCount(ETargetCategory.ENEMY), closestEnemy);
 		return line + string.Format(",threat=%1/%2,attackQueued=%3,lod=%4", typename.EnumToString(EAIThreatState, threat.GetState()), threat.GetThreatMeasure(), utility.FindActionOfInheritedType(SCR_AIAttackBehavior) != null, chimera.GetLOD());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 銃手が、知っている敵を見直せない理由が、銃座の向きか、間を遮る物か、植生か、敵の姿勢かを見分けるための値。
+	//! 銃座の向きは、いちばん近い敵の方角との、水平のずれ (度)。敵の兵士ごとに、銃手の目から敵の目までの見通しを、
+	//! 地形だけ (TraceFlags.WORLD。地形だけを見ると推測。確かめていない) と、物も含めた場合の2つで出す (1 なら遮る物がない)。本体が「見えるか」を確かめるときと同じ、
+	//! 弾の当たる形状へのトレースにした (SCR_AIUpdateTargetSuppressionData、1.9.0.37、2026-12-08 に読んで確かめた)。
+	//! 本体の知覚が、草や茂みをどう扱うかは、エンジン側で見ていないので、この見通しが 1 でも、見えるとは限らない
+	protected string DescribeGunnerSight(ChimeraCharacter gunnerChar)
+	{
+		if (!m_EnemyGroup || !m_GunnerTurret)
+			return "unreadable";
+
+		vector eye = gunnerChar.EyePosition();
+		array<IEntity> exclude = {gunnerChar};
+		IEntity parent = gunnerChar.GetParent();
+		while (parent)
+		{
+			exclude.Insert(parent);
+			parent = parent.GetParent();
+		}
+
+		PerceptionComponent perception = PerceptionComponent.Cast(gunnerChar.FindComponent(PerceptionComponent));
+		string soldiers;
+		float nearestM = float.MAX;
+		vector nearestEye;
+		array<AIAgent> agents = {};
+		m_EnemyGroup.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			ChimeraCharacter soldier = ChimeraCharacter.Cast(agent.GetControlledEntity());
+			if (!soldier || !SCR_AIDamageHandling.IsAlive(soldier))
+				continue;
+
+			vector soldierEye = soldier.EyePosition();
+			float distance = vector.Distance(eye, soldierEye);
+			if (distance < nearestM)
+			{
+				nearestM = distance;
+				nearestEye = soldierEye;
+			}
+
+			string stance = "?";
+			if (soldier.GetCharacterController())
+				stance = typename.EnumToString(ECharacterStance, soldier.GetCharacterController().GetStance());
+
+			exclude.Insert(soldier);
+			float all = TraceFraction(eye, soldierEye, exclude, TraceFlags.ENTS | TraceFlags.WORLD | TraceFlags.OCEAN);
+			float ground = TraceFraction(eye, soldierEye, exclude, TraceFlags.WORLD);
+			exclude.RemoveItem(soldier);
+
+			// 知覚の扱いは、銃手がその兵士を、見つけただけか、敵と見分けたかと、最後に見てからの秒数
+			string known = "none";
+			if (perception)
+			{
+				BaseTarget target = perception.FindTargetPerceptionObject(soldier);
+				if (target)
+					known = string.Format("%1:%2", typename.EnumToString(ETargetCategory, target.GetTargetCategory()), Math.Round(target.GetTimeSinceSeen()));
+			}
+
+			soldiers += string.Format("%1m/los=%2/ground=%3/%4/trees=%5/%6;", Math.Round(distance), Math.Round(all * 100) / 100, Math.Round(ground * 100) / 100, stance, CountTreesBetween(eye, soldierEye), known);
+		}
+
+		if (nearestM == float.MAX)
+			return "noEnemy";
+
+		// 銃手の頭の向き (GetHeadAimingComponent().GetAimingDirectionWorld()) は、銃座の向きによらず、敵の方角から
+		// 60〜79度ずれた値のままだったので、銃座の銃手の視線としては使えないと見て、出さない (1.9.0.37、2026-12-08、11回)
+		float aimOff = HorizontalOffDeg(m_GunnerTurret.GetAimingDirectionWorld(), nearestEye - eye);
+		return string.Format("aimOffDeg=%1,enemies=%2", Math.Round(aimOff), soldiers);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 2つの向きの、水平のずれ (度)。どちらかが真上か真下で読めなければ -1
+	protected float HorizontalOffDeg(vector dir, vector toTarget)
+	{
+		dir[1] = 0;
+		toTarget[1] = 0;
+		if (dir.Length() < 0.001 || toTarget.Length() < 0.001)
+			return -1;
+
+		return Math.Acos(Math.Clamp(vector.Dot(dir.Normalized(), toTarget.Normalized()), -1, 1)) * Math.RAD2DEG;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! from と to を結ぶ線から、およそ2 m の内にある木 (Tree) の数。弾の当たる形状へのトレースは、葉や細い枝を
+	//! 素通りすることがあるので、見ることを妨げうる植生を、別に数える。茂みが Tree に入るかと、地面の草は、
+	//! 数えられていない (草は、エンティティとして置かれていない)。線に沿って、4 m おきに半径 2 m の球で探す
+	protected int CountTreesBetween(vector from, vector to)
+	{
+		m_aSightTrees.Clear();
+		float length = vector.Distance(from, to);
+		int steps = Math.Max(1, Math.Ceil(length / 4));
+		for (int i = 0; i <= steps; i++)
+		{
+			float fraction = i;
+			vector center = vector.Lerp(from, to, fraction / steps);
+			GetGame().GetWorld().QueryEntitiesBySphere(center, 2, CollectTree, null, EQueryEntitiesFlags.STATIC);
+		}
+
+		return m_aSightTrees.Count();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool CollectTree(IEntity entity)
+	{
+		if (Tree.Cast(entity) && !m_aSightTrees.Contains(entity))
+			m_aSightTrees.Insert(entity);
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! from から to まで、弾の当たる形状に当たらずに進めた割合 (0〜1)
+	protected float TraceFraction(vector from, vector to, array<IEntity> exclude, int flags)
+	{
+		TraceParam param = new TraceParam();
+		param.Start = from;
+		param.End = to;
+		param.TargetLayers = EPhysicsLayerDefs.FireGeometry;
+		param.Flags = flags | TraceFlags.ANY_CONTACT;
+		param.ExcludeArray = exclude;
+		return GetGame().GetWorld().TraceMove(param, null);
 	}
 
 	//------------------------------------------------------------------------------------------------
