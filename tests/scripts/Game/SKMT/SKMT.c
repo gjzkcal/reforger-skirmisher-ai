@@ -1179,7 +1179,8 @@ class SKMT_Runner
 			SKMT_Log.Line(string.Format("GUNNERTARGET,t=%1,%2", m_iWatchedS, DescribeGunnerTargets(chimera)));
 
 		ChimeraCharacter gunnerChar = ChimeraCharacter.Cast(gunner);
-		if (gunnerChar && seat == "turret")
+		// 倒れた銃手も、席には残るので、動ける間だけ出す。倒れた後の目と知覚の値は、見直せるかの手がかりにならない
+		if (gunnerChar && life == "ok" && seat == "turret")
 			SKMT_Log.Line(string.Format("GUNNERSIGHT,t=%1,%2", m_iWatchedS, DescribeGunnerSight(gunnerChar)));
 
 		if (m_iWatchedS < m_iGunnerLimitS)
@@ -1452,7 +1453,11 @@ class SKMT_Runner
 			to = string.Format("%1/m=%2", typename.EnumToString(ETargetCategory, target.GetTargetCategory()), Math.Round(target.GetDistance()));
 
 		// 記録の秒数 (m_iWatchedS) は5秒おきにしか進まないので、前の記録からの経過を足して、記録の間の順と長さを読めるようにする
-		float sinceSampleS = (GetGame().GetWorld().GetWorldTime() - s_Instance.m_fGunnerPrevSampleMs) / 1000;
+		// 敵を出している間は、まだ最初の記録の時刻がないので、0秒目とする
+		float sinceSampleS = 0;
+		if (s_Instance.m_fGunnerPrevSampleMs >= 0)
+			sinceSampleS = (GetGame().GetWorld().GetWorldTime() - s_Instance.m_fGunnerPrevSampleMs) / 1000;
+
 		SKMT_Log.Line(string.Format("GUNNERTARGETCHANGE,t=%1,to=%2", Math.Round((s_Instance.m_iWatchedS + sinceSampleS) * 10) / 10, to));
 	}
 
