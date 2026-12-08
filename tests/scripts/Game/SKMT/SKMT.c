@@ -170,6 +170,9 @@ class SKMT_Runner
 	protected bool m_bGunnerReleaseSent;
 	// 撃つ行動の記録がなかった回のうち、最後まで動ける銃手が銃座にいた回 (#34 の症状) と、途中で倒されたか、銃座を出た回を分ける
 	protected bool m_bGunnerOkInTurretLast;
+	// 終わりの行 (GUNNERENEMYEND) の後も、片付けまでは、ケースの名前が残り、本体からの通知が届く。
+	// 回数は終わりの行でまとめて出すので、その後の通知は、数えず、行にも出さない (出すと、回数と行の数が合わない)
+	protected bool m_bGunnerEnemyEnded;
 	protected int m_iGunnerTargetChanges;
 	protected int m_iGunnerOtherSeat;
 	// 分隊から、このケースの兵士へ送られた依頼。種類、出し元、相手ごとの回数
@@ -910,6 +913,7 @@ class SKMT_Runner
 			m_bGunnerSeenOk = false;
 			m_bGunnerReleaseSent = false;
 			m_bGunnerOkInTurretLast = false;
+			m_bGunnerEnemyEnded = false;
 			m_iGunnerTargetChanges = 0;
 			m_iGunnerOtherSeat = 0;
 			m_mGunnerMsgs.Clear();
@@ -974,6 +978,12 @@ class SKMT_Runner
 	protected bool IsGunnerEnemyCase()
 	{
 		return m_sGunnerCase == "GUNNER_ENEMY_FRONT" || m_sGunnerCase == "GUNNER_ENEMY_REAR";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsGunnerEnemyWatching()
+	{
+		return IsGunnerEnemyCase() && !m_bGunnerEnemyEnded;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1184,6 +1194,7 @@ class SKMT_Runner
 	//------------------------------------------------------------------------------------------------
 	protected void EndGunnerEnemy(SCR_AIGroupUtilityComponent utility, string endedEarly)
 	{
+		m_bGunnerEnemyEnded = true;
 		bool modOn = SKM_Settings.Get().m_bVehicle;
 		string release = string.Empty;
 		if (utility)
@@ -1267,9 +1278,9 @@ class SKMT_Runner
 		}
 
 		if (m_iGunnerFiringInTurret == 0 && m_bGunnerOkInTurretLast)
-			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner stayed in the turret to the end but was never seen choosing a firing action");
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was alive in the turret at the last check but was never seen choosing a firing action");
 		else if (m_iGunnerFiringInTurret == 0)
-			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was lost or left the turret before a firing action was seen");
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the gunner was down or out of the turret at the last check and no firing action was seen");
 
 		return string.Empty;
 	}
@@ -1303,8 +1314,9 @@ class SKMT_Runner
 	//------------------------------------------------------------------------------------------------
 	//! 銃手が、知っている敵を見直せない理由が、銃座の向きか、間を遮る物か、植生か、敵の姿勢かを見分けるための値。
 	//! 銃座の向きは、いちばん近い敵の方角との、水平のずれ (度)。敵の兵士ごとに、銃手の目から敵の目までの見通しを、
-	//! 地形だけ (TraceFlags.WORLD。地形だけを見ると推測。確かめていない) と、物も含めた場合の2つで出す (1 なら遮る物がない)。本体が「見えるか」を確かめるときと同じ、
-	//! 弾の当たる形状へのトレースにした (SCR_AIUpdateTargetSuppressionData、1.9.0.37、2026-12-08 に読んで確かめた)。
+	//! 地形だけ (TraceFlags.WORLD。地形だけを見ると推測。確かめていない) と、物も含めた場合の2つで出す (1 なら遮る物がない)。本体が制圧射撃の先を見通せるかを確かめる
+	//! トレースと、同じ層とフラグにした (SCR_AIUpdateTargetSuppressionData、1.9.0.37、2026-12-08 に読んで確かめた)。知覚の「見えるか」は、エンジン側で決まる。
+	//! ほかの敵の兵士は除いていないので、敵が並ぶと、奥の兵士の値は、手前の兵士の体で 1 未満になることがある。
 	//! 本体の知覚が、草や茂みをどう扱うかは、エンジン側で見ていないので、この見通しが 1 でも、見えるとは限らない
 	protected string DescribeGunnerSight(ChimeraCharacter gunnerChar)
 	{
@@ -1354,8 +1366,10 @@ class SKMT_Runner
 			if (perception)
 			{
 				BaseTarget target = perception.FindTargetPerceptionObject(soldier);
+				// 本体の知覚が持つ見通し (GetTraceFraction) は、0 なら視野の外か知覚の届く距離の外、0 と 1 の間なら遮られている、という区別がある
+				// (BaseTarget の宣言の説明、1.9.0.37)。弾の当たる形状のトレースや木の数では分からない、視野と遮りの区別を、これで見る
 				if (target)
-					known = string.Format("%1:%2", typename.EnumToString(ETargetCategory, target.GetTargetCategory()), Math.Round(target.GetTimeSinceSeen()));
+					known = string.Format("%1:%2/tf=%3/exp=%4", typename.EnumToString(ETargetCategory, target.GetTargetCategory()), Math.Round(target.GetTimeSinceSeen()), Math.Round(target.GetTraceFraction() * 100) / 100, Math.Round(target.GetExposure() * 100) / 100);
 			}
 
 			soldiers += string.Format("%1m/los=%2/ground=%3/%4/trees=%5/%6;", Math.Round(distance), Math.Round(all * 100) / 100, Math.Round(ground * 100) / 100, stance, CountTreesBetween(eye, soldierEye), known);
@@ -1364,8 +1378,9 @@ class SKMT_Runner
 		if (nearestM == float.MAX)
 			return "noEnemy";
 
-		// 銃手の頭の向き (GetHeadAimingComponent().GetAimingDirectionWorld()) は、銃座の向きによらず、敵の方角から
-		// 60〜79度ずれた値のままだったので、銃座の銃手の視線としては使えないと見て、出さない (1.9.0.37、2026-12-08、11回)
+		// 銃手の頭の向き (GetHeadAimingComponent().GetAimingDirectionWorld()) は、11回のうち9回で、銃座が敵へ向いていても、
+		// 敵の方角から 58〜84度ずれたままで、銃座の向きと結び付かなかった (1.9.0.37、2026-12-08)。知覚の視野がこの向きかは分からないので、
+		// 視野は、知覚の見通し (tf=) で見る
 		float aimOff = HorizontalOffDeg(m_GunnerTurret.GetAimingDirectionWorld(), nearestEye - eye);
 		return string.Format("aimOffDeg=%1,enemies=%2", Math.Round(aimOff), soldiers);
 	}
@@ -1411,7 +1426,8 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! from から to まで、弾の当たる形状に当たらずに進めた割合 (0〜1)
+	//! from から to まで、弾の当たる形状に当たらずに進めたか。1 なら当たらなかった。ANY_CONTACT を付けているので、
+	//! 1 未満の値が、いちばん手前で当たった位置を表すかは確かめていない。本体も、1 かどうかだけを見ている (SCR_AIUpdateTargetSuppressionData)
 	protected float TraceFraction(vector from, vector to, array<IEntity> exclude, int flags)
 	{
 		TraceParam param = new TraceParam();
@@ -1427,7 +1443,7 @@ class SKMT_Runner
 	//! 銃手が選んだ目標が変わった時点。5秒おきの記録では、記録の間に選んで外した目標が、見えない
 	static void NoteGunnerTargetChanged(AIAgent agent, BaseTarget target)
 	{
-		if (!s_Instance || !s_Instance.IsGunnerEnemyCase() || !agent || agent != s_Instance.m_GunnerAgent)
+		if (!s_Instance || !s_Instance.IsGunnerEnemyWatching() || !agent || agent != s_Instance.m_GunnerAgent)
 			return;
 
 		s_Instance.m_iGunnerTargetChanges++;
@@ -1435,13 +1451,15 @@ class SKMT_Runner
 		if (target)
 			to = string.Format("%1/m=%2", typename.EnumToString(ETargetCategory, target.GetTargetCategory()), Math.Round(target.GetDistance()));
 
-		SKMT_Log.Line(string.Format("GUNNERTARGETCHANGE,t=%1,to=%2", s_Instance.m_iWatchedS, to));
+		// 記録の秒数 (m_iWatchedS) は5秒おきにしか進まないので、前の記録からの経過を足して、記録の間の順と長さを読めるようにする
+		float sinceSampleS = (GetGame().GetWorld().GetWorldTime() - s_Instance.m_fGunnerPrevSampleMs) / 1000;
+		SKMT_Log.Line(string.Format("GUNNERTARGETCHANGE,t=%1,to=%2", Math.Round((s_Instance.m_iWatchedS + sinceSampleS) * 10) / 10, to));
 	}
 
 	//------------------------------------------------------------------------------------------------
 	static void NoteTurretDismount(AIAgent agent)
 	{
-		if (!s_Instance || !s_Instance.IsGunnerEnemyCase() || !agent || agent != s_Instance.m_GunnerAgent)
+		if (!s_Instance || !s_Instance.IsGunnerEnemyWatching() || !agent || agent != s_Instance.m_GunnerAgent)
 			return;
 
 		s_Instance.m_iGunnerTurretDismounts++;
@@ -1453,7 +1471,7 @@ class SKMT_Runner
 	//! 分隊から兵士へ送られる依頼を控える (敵のいるケースの間だけ)。この Mod が届けなかった依頼も、ここを通る
 	static void NoteSquadMessage(string kind, AIAgent agent, string sendFrom)
 	{
-		if (!s_Instance || !s_Instance.IsGunnerEnemyCase() || !agent || !s_Instance.m_Group || agent.GetParentGroup() != s_Instance.m_Group)
+		if (!s_Instance || !s_Instance.IsGunnerEnemyWatching() || !agent || !s_Instance.m_Group || agent.GetParentGroup() != s_Instance.m_Group)
 			return;
 
 		string who = "other";
