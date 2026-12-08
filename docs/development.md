@@ -55,7 +55,7 @@ Git Bash で、リポジトリの直下から実行する。
 
 ```
 bash tools/test.sh compile          # コンパイルだけ。ウィンドウは開かない
-bash tools/test.sh run              # すべてのケースを流す。ゲームのウィンドウが開き、終わると閉じる
+bash tools/test.sh run              # 基本の組 (BASIC) を流す。ゲームのウィンドウが開き、終わると閉じる
 bash tools/test.sh run SETTINGS     # ケースを選ぶ。複数は + でつなぐ
 ```
 
@@ -137,7 +137,7 @@ SKMT_HEADER='{6B2E8D41A7C35FA0}Configs/SKMT/Header_VoiceOff.conf' SKM_SERVER_DIR
 ### テストの作り
 
 - テストは、`tests/scripts/Game/SKMT/` にある。起動パラメータ `-skmtSuite` があるときだけ動き、結果を `SKMT,` で始まる行でログに出す。ケースは、機能の組ごとのフォルダ (`Basic/`、`Stage/`、`Voice/`、`Vehicle/`、`Gunner/`) のクラスにあり、ケースの一覧は `SKMT_Cases.c` にある。本体の出来事をケースに伝える書き換えは、`Hooks/` にある
-- 流すケースは、ケースの名前、組の名前 (`BASIC`、`STAGE`、`VOICE`、`VEHICLE`、`GUNNER`)、`ALL` (すべてのケース) を、`+` でつないで指定する。`ALL` は1時間を超えるので、`tools/test.sh` の上限の分を大きくする。`ALL` と `GUNNER` には `GUNNER_ENEMY_REAR` が入るので、サーバーが止まると、残りのケースが流れない (下の「敵のいる銃手のケース」)。指定しないときは、`tools/test.sh` が `BASIC` を流す
+- 流すケースは、ケースの名前、組の名前 (`BASIC`、`STAGE`、`VOICE`、`VEHICLE`、`GUNNER`)、`ALL` (すべてのケース) を、`+` でつないで指定する。`ALL` は1時間を超えるので、`tools/test.sh` の上限の分を大きくする。`ALL` と `GUNNER` の最後は `GUNNER_ENEMY_REAR` で、このケースでサーバーが止まると (下の「敵のいる銃手のケース」)、`SKMT,END` の行が出ず、`tools/test.sh` は失敗にする。後ろに別の組やケースをつないだときは、それも流れない。指定しないときは、`BASIC` を流す
 - `tools/test.sh` は、ゲームのログからその行を拾って表示し、`tests/data/` に保存する (Git の管理からは外してある)
 - ミッションヘッダーを渡して試すときは、環境変数 `SKMT_HEADER` に、ヘッダーのリソースの名前を入れる
 

@@ -21,10 +21,11 @@ class SKMT_Runner
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! いま流しているケース。終わった後も、次のケースに移るまでは返す。本体の出来事を伝える書き換え (Hooks/) が使う
+	//! いま流しているケース。本体の出来事を伝える書き換え (Hooks/) が使う。終わったケースは返さない。
+	//! 次のケースに移るまでの間に届いた出来事を、終わったケースの記録に入れたり、本体の動きを変え続けたりしないため
 	static SKMT_Case GetCurrentCase()
 	{
-		if (!s_Instance)
+		if (!s_Instance || !s_Instance.m_Case || s_Instance.m_Case.IsEnded())
 			return null;
 
 		return s_Instance.m_Case;
@@ -59,8 +60,9 @@ class SKMT_Runner
 
 		string suite;
 		System.GetCLIParam("skmtSuite", suite);
+		// ALL は1時間を超えるので、指定を忘れたときは、短い組にする
 		if (suite.IsEmpty())
-			suite = SKMT_Cases.ALL;
+			suite = SKMT_Cases.BASIC;
 
 		array<string> tokens = {};
 		suite.Split("+", tokens, true);

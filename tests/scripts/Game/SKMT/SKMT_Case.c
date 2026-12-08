@@ -67,11 +67,15 @@ class SKMT_Case
 	//! ケースを失敗として終える。tools/test.sh が FAIL の行を見て、全体を失敗にする
 	protected void Fail(string reason)
 	{
-		if (m_bEnded)
-			return;
-
 		SKMT_Log.Line(string.Format("FAIL,%1,%2", m_sName, reason));
+		// 終わった後に届いた失敗も、行は出す。黙って捨てると、tools/test.sh が合格にする。Finish は、2度目を通さない
 		Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool IsEnded()
+	{
+		return m_bEnded;
 	}
 
 	//------------------------------------------------------------------------------------------------
