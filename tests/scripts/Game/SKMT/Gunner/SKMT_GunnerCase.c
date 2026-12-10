@@ -579,6 +579,11 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 			if (gunnerIn)
 				return "the gunner stayed although the squad moved off while the stage was low";
 
+			// 分隊が離れた後は、この Mod も、段階が低ければ銃手を降ろす (calm)。先に降ろすと、本体の依頼を届けたかを見られない。
+			// どちらも正しい動きなので、失敗にはしない
+			if (release != string.Empty)
+				SKMT_Log.Line("UNTESTED,GUNNER_WAIT_NEAR,the mod released the gunner (reason=" + release + "), so the squad's request was not exercised");
+
 			return string.Empty;
 		}
 

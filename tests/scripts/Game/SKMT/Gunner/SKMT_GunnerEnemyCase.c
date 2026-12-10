@@ -371,6 +371,17 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		if (m_iGunnerLeftInArc > 0)
 			return "the held gunner left the turret while the enemy was within the gun's arc";
 
+		// この Mod が自分で降ろした後の退出は、留め損ねとして数えていない。
+		// この Mod が降ろしたなら、留めていた。留めた記録は5秒おきにしか控えないので、留めてから降ろすまでが記録の合間に収まると、
+		// 留めた記録がないまま、ここに来る。そのため、留めた記録を見る前に見る。
+		// 前のケースは車両を燃やさないが、敵の射撃で燃えると降ろす。降ろす理由 unusable には、撃たれた車両が分隊の記録から外れた場合も入る。
+		// どちらも撃ち合いの結果に左右されるので、失敗にはしない
+		if (release != string.Empty)
+		{
+			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the mod released the gunner during the case (reason=" + release + ")");
+			return string.Empty;
+		}
+
 		// 留めた記録は、5秒おきの見張りでだけ控えるので、最初の記録の前に終わった回は、留めたかを見られていない
 		if (!m_bGunnerHeldSeen)
 		{
@@ -387,14 +398,6 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 			}
 
 			return "the mod did not hold the gunner";
-		}
-
-		// この Mod が自分で降ろした後の退出は、留め損ねとして数えていない。前のケースは車両を燃やさないので、降ろすことは想定していない。
-		// 降ろす理由 unusable には、撃たれた車両が分隊の記録から外れた場合も入り、撃ち合いの結果に左右されるので、失敗にはしない
-		if (release != string.Empty)
-		{
-			SKMT_Log.Line("UNTESTED,GUNNER_ENEMY_FRONT,the mod released the gunner during the case (reason=" + release + ")");
-			return string.Empty;
 		}
 
 		if (endedEarly != string.Empty)
