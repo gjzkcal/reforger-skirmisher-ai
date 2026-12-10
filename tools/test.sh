@@ -2,7 +2,7 @@
 # Mod とテストをコンパイルだけする (compile。Workbench)、ゲーム本体の診断版で自動テストを流す (run)、
 # または専用サーバーの診断版で自動テストを流す (server)。
 # 使い方: bash tools/test.sh compile
-#         bash tools/test.sh run [組: ALL か、ケース名を + でつないだもの] [上限の分]
+#         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER)、ALL を + でつないだもの。既定は BASIC。BASIC 以外の組は 10分では終わらないので、上限の分を付ける。目安は docs/development.md] [上限の分]
 #         bash tools/test.sh server [組] [上限の分]   専用サーバーの診断版で流す (SKM_SERVER_DIR が要る)
 # 環境変数:
 #   SKM_GAME_DIR   ゲーム本体のフォルダ (既定は Steam の標準の場所)
@@ -18,7 +18,7 @@
 #       (「-config cannot be used together with addons!」で止まる。2026-11-30)。ワールドを -server で直接開く。
 set -u
 MODE="${1:-compile}"
-SUITE="${2:-ALL}"
+SUITE="${2:-BASIC}"
 LIMIT_MIN="${3:-10}"
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"

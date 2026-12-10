@@ -1,0 +1,102 @@
+//! ケースの一覧。ケースを足すときは、ここの組 (Names) に名前を足し、Create でクラスを返す。
+//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER)、ALL を、+ でつないで書ける
+class SKMT_Cases
+{
+	static const string ALL = "ALL";
+	static const string BASIC = "BASIC";
+
+	//------------------------------------------------------------------------------------------------
+	//! 組の名前と ALL は、その中のケースに広げて cases に足す。それ以外は、ケースの名前として、そのまま足す
+	static void Expand(string token, notnull array<string> cases)
+	{
+		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER"};
+		if (token == ALL)
+		{
+			foreach (string group : groups)
+			{
+				AddGroup(group, cases);
+			}
+		}
+		else if (groups.Contains(token))
+		{
+			AddGroup(token, cases);
+		}
+		else
+		{
+			cases.Insert(token);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static void AddGroup(string group, notnull array<string> cases)
+	{
+		array<string> names = {};
+		Names(group, names);
+		// 組を、ここの一覧に足して、Names に足し忘れると、0件になる。FAIL の行がないと、tools/test.sh が合格にする
+		if (names.IsEmpty())
+			SKMT_Log.Line(string.Format("FAIL,%1,no cases in group", group));
+
+		cases.InsertAll(names);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 名前に合うケースを作る。知らない名前なら null
+	static SKMT_Case Create(string name)
+	{
+		if (name == "SETTINGS")
+			return new SKMT_SettingsCase();
+
+		if (name == "STATE")
+			return new SKMT_StateCase();
+
+		if (name == "MOVE")
+			return new SKMT_MoveCase();
+
+		if (InGroup("STAGE", name))
+			return new SKMT_StageCase();
+
+		if (InGroup("VOICE", name))
+			return new SKMT_VoiceCase();
+
+		if (InGroup("VEHICLE", name))
+			return new SKMT_VehicleCase();
+
+		if (InGroup("GUNNER", name))
+		{
+			if (name.StartsWith("GUNNER_ENEMY_"))
+				return new SKMT_GunnerEnemyCase();
+
+			return new SKMT_GunnerCase();
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool InGroup(string group, string name)
+	{
+		array<string> names = {};
+		Names(group, names);
+		return names.Contains(name);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// NOTE: 名前を || でつないで比べると、多いときに「Formula too complex」でコンパイルが通らない (enforce-script-pitfalls.md)。
+	// そのため、組ごとの配列に入れて Contains で見る
+	protected static void Names(string group, notnull array<string> names)
+	{
+		array<string> list = {};
+		if (group == "BASIC")
+			list = {"SETTINGS", "STATE", "MOVE"};
+		else if (group == "STAGE")
+			list = {"STAGE_GUNSHOT_FAR", "STAGE_GUNSHOT_NEAR", "STAGE_ENEMY_FOUND", "STAGE_SHOT_AT", "STAGE_FIRING", "STAGE_DECAY", "STAGE_DECAY_AT_FIGHT", "STAGE_KEEP", "STAGE_SHOUT", "STAGE_SHOUT_ENEMY", "STAGE_SHOUT_FAR", "STAGE_DESTINATION", "STAGE_DESTINATION_ARRIVED", "STAGE_DESTINATION_OTHER", "STAGE_DESTINATION_PATROL", "STAGE_DESTINATION_AGAIN", "STAGE_DESTINATION_CYCLE", "STAGE_DESTINATION_LATE"};
+		else if (group == "VOICE")
+			list = {"VOICE_CHECK", "VOICE_COUNT", "EXPOSE_FIRING", "EXPOSE_FIRING_FAR", "EXPOSE_FIRING_UNKNOWN", "EXPOSE_MOVE", "EXPOSE_RANGE", "EXPOSE_SHOT_AT", "EXPOSE_STAY"};
+		else if (group == "VEHICLE")
+			list = {"VEHICLE_UNARMED", "VEHICLE_ARMED", "VEHICLE_SMOKE", "VEHICLE_HEAVYSMOKE", "VEHICLE_IGNITING", "VEHICLE_UNARMED_UNSHOT", "VEHICLE_GETOUT", "VEHICLE_DRIVER_WOUNDED", "VEHICLE_IMMOBILE_UNSHOT", "VEHICLE_SHOT_EARLIER", "VEHICLE_ARMED_UNSHOT"};
+		else if (group == "GUNNER")
+			list = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
+
+		names.InsertAll(list);
+	}
+}
