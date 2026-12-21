@@ -178,6 +178,7 @@ class SKMT_StageCase : SKMT_Case
 				return;
 			}
 
+			m_bEnemySpawned = true;
 			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 			m_iStageLimitS = 20;
 		}
@@ -341,8 +342,9 @@ class SKMT_StageCase : SKMT_Case
 				m_bSharePrepared = false;
 		}
 
-		// 敵を出さないケースもここを通る。敵が要るケースは、出せなければ、その時点で失敗にしているので、敵がいるときだけ歩かせる
-		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup && m_sName != "STAGE_GUNSHOT_FAR" && m_sName != "STAGE_GUNSHOT_NEAR" && !IsShareCase())
+		// 敵を出さないケースもここを通る。敵が要るケースは、出せなければ、その時点で失敗にしているので、出したケースでだけ歩かせる。
+		// 出した敵が全員倒れて分隊が消えた回は、SendEnemyTo が ENEMYNOTSENT の行を残す
+		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_bEnemySpawned && m_sName != "STAGE_GUNSHOT_FAR" && m_sName != "STAGE_GUNSHOT_NEAR" && !IsShareCase())
 			SendEnemyTo(m_Group.GetCenterOfMass());
 
 		if (m_sName == "STAGE_KEEP" && m_iWatchedS <= STAGE_KEEP_UNTIL_S)

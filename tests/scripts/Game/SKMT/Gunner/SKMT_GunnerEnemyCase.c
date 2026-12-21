@@ -78,7 +78,7 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 
 		// 最初の記録 (5秒目) の前に銃座を出た回も見るため、出した時点の席と、出した位置の角度を、前の記録とする。
 		// 分隊が動き出すときの降車の依頼は、この間に届く
-		m_sGunnerPrevSeat = SeatOf(m_GunnerAgent);
+		m_sGunnerPrevSeat = SeatLabel(m_GunnerAgent);
 		m_fGunnerPrevExcess = m_fGunnerSiteExcess;
 		m_fGunnerPrevSampleMs = GetGame().GetWorld().GetWorldTime();
 		m_Queue.CallLater(WatchGunnerEnemy, CONTACT_STEP_S * 1000);
@@ -201,6 +201,7 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 			return;
 		}
 
+		NoteRelease(utility);
 		KeepAwake(m_Group);
 		// 敵の兵士は、分隊を出してから少し後に出そろうので、毎回かける
 		KeepAwake(m_EnemyGroup);
@@ -337,7 +338,8 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		if (utility)
 			release = utility.SKM_GetGunnerHold().GetLastReleaseReason();
 
-		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2,inArcInTurret=%3,targetChanges=%4", m_iGunnerLeftInArc, m_iGunnerTurretDismounts, m_iGunnerInArcInTurret, m_iGunnerTargetChanges));
+		NoteRelease(utility);
+		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2,inArcInTurret=%3,targetChanges=%4,releases=%5", m_iGunnerLeftInArc, m_iGunnerTurretDismounts, m_iGunnerInArcInTurret, m_iGunnerTargetChanges, JoinReleases()));
 		foreach (string key, int count : m_mGunnerMsgs)
 		{
 			SKMT_Log.Line(string.Format("GUNNERMSGS,%1,count=%2", key, count));
@@ -359,6 +361,12 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		if (!modOn || m_sName != "GUNNER_ENEMY_FRONT")
 			return string.Empty;
 
+		// calm は、段階が接敵間近より下がったときの理由で、このケースでは、敵をどこに出しても起きない。交戦から始めて、
+		// 保つ時間を縮めないので、見る 90 秒の間は、接敵間近より下がらない (交戦 60 秒、接敵間近 180 秒)。
+		// 終わりの値は、後の理由で上書きされるので、途中で出た理由をすべて見る
+		if (WasReleasedFor("calm"))
+			return "the mod released the gunner as calm although the stage could not have dropped below CONTACT_NEAR (reasons=" + JoinReleases() + ")";
+
 		// 銃が向かない位置に出た敵には、本体が銃手を降ろすので、留めたかも、銃座を出たかも、この回では誤りと言えない
 		if (!IsInArc(m_fGunnerSiteExcess))
 		{
@@ -373,11 +381,6 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		// この Mod が自分で降ろした後の退出は、留め損ねとして数えていない。
 		// この Mod が降ろしたなら、留めていた。留めた記録は5秒おきにしか控えないので、留めてから降ろすまでが記録の合間に収まると、
 		// 留めた記録がないまま、ここに来る。そのため、留めた記録を見る前に見る。
-		// calm は、段階が接敵間近より下がったときの理由で、このケースでは起きない。交戦から始めて、保つ時間を縮めないので、
-		// 見る 90 秒の間は、接敵間近より下がらない (交戦 60 秒、接敵間近 180 秒)
-		if (release == "calm")
-			return "the mod released the gunner as calm although the stage could not have dropped below CONTACT_NEAR";
-
 		// 前のケースは車両を燃やさないが、敵の射撃で燃えると降ろす。降ろす理由 unusable には、撃たれた車両が分隊の記録から外れた場合も入る。
 		// どちらも撃ち合いの結果に左右されるので、失敗にはしない
 		if (release != string.Empty)

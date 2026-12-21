@@ -24,6 +24,8 @@ class SKMT_Case
 	protected ref array<IEntity> m_aSpawned = {};
 	protected SCR_AIGroup m_Group;
 	protected SCR_AIGroup m_EnemyGroup;
+	// 敵の分隊を出したか。出した後に全員が倒れると m_EnemyGroup は null になるので、出したかどうかは、別に持つ
+	protected bool m_bEnemySpawned;
 	protected SCR_AIGroup m_ThirdGroup;
 	protected int m_iWatchedS;
 	protected ref array<int> m_aSavedHoldMs = {};
@@ -267,6 +269,7 @@ class SKMT_Case
 			return false;
 		}
 
+		m_bEnemySpawned = true;
 		if (holdFire)
 			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 
