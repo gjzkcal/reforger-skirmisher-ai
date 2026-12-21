@@ -166,7 +166,8 @@ class SKMT_VoiceCase : SKMT_Case
 		m_iWatchedS += CONTACT_STEP_S;
 		KeepAwake(m_EnemyGroup);
 		SKM_SquadState state = utility.SKM_GetState();
-		if (m_iWatchedS == ENEMY_MOVE_AT_S)
+		// 敵を出さないケースもここを通る。敵が要るケースは、出せなければ、その時点で失敗にしているので、敵がいるときだけ歩かせる
+		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_EnemyGroup)
 			SendEnemyTo(m_Group.GetCenterOfMass());
 
 		if (m_iWatchedS == CONTACT_STEP_S)

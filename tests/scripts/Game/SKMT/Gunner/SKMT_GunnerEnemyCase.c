@@ -37,8 +37,9 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 	protected bool m_bGunnerReleaseSent;
 	// 撃つ行動の記録がなかった回のうち、最後まで動ける銃手が銃座にいた回 (#34 の症状) と、途中で倒されたか、銃座を出た回を分ける
 	protected bool m_bGunnerOkInTurretLast;
-	// 終わりの行 (GUNNERENEMYEND) の後も、片付けまでは、ケースの名前が残り、本体からの通知が届く。
-	// 回数は終わりの行でまとめて出すので、その後の通知は、数えず、行にも出さない (出すと、回数と行の数が合わない)
+	// 回数は終わりの行 (GUNNERENEMYEND) でまとめて出すので、その後の通知は、数えず、行にも出さない (出すと、回数と行の数が合わない)。
+	// 終わったケースには、SKMT_Runner.GetCurrentCase が null を返すので、今の作りでは、Hooks/ からの通知は届かない。
+	// これは、Runner の作りが変わったときのための、念のための守り
 	protected bool m_bGunnerEnemyEnded;
 	protected int m_iGunnerTargetChanges;
 	protected int m_iGunnerOtherSeat;
@@ -193,7 +194,7 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 			return;
 		}
 
-		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		if (!utility)
 		{
 			Fail("no utility");
@@ -223,9 +224,7 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		else if (gunner)
 			life = "ok";
 
-		string seat = SeatOf(m_GunnerAgent);
-		if (seat == string.Empty)
-			seat = "out";
+		string seat = SeatLabel(m_GunnerAgent);
 
 		string action = "none";
 		bool firing;
@@ -374,6 +373,11 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		// この Mod が自分で降ろした後の退出は、留め損ねとして数えていない。
 		// この Mod が降ろしたなら、留めていた。留めた記録は5秒おきにしか控えないので、留めてから降ろすまでが記録の合間に収まると、
 		// 留めた記録がないまま、ここに来る。そのため、留めた記録を見る前に見る。
+		// calm は、段階が接敵間近より下がったときの理由で、このケースでは起きない。交戦から始めて、保つ時間を縮めないので、
+		// 見る 90 秒の間は、接敵間近より下がらない (交戦 60 秒、接敵間近 180 秒)
+		if (release == "calm")
+			return "the mod released the gunner as calm although the stage could not have dropped below CONTACT_NEAR";
+
 		// 前のケースは車両を燃やさないが、敵の射撃で燃えると降ろす。降ろす理由 unusable には、撃たれた車両が分隊の記録から外れた場合も入る。
 		// どちらも撃ち合いの結果に左右されるので、失敗にはしない
 		if (release != string.Empty)
@@ -625,9 +629,7 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		else if (m_aGunnerRiders.Contains(agent))
 			who = "rider";
 
-		string seat = SeatOf(agent);
-		if (seat == string.Empty)
-			seat = "out";
+		string seat = SeatLabel(agent);
 
 		// 留めた銃手を降ろしてよいのは、この Mod が自分で伝えた降車だけ。分隊の降車の依頼は、留め損ねを見る対象なので、除く理由にしない
 		if (kind == "DISMOUNT" && who == "gunner" && sendFrom == "SKM_VehicleGunnerHold")

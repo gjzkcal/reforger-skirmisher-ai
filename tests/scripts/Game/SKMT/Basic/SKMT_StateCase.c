@@ -24,7 +24,7 @@ class SKMT_StateCase : SKMT_Case
 			return;
 		}
 
-		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		if (!utility)
 		{
 			Fail("no utility component");
