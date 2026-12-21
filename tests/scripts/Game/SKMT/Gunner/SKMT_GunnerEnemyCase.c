@@ -638,6 +638,11 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		if (kind == "DISMOUNT" && who == "gunner" && sendFrom == "SKM_VehicleGunnerHold")
 			m_bGunnerReleaseSent = true;
 
+		// 伝えてから次の見張りまでに分隊が全滅すると、見張りでは理由を読めない。Mod は、理由を書いてから送る
+		// (SKM_VehicleGunnerHold.Dismount) ので、ここで読めば残る
+		if (kind == "DISMOUNT" && sendFrom == "SKM_VehicleGunnerHold")
+			NoteRelease(GetUtility(m_Group));
+
 		string key = string.Format("kind=%1,from=%2,to=%3,seat=%4", kind, sendFrom, who, seat);
 		int count;
 		m_mGunnerMsgs.Find(key, count);

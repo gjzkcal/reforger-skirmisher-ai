@@ -47,7 +47,8 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 	protected ref array<AIAgent> m_aGunnerRiders = {};
 	// この Mod が降車を伝えた理由の、出た順の一覧 (重ねない)。Mod は、送り直すたびに最後の理由を上書きする
 	// (SKM_VehicleGunnerHold.Dismount) ので、終わりの値だけでは、先に出た理由が隠れる。
-	// 送り直しは 10 秒以上空く (RESEND_MS) ので、5秒おきの見張りで読めば、どの理由も取りこぼさない
+	// 送り直しは 10 秒以上空く (RESEND_MS) ので、5秒おきの見張りで読めば、分隊が残っている間の理由は取りこぼさない。
+	// 敵のいるケースは、分隊が全滅しうるので、伝えたときにも読む (SKMT_GunnerEnemyCase.NoteSquadMessage)
 	protected ref array<string> m_aGunnerReleases = {};
 
 	//------------------------------------------------------------------------------------------------
