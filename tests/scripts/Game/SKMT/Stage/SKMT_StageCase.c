@@ -29,7 +29,6 @@ class SKMT_StageCase : SKMT_Case
 	static const int LATE_FIGHT_AT_S = 20;
 
 	protected int m_iStageLimitS;
-	protected bool m_bStageWentAboveWary;
 	protected ref array<string> m_aStageHistory = {};
 	protected ref array<float> m_aStageTimesMs = {};
 	protected bool m_bSharePrepared;
@@ -99,20 +98,14 @@ class SKMT_StageCase : SKMT_Case
 			}
 
 			// 本番の値 (1分〜10分) では、待てない。保つ時間を縮めて、1段ずつ下がることと、順番を見る
-			SaveHoldTimes();
-			SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
-			SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
-			SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
+			ShortenHoldTimes();
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 			m_iStageLimitS = 30;
 		}
 		else if (m_sName == "STAGE_KEEP")
 		{
 			// 同じ段階のきっかけが続く間は、下がらないことを見る。WatchStage が、STAGE_KEEP_UNTIL_S まで、5秒おきに、きっかけを与え続ける
-			SaveHoldTimes();
-			SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
-			SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
-			SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
+			ShortenHoldTimes();
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 			m_iStageLimitS = 35;
 		}
@@ -185,6 +178,7 @@ class SKMT_StageCase : SKMT_Case
 				return;
 			}
 
+			m_bEnemySpawned = true;
 			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 			m_iStageLimitS = 20;
 		}
@@ -248,11 +242,7 @@ class SKMT_StageCase : SKMT_Case
 				}
 
 				m_vShareTarget = m_vPatrolA;
-				SaveHoldTimes();
-				SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
-				SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
-				SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
-				m_iStageLimitS = 150;
+				ShortenHoldTimes();
 			}
 
 			// 巡回の経路に、戦闘の場所が入っている場合と、命令の後で、目的地で戦闘が始まる場合。上がるのは、警戒まで見る
@@ -264,10 +254,7 @@ class SKMT_StageCase : SKMT_Case
 				// 戦闘の場所へ向かう命令を取り消して、段階が平時まで下がった後で、同じ場所へ、命令し直す。
 				// 戦闘の場所の記録は、その間、更新されない。記録が古いままでも、新しい命令で、もう一度、警戒に上がることを見る。
 				// 待てる時間で下がるように、保つ時間を縮める
-				SaveHoldTimes();
-				SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
-				SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
-				SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
+				ShortenHoldTimes();
 				m_iStageLimitS = 70;
 			}
 		}
@@ -278,6 +265,17 @@ class SKMT_StageCase : SKMT_Case
 		}
 
 		m_Queue.CallLater(WatchStage, CONTACT_STEP_S * 1000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 本番の保つ時間 (1分〜10分) では、ケースの時間で下がるのを待てない。3つの段階をまとめて縮める。
+	//! 元の値は、ケースの終わりに SKMT_Case が戻す
+	protected void ShortenHoldTimes()
+	{
+		SaveHoldTimes();
+		SKM_AlertTuning.s_iEngagedHoldMs = STAGE_TEST_HOLD_MS;
+		SKM_AlertTuning.s_iContactNearHoldMs = STAGE_TEST_HOLD_MS;
+		SKM_AlertTuning.s_iWaryHoldMs = STAGE_TEST_HOLD_MS;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -344,15 +342,15 @@ class SKMT_StageCase : SKMT_Case
 				m_bSharePrepared = false;
 		}
 
-		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_sName != "STAGE_GUNSHOT_FAR" && m_sName != "STAGE_GUNSHOT_NEAR" && !IsShareCase())
+		// 敵を出さないケースもここを通る。敵が要るケースは、出せなければ、その時点で失敗にしているので、出したケースでだけ歩かせる。
+		// 出した敵が全員倒れて分隊が消えた回は、SendEnemyTo が ENEMYNOTSENT の行を残す
+		if (m_iWatchedS == ENEMY_MOVE_AT_S && m_bEnemySpawned && m_sName != "STAGE_GUNSHOT_FAR" && m_sName != "STAGE_GUNSHOT_NEAR" && !IsShareCase())
 			SendEnemyTo(m_Group.GetCenterOfMass());
 
 		if (m_sName == "STAGE_KEEP" && m_iWatchedS <= STAGE_KEEP_UNTIL_S)
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 
 		SKM_SquadState state = utility.SKM_GetState();
-		if (state.GetStage() > SKM_EAlertStage.WARY)
-			m_bStageWentAboveWary = true;
 
 		int enemies;
 		if (m_EnemyGroup)
@@ -519,8 +517,9 @@ class SKMT_StageCase : SKMT_Case
 			if (history[0] != "CALM>WARY:GUNSHOT_FAR")
 				return "the first change is not GUNSHOT_FAR";
 
-			// 遠くの銃声だけなら、警戒より上がらない。上がったなら、敵が見えたか、弾が届いていて、遠くの銃声を見たことにならない
-			if (m_bStageWentAboveWary || history.Count() != 1)
+			// 遠くの銃声だけなら、警戒より上がらない。上がったなら、敵が見えたか、弾が届いていて、遠くの銃声を見たことにならない。
+			// 段階は、変わるたびに記録に残る (SKM_SquadState.SetStage) ので、警戒より上がったら、記録は2件以上になる
+			if (history.Count() != 1)
 				return "the stage went above wary";
 
 			return string.Empty;

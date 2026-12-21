@@ -24,6 +24,8 @@ class SKMT_Case
 	protected ref array<IEntity> m_aSpawned = {};
 	protected SCR_AIGroup m_Group;
 	protected SCR_AIGroup m_EnemyGroup;
+	// 敵の分隊を出したか。出した後に全員が倒れると m_EnemyGroup は null になるので、出したかどうかは、別に持つ
+	protected bool m_bEnemySpawned;
 	protected SCR_AIGroup m_ThirdGroup;
 	protected int m_iWatchedS;
 	protected ref array<int> m_aSavedHoldMs = {};
@@ -152,7 +154,7 @@ class SKMT_Case
 	//------------------------------------------------------------------------------------------------
 	//! ケースで物を出す場所。起動パラメータ -skmtSite=x,z があればそこ、なければカメラの位置
 	// 専用サーバーは画面を描かないので、カメラの位置に頼れない。位置が取れなければ、陸の上の決まった場所を使う
-	// (専用サーバーでカメラの位置が何になるかは、確かめていない。原点になると見ている。原点は海の中)
+	// (専用サーバーでは、カメラの位置の水平の成分が原点になる。原点は海の中)
 	protected vector GetSite()
 	{
 		vector pos;
@@ -267,6 +269,7 @@ class SKMT_Case
 			return false;
 		}
 
+		m_bEnemySpawned = true;
 		if (holdFire)
 			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
 

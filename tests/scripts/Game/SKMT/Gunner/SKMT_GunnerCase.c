@@ -45,6 +45,55 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 	protected float m_fGunnerRidersMovedM;
 	protected AIAgent m_GunnerAgent;
 	protected ref array<AIAgent> m_aGunnerRiders = {};
+	// この Mod が降車を伝えた理由の、出た順の一覧 (重ねない)。Mod は、送り直すたびに最後の理由を上書きする
+	// (SKM_VehicleGunnerHold.Dismount) ので、終わりの値だけでは、先に出た理由が隠れる。
+	// 送り直しは 10 秒以上空く (RESEND_MS) ので、5秒おきの見張りで読めば、分隊が残っている間の理由は取りこぼさない。
+	// 敵のいるケースは、分隊が全滅しうるので、伝えたときにも読む (SKMT_GunnerEnemyCase.NoteSquadMessage)
+	protected ref array<string> m_aGunnerReleases = {};
+
+	//------------------------------------------------------------------------------------------------
+	protected void NoteRelease(SCR_AIGroupUtilityComponent utility)
+	{
+		if (!utility)
+			return;
+
+		string reason = utility.SKM_GetGunnerHold().GetLastReleaseReason();
+		if (reason != string.Empty && !m_aGunnerReleases.Contains(reason))
+			m_aGunnerReleases.Insert(reason);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool WasReleasedFor(string reason)
+	{
+		return m_aGunnerReleases.Contains(reason);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool WasReleasedOtherThan(string reason)
+	{
+		foreach (string seen : m_aGunnerReleases)
+		{
+			if (seen != reason)
+				return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected string JoinReleases()
+	{
+		string joined;
+		foreach (string seen : m_aGunnerReleases)
+		{
+			if (joined != string.Empty)
+				joined += "/";
+
+			joined += seen;
+		}
+
+		return joined;
+	}
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
@@ -121,7 +170,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		if (m_eGunnerFire != SCR_EBurningState.NONE && !SetHullFire(m_eGunnerFire))
 			return;
 
-		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		if (!utility)
 		{
 			Fail("no utility");
@@ -237,7 +286,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 			return;
 		}
 
-		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		if (!utility)
 		{
 			Fail("no utility");
@@ -245,6 +294,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		}
 
 		KeepAwake(m_Group);
+		NoteRelease(utility);
 		m_iWatchedS += CONTACT_STEP_S;
 		SKM_EAlertStage stage = utility.SKM_GetState().GetStage();
 		bool high = stage >= SKM_EAlertStage.CONTACT_NEAR;
@@ -315,13 +365,11 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		if (high && !gunnerIn && !m_bGunnerOrdered)
 			m_bGunnerLeftEarly = true;
 
+		string gunnerSeat = SeatLabel(m_GunnerAgent);
+		// 分隊長が銃手のときだけ、分隊長の席を出す。降りた後も turret と出すと、同じ行の gunnerSeat=out と食い違う
 		string leaderSeat = "none";
-		if (leader == gunner)
-			leaderSeat = "turret";
-
-		string gunnerSeat = SeatOf(m_GunnerAgent);
-		if (gunnerSeat == string.Empty)
-			gunnerSeat = "out";
+		if (leader && leader == gunner)
+			leaderSeat = gunnerSeat;
 
 		SKMT_Log.Line(string.Format("GUNNERWATCH,t=%1,stage=%2,in=%3,gunnerIn=%4,held=%5,ridersMoved=%6,toLeader=%7,leader=%8,seats=%9", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, stage), inVehicle, gunnerIn, held, Math.Round(ridersMoved), Math.Round(toLeader), leaderSeat, DescribeSeats()) + ",gunnerSeat=" + gunnerSeat);
 
@@ -366,7 +414,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		SCR_EBurningState fireEnd = GetHullFire();
 		m_bGunnerHeldEnd = held;
 		m_iGunnerRejoins = utility.SKM_GetGunnerHold().GetRejoinCount();
-		SKMT_Log.Line(string.Format("GUNNERMOD,release=%1,fireEnd=%2,waitedLow=%3,waitSquad=%4,heldEnd=%5,rejoins=%6,outFarLow=%7", release, typename.EnumToString(SCR_EBurningState, fireEnd), m_bGunnerWaitedLow, Math.Round(m_fGunnerWaitSquadM), m_bGunnerHeldEnd, m_iGunnerRejoins, m_bGunnerOutFarLow));
+		SKMT_Log.Line(string.Format("GUNNERMOD,release=%1,fireEnd=%2,waitedLow=%3,waitSquad=%4,heldEnd=%5,rejoins=%6,outFarLow=%7", release, typename.EnumToString(SCR_EBurningState, fireEnd), m_bGunnerWaitedLow, Math.Round(m_fGunnerWaitSquadM), m_bGunnerHeldEnd, m_iGunnerRejoins, m_bGunnerOutFarLow) + ",releases=" + JoinReleases());
 		string reason = JudgeGunner(modOn, high, gunnerIn, inVehicle, toLeader, release, fireEnd);
 		if (reason != string.Empty)
 		{
@@ -580,9 +628,16 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 				return "the gunner stayed although the squad moved off while the stage was low";
 
 			// 分隊が離れた後は、この Mod も、段階が低ければ銃手を降ろす (calm)。先に降ろすと、本体の依頼を届けたかを見られない。
-			// どちらも正しい動きなので、失敗にはしない
-			if (release != string.Empty)
-				SKMT_Log.Line("UNTESTED,GUNNER_WAIT_NEAR,the mod released the gunner (reason=" + release + "), so the squad's request was not exercised");
+			// どちらも正しい動きなので、calm は失敗にしない。もう1つの理由 unusable は、燃えかけた車両か、分隊の記録から外れた車両のとき。
+			// 本体は、降車を終えたときにも車両を分隊の記録から外す (SCR_AIGetOutActivity.OnActionCompleted) ので、コードを読んだだけでは、
+			// このケースで起きないとは言い切れない。車両の機能を有効にして流した少なくとも6回では、release は毎回空だった
+			// (2026-12-09〜21、1.9.0.37)。出たら、その経路を調べるために、失敗にして目立たせる。
+			// 終わりの値は、後の理由で上書きされるので、途中で出た理由をすべて見る
+			if (WasReleasedOtherThan("calm"))
+				return "the mod released the gunner for a reason other than calm (reasons=" + JoinReleases() + ")";
+
+			if (WasReleasedFor("calm"))
+				SKMT_Log.Line("UNTESTED,GUNNER_WAIT_NEAR,the mod released the gunner (reason=calm), so the squad's request was not exercised");
 
 			return string.Empty;
 		}

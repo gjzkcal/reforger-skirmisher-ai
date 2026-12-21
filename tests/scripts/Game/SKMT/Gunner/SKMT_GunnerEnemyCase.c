@@ -37,8 +37,9 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 	protected bool m_bGunnerReleaseSent;
 	// 撃つ行動の記録がなかった回のうち、最後まで動ける銃手が銃座にいた回 (#34 の症状) と、途中で倒されたか、銃座を出た回を分ける
 	protected bool m_bGunnerOkInTurretLast;
-	// 終わりの行 (GUNNERENEMYEND) の後も、片付けまでは、ケースの名前が残り、本体からの通知が届く。
-	// 回数は終わりの行でまとめて出すので、その後の通知は、数えず、行にも出さない (出すと、回数と行の数が合わない)
+	// 回数は終わりの行 (GUNNERENEMYEND) でまとめて出すので、その後の通知は、数えず、行にも出さない (出すと、回数と行の数が合わない)。
+	// 終わったケースには、SKMT_Runner.GetCurrentCase が null を返すので、今の作りでは、Hooks/ からの通知は届かない。
+	// これは、Runner の作りが変わったときのための、念のための守り
 	protected bool m_bGunnerEnemyEnded;
 	protected int m_iGunnerTargetChanges;
 	protected int m_iGunnerOtherSeat;
@@ -77,7 +78,7 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 
 		// 最初の記録 (5秒目) の前に銃座を出た回も見るため、出した時点の席と、出した位置の角度を、前の記録とする。
 		// 分隊が動き出すときの降車の依頼は、この間に届く
-		m_sGunnerPrevSeat = SeatOf(m_GunnerAgent);
+		m_sGunnerPrevSeat = SeatLabel(m_GunnerAgent);
 		m_fGunnerPrevExcess = m_fGunnerSiteExcess;
 		m_fGunnerPrevSampleMs = GetGame().GetWorld().GetWorldTime();
 		m_Queue.CallLater(WatchGunnerEnemy, CONTACT_STEP_S * 1000);
@@ -193,13 +194,14 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 			return;
 		}
 
-		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		if (!utility)
 		{
 			Fail("no utility");
 			return;
 		}
 
+		NoteRelease(utility);
 		KeepAwake(m_Group);
 		// 敵の兵士は、分隊を出してから少し後に出そろうので、毎回かける
 		KeepAwake(m_EnemyGroup);
@@ -223,9 +225,7 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		else if (gunner)
 			life = "ok";
 
-		string seat = SeatOf(m_GunnerAgent);
-		if (seat == string.Empty)
-			seat = "out";
+		string seat = SeatLabel(m_GunnerAgent);
 
 		string action = "none";
 		bool firing;
@@ -338,7 +338,8 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		if (utility)
 			release = utility.SKM_GetGunnerHold().GetLastReleaseReason();
 
-		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2,inArcInTurret=%3,targetChanges=%4", m_iGunnerLeftInArc, m_iGunnerTurretDismounts, m_iGunnerInArcInTurret, m_iGunnerTargetChanges));
+		NoteRelease(utility);
+		SKMT_Log.Line(string.Format("GUNNERENEMYEND,vehicleOn=%1,endedAt=%2,early=%3,knewEnemy=%4,heldSeen=%5,firingInTurret=%6,outHigh=%7,otherSeat=%8,release=%9", modOn, m_iWatchedS, endedEarly, m_bGunnerEnemyKnown, m_bGunnerHeldSeen, m_iGunnerFiringInTurret, m_iGunnerOutHigh, m_iGunnerOtherSeat, release) + string.Format(",leftInArc=%1,turretDismounts=%2,inArcInTurret=%3,targetChanges=%4,releases=%5", m_iGunnerLeftInArc, m_iGunnerTurretDismounts, m_iGunnerInArcInTurret, m_iGunnerTargetChanges, JoinReleases()));
 		foreach (string key, int count : m_mGunnerMsgs)
 		{
 			SKMT_Log.Line(string.Format("GUNNERMSGS,%1,count=%2", key, count));
@@ -359,6 +360,12 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 	{
 		if (!modOn || m_sName != "GUNNER_ENEMY_FRONT")
 			return string.Empty;
+
+		// calm は、段階が接敵間近より下がったときの理由で、このケースでは、敵をどこに出しても起きない。交戦から始めて、
+		// 保つ時間を縮めないので、見る 90 秒の間は、接敵間近より下がらない (交戦 60 秒、接敵間近 180 秒)。
+		// 終わりの値は、後の理由で上書きされるので、途中で出た理由をすべて見る
+		if (WasReleasedFor("calm"))
+			return "the mod released the gunner as calm although the stage could not have dropped below CONTACT_NEAR (reasons=" + JoinReleases() + ")";
 
 		// 銃が向かない位置に出た敵には、本体が銃手を降ろすので、留めたかも、銃座を出たかも、この回では誤りと言えない
 		if (!IsInArc(m_fGunnerSiteExcess))
@@ -625,13 +632,16 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 		else if (m_aGunnerRiders.Contains(agent))
 			who = "rider";
 
-		string seat = SeatOf(agent);
-		if (seat == string.Empty)
-			seat = "out";
+		string seat = SeatLabel(agent);
 
 		// 留めた銃手を降ろしてよいのは、この Mod が自分で伝えた降車だけ。分隊の降車の依頼は、留め損ねを見る対象なので、除く理由にしない
 		if (kind == "DISMOUNT" && who == "gunner" && sendFrom == "SKM_VehicleGunnerHold")
 			m_bGunnerReleaseSent = true;
+
+		// 伝えてから次の見張りまでに分隊が全滅すると、見張りでは理由を読めない。Mod は、理由を書いてから送る
+		// (SKM_VehicleGunnerHold.Dismount) ので、ここで読めば残る
+		if (kind == "DISMOUNT" && sendFrom == "SKM_VehicleGunnerHold")
+			NoteRelease(GetUtility(m_Group));
 
 		string key = string.Format("kind=%1,from=%2,to=%3,seat=%4", kind, sendFrom, who, seat);
 		int count;

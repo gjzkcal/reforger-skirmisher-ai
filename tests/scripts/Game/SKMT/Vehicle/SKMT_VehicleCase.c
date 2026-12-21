@@ -189,9 +189,18 @@ class SKMT_VehicleCase : SKMT_Case
 		}
 
 		// 出した直後に指定する。後から指定すると、近くに出したときに、指定の前に撃ち始める
-		SCR_AIGroupUtilityComponent enemyUtility = SCR_AIGroupUtilityComponent.Cast(m_EnemyGroup.FindComponent(SCR_AIGroupUtilityComponent));
-		if (m_bEnemyHoldsFire && enemyUtility)
+		if (m_bEnemyHoldsFire)
+		{
+			// 指定できないまま続けると、撃たせない前提の判定が、撃たれた回を見ることになる
+			SCR_AIGroupUtilityComponent enemyUtility = GetUtility(m_EnemyGroup);
+			if (!enemyUtility)
+			{
+				Fail("no enemy utility to hold fire");
+				return;
+			}
+
 			enemyUtility.SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+		}
 
 		m_Queue.CallLater(WatchContact, CONTACT_STEP_S * 1000);
 	}
@@ -227,6 +236,17 @@ class SKMT_VehicleCase : SKMT_Case
 			return "turret";
 
 		return "cargo";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ログに出す席の名前。車外を "out" と書き、それを数える所 (銃座にいなかった記録の数) もあるので、書き方をここで1つにそろえる
+	protected string SeatLabel(AIAgent agent)
+	{
+		string seat = SeatOf(agent);
+		if (seat == string.Empty)
+			return "out";
+
+		return seat;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -310,10 +330,7 @@ class SKMT_VehicleCase : SKMT_Case
 		if (inVehicle < m_iMinInVehicle)
 			m_iMinInVehicle = inVehicle;
 
-		SCR_EBurningState state;
-		SCR_FlammableHitZone hull = SCR_FlammableHitZone.Cast(SCR_DamageManagerComponent.GetDamageManager(m_Vehicle).GetDefaultHitZone());
-		if (hull)
-			state = hull.GetFireState();
+		SCR_EBurningState state = GetHullFire();
 
 		float moved = vector.DistanceXZ(m_vVehicleStart, m_Vehicle.GetOrigin());
 		SKMT_Log.Line(string.Format("VEHICLEFIREWATCH,t=%1,in=%2,agents=%3,fire=%4,vehicleMoved=%5", m_iWatchedS, inVehicle, m_Group.GetAgentsCount(), state, Math.Round(moved)));
@@ -438,10 +455,7 @@ class SKMT_VehicleCase : SKMT_Case
 	//! 分隊が、敵のまとまりを1つでも知っているか。降車が起きないときに、交戦が始まっていないだけかを見分ける
 	protected bool KnowsEnemy(SCR_AIGroup group)
 	{
-		if (!group)
-			return false;
-
-		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupUtilityComponent utility = GetUtility(group);
 		return utility && utility.m_Perception && utility.m_Perception.m_MostDangerousCluster;
 	}
 
@@ -473,7 +487,7 @@ class SKMT_VehicleCase : SKMT_Case
 	//! この Mod が、今の車両の乗組員を留めると判断するかを、期待と比べる。合わなければ、ケースを失敗で終えて false を返す
 	protected bool CheckHoldDecision()
 	{
-		SCR_AIGroupUtilityComponent utility = SCR_AIGroupUtilityComponent.Cast(m_Group.FindComponent(SCR_AIGroupUtilityComponent));
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
 		SCR_AIGroupVehicle groupVehicle;
 		if (utility && utility.m_VehicleMgr)
 			groupVehicle = utility.m_VehicleMgr.FindVehicle(m_Vehicle);
