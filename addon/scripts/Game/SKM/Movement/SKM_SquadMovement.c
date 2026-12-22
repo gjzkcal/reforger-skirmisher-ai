@@ -145,11 +145,17 @@ class SKM_SquadMovement
 			return;
 
 		if (controller.IsWeaponRaised() != raise)
-			controller.SetWeaponRaised(raise);
+			SetWeaponRaised(soldier, controller, raise);
 
 		// 下ろすときは、印を残す。頼んだとおりに下りたことを、次の見直しで見てから、消す
 		if (raise)
 			soldier.m_SKM_bRaisedWeapon = true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void SetWeaponRaised(notnull SCR_ChimeraAIAgent soldier, notnull CharacterControllerComponent controller, bool raise)
+	{
+		controller.SetWeaponRaised(raise);
 	}
 
 	//------------------------------------------------------------------------------------------------

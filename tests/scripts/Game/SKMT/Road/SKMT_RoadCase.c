@@ -34,7 +34,7 @@ class SKMT_RoadCase : SKMT_Case
 	static const int CALMED_WAIT_MS = 14000;
 	static const int SETTLE_WAIT_MS = 8000;
 	static const int LOWER_WATCH_MS = 500;
-	// まっすぐな道路の先を選ぶときの、道のりの短さと、道路の上を通る割合
+	// まっすぐな道路の先を選ぶときの、直線の距離の下限と、道路の上を通る割合
 	static const float STRAIGHT_MIN_M = 100;
 	static const float ON_ROAD_SHARE_MIN = 0.9;
 	static const float CALM_ROAD_MIN = 0.5;
@@ -66,6 +66,7 @@ class SKMT_RoadCase : SKMT_Case
 	// 平時に戻す直前に構えさせて、まだ下りたのを見ていない兵士
 	protected ref array<SCR_ChimeraAIAgent> m_aToLower = {};
 	protected int m_iRaisedAtCalm;
+	protected ref array<SCR_ChimeraAIAgent> m_aLoweredByMod = {};
 	protected ref map<AIAgent, ref SKMT_RoadTally> m_mTallies = new map<AIAgent, ref SKMT_RoadTally>();
 	protected ref map<AIAgent, ref SKMT_RoadTally> m_mBeforeTallies = new map<AIAgent, ref SKMT_RoadTally>();
 	protected float m_fSpreadSumM;
@@ -258,6 +259,14 @@ class SKMT_RoadCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! フックが、この Mod が兵士の武器を下ろしたときに呼ぶ
+	void OnLoweredByMod(notnull SCR_ChimeraAIAgent soldier)
+	{
+		if (!m_aLoweredByMod.Contains(soldier))
+			m_aLoweredByMod.Insert(soldier);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 着いた兵士の武器は、本体の待機の動作が下ろしていることがある。この Mod が下ろすのを見るために、構えた状態から始める
 	protected void RaiseMarkedSoldiers()
 	{
@@ -288,11 +297,18 @@ class SKMT_RoadCase : SKMT_Case
 
 		for (int i = m_aToLower.Count() - 1; i >= 0; i--)
 		{
+			SCR_ChimeraAIAgent soldier = m_aToLower[i];
 			ChimeraCharacter body;
-			if (m_aToLower[i])
-				body = ChimeraCharacter.Cast(m_aToLower[i].GetControlledEntity());
+			if (soldier)
+				body = ChimeraCharacter.Cast(soldier.GetControlledEntity());
 
-			if (body && !body.GetCharacterController().IsWeaponRaised())
+			if (!body || body.GetCharacterController().IsWeaponRaised())
+				continue;
+
+			// この Mod が見直す前に、本体の待機の動作が下ろした兵士は、もう一度構えさせる
+			if (!m_aLoweredByMod.Contains(soldier) && soldier.m_SKM_bRaisedWeapon)
+				body.GetCharacterController().SetWeaponRaised(true);
+			else
 				m_aToLower.Remove(i);
 		}
 	}
@@ -324,7 +340,7 @@ class SKMT_RoadCase : SKMT_Case
 		if (formationComponent && formationComponent.GetFormation())
 			squadFormation = formationComponent.GetFormation().GetName();
 
-		SKMT_Log.Line(string.Format("ROADSETTLED,wasWary=%1,onArrival=%2,formation=%3,squadFormation=%4,wary=%5,moving=%6", m_bWasWary, m_sFormationOnArrival, formation, squadFormation, IsWary(utility), moving) + string.Format(",raisedOnArrival=%1,raisedByMod=%2,avoiding=%3,raisedAtCalm=%4,neverLowered=%5,enabled=%6", m_iRaisedByModOnArrival, raisedByMod, avoiding, m_iRaisedAtCalm, m_aToLower.Count(), enabled));
+		SKMT_Log.Line(string.Format("ROADSETTLED,wasWary=%1,onArrival=%2,formation=%3,squadFormation=%4,wary=%5,moving=%6", m_bWasWary, m_sFormationOnArrival, formation, squadFormation, IsWary(utility), moving) + string.Format(",raisedOnArrival=%1,raisedByMod=%2,avoiding=%3,raisedAtCalm=%4,neverLowered=%5,enabled=%6,loweredByMod=%7", m_iRaisedByModOnArrival, raisedByMod, avoiding, m_iRaisedAtCalm, m_aToLower.Count(), enabled, m_aLoweredByMod.Count()));
 		if (!m_bWasWary || IsWary(utility))
 			Fail("unexpected stage");
 		else if (moving)
@@ -339,6 +355,9 @@ class SKMT_RoadCase : SKMT_Case
 			Fail("no weapon to lower when calming down");
 		else if (!m_aToLower.IsEmpty() || raisedByMod > 0)
 			Fail("a weapon raised by the mod was not lowered");
+		// 本体が全員の武器を下ろした回は、この Mod が壊れていても、上の判定を通る
+		else if (enabled && m_aLoweredByMod.IsEmpty())
+			Fail("the mod never lowered a weapon");
 		else if (avoiding > 0)
 			Fail("a soldier still avoids roads");
 		else
@@ -677,7 +696,7 @@ class SKMT_RoadCase : SKMT_Case
 
 	//------------------------------------------------------------------------------------------------
 	//! 出発点と同じ道路の上で、まっすぐ結ぶと、半分以上が道路から外れる点のうち、道路に沿う遠回りが、最も小さい点を、目的地に選ぶ。
-	//! まっすぐな道路の先を選ぶと、道路を避けても、避けなくても、道筋がほとんど変わらない。
+	//! まっすぐな道路の先を選ぶと、分隊長は道路の脇に出るが、分隊全体の割合は、避けても避けなくても変わらない (JudgeStraight)。
 	//! 遠回りの大きい点を選ぶと、本体の動きでも、道路を外れて近道をする (2026-12-22)
 	protected bool PickDestination()
 	{
