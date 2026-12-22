@@ -1,5 +1,5 @@
 //! ケースの一覧。ケースを足すときは、ここの組 (Names) に名前を足し、Create でクラスを返す。
-//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER)、ALL を、+ でつないで書ける
+//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD)、ALL を、+ でつないで書ける
 class SKMT_Cases
 {
 	static const string ALL = "ALL";
@@ -9,7 +9,7 @@ class SKMT_Cases
 	//! 組の名前と ALL は、その中のケースに広げて cases に足す。それ以外は、ケースの名前として、そのまま足す
 	static void Expand(string token, notnull array<string> cases)
 	{
-		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER"};
+		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD"};
 		if (token == ALL)
 		{
 			foreach (string group : groups)
@@ -61,6 +61,12 @@ class SKMT_Cases
 		if (InGroup("VEHICLE", name))
 			return new SKMT_VehicleCase();
 
+		if (name == "ROAD_TRANSFER")
+			return new SKMT_RoadTransferCase();
+
+		if (InGroup("ROAD", name))
+			return new SKMT_RoadCase();
+
 		if (InGroup("GUNNER", name))
 		{
 			if (name.StartsWith("GUNNER_ENEMY_"))
@@ -94,6 +100,8 @@ class SKMT_Cases
 			list = {"VOICE_CHECK", "VOICE_COUNT", "EXPOSE_FIRING", "EXPOSE_FIRING_FAR", "EXPOSE_FIRING_UNKNOWN", "EXPOSE_MOVE", "EXPOSE_RANGE", "EXPOSE_SHOT_AT", "EXPOSE_STAY"};
 		else if (group == "VEHICLE")
 			list = {"VEHICLE_UNARMED", "VEHICLE_ARMED", "VEHICLE_SMOKE", "VEHICLE_HEAVYSMOKE", "VEHICLE_IGNITING", "VEHICLE_UNARMED_UNSHOT", "VEHICLE_GETOUT", "VEHICLE_DRIVER_WOUNDED", "VEHICLE_IMMOBILE_UNSHOT", "VEHICLE_SHOT_EARLIER", "VEHICLE_ARMED_UNSHOT"};
+		else if (group == "ROAD")
+			list = {"ROAD_CALM", "ROAD_WARY", "ROAD_RISE", "ROAD_FALL", "ROAD_CALMED", "ROAD_SETTLED", "ROAD_TRANSFER"};
 		else if (group == "GUNNER")
 			list = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
 
