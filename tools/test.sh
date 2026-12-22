@@ -41,15 +41,19 @@ if [ "$MODE" = "parallel" ]; then
   SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE}"
   LIMIT_MIN="${3:-45}"
   IFS=',' read -r -a PARTS <<< "$SPEC"
+  for part in "${PARTS[@]}"; do
+    # 空の組は、子の既定 (BASIC) に化けて、指定していない組が流れる
+    [ -n "$part" ] || { echo "空の組がある: $SPEC"; exit 1; }
+  done
   CHILDREN=()
+  # 子の test.sh は、止められると、自分が起動したサーバーだけを止めてから終わる。起動の途中で止めても残さないよう、起動の前に置く
+  trap 'kill "${CHILDREN[@]}" 2> /dev/null; wait; exit 130' INT TERM
   for i in "${!PARTS[@]}"; do
     mkdir -p "$REPO/tests/profile/p$i"
     SKMT_INSTANCE=$i bash "$0" server "${PARTS[$i]}" "$LIMIT_MIN" > "$REPO/tests/profile/p$i/test.out" 2>&1 &
     CHILDREN+=($!)
     echo "起動: $i ${PARTS[$i]} ($(date +%T))"
   done
-  # 子の test.sh は、止められると、自分が起動したサーバーだけを止めてから終わる
-  trap 'kill "${CHILDREN[@]}" 2> /dev/null; wait; exit 130' INT TERM
 
   STATUS=0
   CODES=()
@@ -59,16 +63,21 @@ if [ "$MODE" = "parallel" ]; then
     [ "${CODES[$i]}" -eq 0 ] || STATUS=1
   done
   echo "終了: $(date +%T)"
-  # 組ごとの行は多いので、ここでは件数と、見るべき行だけを出す。すべての行は、組ごとの記録 (tests/data) にある
+  # 組ごとの行は多いので、ここでは件数と、見るべき行だけを出す。すべての行は、組ごとの記録 (tests/data) にある。
+  # 子の出力 (test.out) は次の実行で上書きされるので、まとめも tests/data に残す
+  mkdir -p "$REPO/tests/data"
+  SUMMARY="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-parallel.log"
   for i in "${!PARTS[@]}"; do
     OUTFILE="$REPO/tests/profile/p$i/test.out"
     RECORD=$(sed -n 's/^記録: //p' "$OUTFILE")
     ERRORS="-"
-    [ -f "$RECORD" ] && ERRORS=$(grep -c "SCRIPT    (E)" "$RECORD")
+    # 本体がゲームを閉じるときに出す行は、数えない。サーバーを止める時機しだいで、記録に入ったり入らなかったりする
+    [ -f "$RECORD" ] && ERRORS=$(grep "SCRIPT    (E)" "$RECORD" | grep -vc "SCR_BaseResupplySupportStationComponent' needs a entity catalog manager")
     echo "== $i ${PARTS[$i]}: 終了コード ${CODES[$i]}、終わったケース $(grep -c "^SKMT,FINISH" "$OUTFILE")、スクリプトのエラー $ERRORS 行"
     grep "^SKMT,\(FAIL\|UNTESTED\)" "$OUTFILE"
     grep -v "^SKMT\?," "$OUTFILE"
-  done
+  done | tee "$SUMMARY"
+  echo "まとめ: $SUMMARY"
   exit "$STATUS"
 fi
 
