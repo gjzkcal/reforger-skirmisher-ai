@@ -49,11 +49,20 @@ if [ "$MODE" = "parallel" ]; then
     # 空の組は、子の既定 (BASIC) に化けて、指定していない組が流れる
     [ -n "$part" ] || { echo "空の組がある: $SPEC"; exit 1; }
   done
+  if [ -z "${2:-}" ]; then
+    # 組を足したときに、既定の分け方に足し忘れると、その組を流さないまま成功になる
+    ALL_GROUPS=$(grep -o 'group == "[A-Z_]*"' "$REPO/tests/scripts/Game/SKMT/SKMT_Cases.c" | cut -d'"' -f2)
+    [ -n "$ALL_GROUPS" ] || { echo "SKMT_Cases.c から、組の一覧を読めない"; exit 1; }
+    for group in $ALL_GROUPS; do
+      [[ "+${SPEC//,/+}+" == *"+$group+"* ]] || { echo "既定の分け方に、$group の組が入っていない: $SPEC"; exit 1; }
+    done
+  fi
   # 番号ごとのポートとフォルダは、どの parallel でも同じなので、重ねて流すと、後のものは起動できず、先のもののまとめも壊れる
   mkdir -p "$REPO/tests/profile"
   LOCK="$REPO/tests/profile/parallel.lock"
-  if ! mkdir "$LOCK" 2> /dev/null && kill -0 "$(cat "$LOCK/pid" 2> /dev/null)" 2> /dev/null; then
-    echo "ほかの parallel が動いている (PID $(cat "$LOCK/pid"))。動いていないのに出るときは、$LOCK を消す"
+  # 残ったロックを、自動では引き継がない。親だけが強制終了されると、サーバーが動いたまま残りうるのに、親の PID では分からないため
+  if ! mkdir "$LOCK" 2> /dev/null; then
+    echo "ほかの parallel が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、test.sh と ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
     exit 1
   fi
   echo $$ > "$LOCK/pid"
@@ -91,7 +100,12 @@ if [ "$MODE" = "parallel" ]; then
     grep "^SKMT,\(FAIL\|UNTESTED\)" "$OUTFILE"
     grep -v "^SKMT\?," "$OUTFILE"
   done | tee "$SUMMARY"
-  echo "まとめ: $SUMMARY"
+  if [ "${PIPESTATUS[1]}" -eq 0 ]; then
+    echo "まとめ: $SUMMARY"
+  else
+    echo "まとめを書けない: $SUMMARY"
+    STATUS=1
+  fi
   exit "$STATUS"
 fi
 
@@ -146,7 +160,8 @@ stop() {
   local winpid
   winpid=$(cat "/proc/$PID/winpid" 2> /dev/null)
   if [ -n "$winpid" ]; then
-    taskkill //F //PID "$winpid" > /dev/null 2>&1
+    # 終わるまで待つ。待たないと、ポートとフォルダが空く前に、次の起動ができてしまう
+    taskkill //F //PID "$winpid" > /dev/null 2>&1 && wait "$PID" 2> /dev/null
   else
     kill "$PID" 2> /dev/null
   fi
