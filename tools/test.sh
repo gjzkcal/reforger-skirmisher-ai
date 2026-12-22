@@ -51,8 +51,10 @@ if [ "$MODE" = "parallel" ]; then
   done
   if [ -z "${2:-}" ]; then
     # 組を足したときに、既定の分け方に足し忘れると、その組を流さないまま成功になる
-    ALL_GROUPS=$(grep -o 'group == "[A-Z_]*"' "$REPO/tests/scripts/Game/SKMT/SKMT_Cases.c" | cut -d'"' -f2)
-    [ -n "$ALL_GROUPS" ] || { echo "SKMT_Cases.c から、組の一覧を読めない"; exit 1; }
+    CASES="$REPO/tests/scripts/Game/SKMT/SKMT_Cases.c"
+    ALL_GROUPS=$(grep -o 'group == "[^"]*"' "$CASES" | cut -d'"' -f2)
+    # 定数で比べる組は、上の形に合わない。数を比べないと、その組だけが黙って抜ける
+    [ -n "$ALL_GROUPS" ] && [ "$(grep -c 'group == ' "$CASES")" -eq "$(wc -w <<< "$ALL_GROUPS")" ] || { echo "SKMT_Cases.c から、組の一覧を読めない"; exit 1; }
     for group in $ALL_GROUPS; do
       [[ "+${SPEC//,/+}+" == *"+$group+"* ]] || { echo "既定の分け方に、$group の組が入っていない: $SPEC"; exit 1; }
     done
@@ -66,11 +68,12 @@ if [ "$MODE" = "parallel" ]; then
     exit 1
   fi
   echo $$ > "$LOCK/pid"
-  trap 'rm -rf "$LOCK"' EXIT
-  CHILDREN=()
   # 子の test.sh は、止められると、自分が起動したサーバーだけを止めてから終わる。起動の途中で止めても残さないよう、起動の前に置く。
-  # CHILDREN に足す前の子も止めるため、jobs で選ぶ
-  trap 'kill $(jobs -p) 2> /dev/null; wait; exit 130' INT TERM HUP
+  # CHILDREN に足す前の子も止めるため、jobs で選ぶ。EXIT に置くのは、出力の相手が先に閉じて終わるときも、子より先にロックを消さないため
+  trap 'kill $(jobs -pr) 2> /dev/null; wait; rm -rf "$LOCK"' EXIT
+  # 子を待つ間に、もう一度止められると、待たずにロックを消してしまうので、2回目からは受けない
+  trap 'trap "" INT TERM HUP; exit 130' INT TERM HUP
+  CHILDREN=()
   for i in "${!PARTS[@]}"; do
     mkdir -p "$REPO/tests/profile/p$i"
     SKMT_INSTANCE=$i bash "$0" server "${PARTS[$i]}" "$LIMIT_MIN" > "$REPO/tests/profile/p$i/test.out" 2>&1 &
