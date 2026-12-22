@@ -5,11 +5,12 @@
 #         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER)、ALL を + でつないだもの。既定は BASIC。STAGE、VEHICLE、GUNNER、ALL は 10分では終わらないので、上限の分を付ける。目安は docs/development.md] [上限の分]
 #         bash tools/test.sh server [組] [上限の分]   専用サーバーの診断版で流す (SKM_SERVER_DIR が要る)
 #         bash tools/test.sh parallel [組を , で区切ったもの] [上限の分]   組ごとに専用サーバーを1台ずつ同時に起動して流す。
-#             既定は、ALL を3つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE と、45分
+#             既定は、ALL を3つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE と、45分。45分は、この分け方に合わせた値なので、
+#             ALL のように長い組を渡すときは、上限の分を付ける
 # 環境変数:
 #   SKM_GAME_DIR   ゲーム本体のフォルダ (既定は Steam の標準の場所)
 #   SKM_TOOLS_DIR  Arma Reforger Tools のフォルダ (compile だけで使う)
-#   SKM_SERVER_DIR 専用サーバー (Arma Reforger Server) のフォルダ (server だけで使う)
+#   SKM_SERVER_DIR 専用サーバー (Arma Reforger Server) のフォルダ (server と parallel で使う)
 #   SKMT_HEADER    -MissionHeader に渡すミッションヘッダー (設定の読み込みのテスト用)
 #   SKMT_EXPECT    結果に含まれているはずの文字列。なければ失敗にする
 #   SKMT_CONTACT   車両のケースと、敵のいる銃手のケースで、敵を出す距離 (m)。なければ、テストが持つ既定の距離
@@ -23,6 +24,9 @@ set -u
 MODE="${1:-compile}"
 SUITE="${2:-BASIC}"
 LIMIT_MIN="${3:-10}"
+# 数でない上限は、ゲームを起動した後の計算で、止める処理を通らずに終わらせ、起動したプロセスを残す
+[[ "$LIMIT_MIN" =~ ^[1-9][0-9]*$ ]] || { echo "上限の分は、1 以上の整数で指定する: $LIMIT_MIN"; exit 1; }
+[ $# -le 3 ] || { echo "引数が多い。parallel の組は , で、組の中のケースは + でつなぐ: $*"; exit 1; }
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_WIN="$(cygpath -w "$REPO")"
@@ -45,9 +49,19 @@ if [ "$MODE" = "parallel" ]; then
     # 空の組は、子の既定 (BASIC) に化けて、指定していない組が流れる
     [ -n "$part" ] || { echo "空の組がある: $SPEC"; exit 1; }
   done
+  # 番号ごとのポートとフォルダは、どの parallel でも同じなので、重ねて流すと、後のものは起動できず、先のもののまとめも壊れる
+  mkdir -p "$REPO/tests/profile"
+  LOCK="$REPO/tests/profile/parallel.lock"
+  if ! mkdir "$LOCK" 2> /dev/null && kill -0 "$(cat "$LOCK/pid" 2> /dev/null)" 2> /dev/null; then
+    echo "ほかの parallel が動いている (PID $(cat "$LOCK/pid"))。動いていないのに出るときは、$LOCK を消す"
+    exit 1
+  fi
+  echo $$ > "$LOCK/pid"
+  trap 'rm -rf "$LOCK"' EXIT
   CHILDREN=()
-  # 子の test.sh は、止められると、自分が起動したサーバーだけを止めてから終わる。起動の途中で止めても残さないよう、起動の前に置く
-  trap 'kill "${CHILDREN[@]}" 2> /dev/null; wait; exit 130' INT TERM
+  # 子の test.sh は、止められると、自分が起動したサーバーだけを止めてから終わる。起動の途中で止めても残さないよう、起動の前に置く。
+  # CHILDREN に足す前の子も止めるため、jobs で選ぶ
+  trap 'kill $(jobs -p) 2> /dev/null; wait; exit 130' INT TERM HUP
   for i in "${!PARTS[@]}"; do
     mkdir -p "$REPO/tests/profile/p$i"
     SKMT_INSTANCE=$i bash "$0" server "${PARTS[$i]}" "$LIMIT_MIN" > "$REPO/tests/profile/p$i/test.out" 2>&1 &
@@ -112,6 +126,9 @@ HEADER=()
 [ -n "${SKMT_HEADER:-}" ] && HEADER=(-MissionHeader "$SKMT_HEADER")
 [ -n "${SKMT_SITE:-}" ] && HEADER+=("-skmtSite=$SKMT_SITE")
 [ -n "${SKMT_CONTACT:-}" ] && HEADER+=("-skmtContact=$SKMT_CONTACT")
+# 起動してから PID を控えるまでに止められると、止める相手が分からない。その間は、止められたことだけを控える
+STOPPED=""
+trap 'STOPPED=1' INT TERM HUP
 if [ "$MODE" = "compile" ]; then
   "$EXE" -addonsDir "$ADDONS" -gproj "$GPROJ" -wbModule=ScriptEditor -exitAfterInit > /dev/null 2>&1 &
 elif [ "$MODE" = "server" ]; then
@@ -135,7 +152,8 @@ stop() {
   fi
 }
 # 途中でやめた (Ctrl+C など) ときに、起動したプロセスを残さない。残ると、次の起動とぶつかる
-trap 'stop; exit 130' INT TERM
+trap 'stop; exit 130' INT TERM HUP
+[ -n "$STOPPED" ] && { stop; exit 130; }
 
 # 新しいログができて、ゲームのスクリプトが読まれる (またはコンパイルに失敗する) まで待つ
 LOG=""
@@ -180,21 +198,29 @@ if [ "$MODE" = "compile" ]; then
   exit 0
 fi
 
+REASON="上限の $LIMIT_MIN 分に達した"
 for ((i = 0; i < LIMIT_MIN * 6; i++)); do
   grep -q "SKMT,END" "$LOG" && break
-  kill -0 "$PID" 2> /dev/null || break
+  kill -0 "$PID" 2> /dev/null || { REASON="途中で終了した"; break; }
   sleep 10
 done
 sleep 5
 stop
 
 mkdir -p "$REPO/tests/data"
-# 同時に起動したサーバーは、同じ組を同じ秒に終えうるので、番号を付けて分ける
-OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-$SUITE${SKMT_INSTANCE:+-p$SKMT_INSTANCE}.log"
+# 同時に起動したサーバーは、同じ組を同じ秒に終えうるので、番号を付けて分ける。
+# 組の名前を切るのは、ケースを多くつなぐと、ファイル名の長さの上限 (255文字) を超えて、記録を書けないため
+OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-${SUITE:0:120}${SKMT_INSTANCE:+-p$SKMT_INSTANCE}.log"
 grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Virtual Machine Exception\|Wrong GUID" "$LOG" > "$OUT"
+[ -f "$OUT" ] || { echo "記録を書けない。元のログ: $LOG"; exit 1; }
 echo "記録: $OUT"
 grep "SKM,\|SKMT," "$OUT" | sed 's/^.*\(SKMT\?,\)/\1/'
-grep -q "SKMT,END" "$OUT" || { echo "END まで進まなかった"; exit 1; }
+if ! grep -q "SKMT,END" "$OUT"; then
+  echo "END まで進まなかった ($REASON)。元のログ: $LOG"
+  # ポートがほかのプロセスに使われている
+  grep "Unable to start replication" "$LOG"
+  exit 1
+fi
 grep -qi "virtual machine exception" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
 grep -q "SKMT,FAIL" "$OUT" && { echo "失敗したケースがある"; exit 1; }
 # 合格だが、見たかった経路を通らなかったケース。失敗にはしない (本体の動きが、回によって変わるため)。流し直す目安に、最後に出す
