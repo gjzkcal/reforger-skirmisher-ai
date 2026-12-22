@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Mod とテストをコンパイルだけする (compile。Workbench)、ゲーム本体の診断版で自動テストを流す (run)、
-# または専用サーバーの診断版で自動テストを流す (server)。
+# または専用サーバーの診断版で自動テストを流す (server。複数台を同時に起動するのが parallel)。
 # 使い方: bash tools/test.sh compile
 #         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER)、ALL を + でつないだもの。既定は BASIC。STAGE、VEHICLE、GUNNER、ALL は 10分では終わらないので、上限の分を付ける。目安は docs/development.md] [上限の分]
 #         bash tools/test.sh server [組] [上限の分]   専用サーバーの診断版で流す (SKM_SERVER_DIR が要る)
+#         bash tools/test.sh parallel [組を , で区切ったもの] [上限の分]   組ごとに専用サーバーを1台ずつ同時に起動して流す。
+#             既定は、ALL を3つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE と、45分
 # 環境変数:
 #   SKM_GAME_DIR   ゲーム本体のフォルダ (既定は Steam の標準の場所)
 #   SKM_TOOLS_DIR  Arma Reforger Tools のフォルダ (compile だけで使う)
@@ -12,6 +14,7 @@
 #   SKMT_EXPECT    結果に含まれているはずの文字列。なければ失敗にする
 #   SKMT_CONTACT   車両のケースと、敵のいる銃手のケースで、敵を出す距離 (m)。なければ、テストが持つ既定の距離
 #   SKMT_SITE      テストで物を出す場所 (x,z)。なければ、カメラの位置か、テストが持つ既定の場所
+#   SKMT_INSTANCE  parallel が、起動するサーバーの番号を渡す。プロファイルのフォルダとポートを、番号ごとに分ける
 # 注意: compile と run は、Steam にログインした状態で動く。同じ Steam のアカウントで別の Arma を動かしていると、
 #       起動できない。server は、ログに Steam へのログインの記録が出ない (2026-11-30 に確かめた)。
 # NOTE: server では、サーバーの設定ファイル (-config) を使わない。-config は、手元の Mod と一緒に使えないため
@@ -31,6 +34,44 @@ GPROJ="$REPO_WIN\\tests\\addon.gproj"
 DOCS="$USERPROFILE/OneDrive/Documents/My Games"
 [ -d "$DOCS" ] || DOCS="$USERPROFILE/Documents/My Games"
 
+if [ "$MODE" = "parallel" ]; then
+  [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
+  # 既定の分け方は、組の時間がなるべくそろうもの。2026-12-22 に3台で流して、GUNNER が約33分、VEHICLE+VOICE が約31分、
+  # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった
+  SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE}"
+  LIMIT_MIN="${3:-45}"
+  IFS=',' read -r -a PARTS <<< "$SPEC"
+  CHILDREN=()
+  for i in "${!PARTS[@]}"; do
+    mkdir -p "$REPO/tests/profile/p$i"
+    SKMT_INSTANCE=$i bash "$0" server "${PARTS[$i]}" "$LIMIT_MIN" > "$REPO/tests/profile/p$i/test.out" 2>&1 &
+    CHILDREN+=($!)
+    echo "起動: $i ${PARTS[$i]} ($(date +%T))"
+  done
+  # 子の test.sh は、止められると、自分が起動したサーバーだけを止めてから終わる
+  trap 'kill "${CHILDREN[@]}" 2> /dev/null; wait; exit 130' INT TERM
+
+  STATUS=0
+  CODES=()
+  for i in "${!PARTS[@]}"; do
+    wait "${CHILDREN[$i]}"
+    CODES+=($?)
+    [ "${CODES[$i]}" -eq 0 ] || STATUS=1
+  done
+  echo "終了: $(date +%T)"
+  # 組ごとの行は多いので、ここでは件数と、見るべき行だけを出す。すべての行は、組ごとの記録 (tests/data) にある
+  for i in "${!PARTS[@]}"; do
+    OUTFILE="$REPO/tests/profile/p$i/test.out"
+    RECORD=$(sed -n 's/^記録: //p' "$OUTFILE")
+    ERRORS="-"
+    [ -f "$RECORD" ] && ERRORS=$(grep -c "SCRIPT    (E)" "$RECORD")
+    echo "== $i ${PARTS[$i]}: 終了コード ${CODES[$i]}、終わったケース $(grep -c "^SKMT,FINISH" "$OUTFILE")、スクリプトのエラー $ERRORS 行"
+    grep "^SKMT,\(FAIL\|UNTESTED\)" "$OUTFILE"
+    grep -v "^SKMT\?," "$OUTFILE"
+  done
+  exit "$STATUS"
+fi
+
 if [ "$MODE" = "compile" ]; then
   EXE="$TOOLSDIR/Workbench/ArmaReforgerWorkbenchSteamDiag.exe"
   LOGROOT="$DOCS/ArmaReforgerWorkbench/logs"
@@ -40,6 +81,14 @@ elif [ "$MODE" = "server" ]; then
   ADDONS="$(cygpath -w "$SKM_SERVER_DIR/addons"),$REPO_WIN"
   # ログを、リポジトリの中の専用のフォルダに出させる。ほかの起動のログと混ざらない
   PROFILE="$REPO/tests/profile"
+  ADDR=()
+  if [ -n "${SKMT_INSTANCE:-}" ]; then
+    PROFILE="$PROFILE/p$SKMT_INSTANCE"
+    # NOTE: 同時に起動したサーバーは、同じポート (既定は 2001) を取り合い、後のものが「Unable to start replication」で止まる。
+    #       -server で開くときは -bindPort が効かず、-addr で分けられた (実行ファイルの中の文字列から見つけた。2026-12-22)。
+    #       1台のときの既定のポートとは重ねないので、parallel の最中にも、1台の server を流せる
+    ADDR=(-addr "127.0.0.1:$((2101 + SKMT_INSTANCE))")
+  fi
   mkdir -p "$PROFILE"
   LOGROOT="$PROFILE/logs"
 else
@@ -58,7 +107,7 @@ if [ "$MODE" = "compile" ]; then
   "$EXE" -addonsDir "$ADDONS" -gproj "$GPROJ" -wbModule=ScriptEditor -exitAfterInit > /dev/null 2>&1 &
 elif [ "$MODE" = "server" ]; then
   # -maxFPS: 公式の手引きが、専用サーバーでは上限を付けるよう勧めている (上限なしの場合と、比べてはいない)
-  "$EXE" -gproj "$GPROJ" -addonsDir "$ADDONS" -profile "$(cygpath -w "$PROFILE")" -server "worlds/GameMaster/GM_Arland.ent" -maxFPS 60 -skmtAutoExit "-skmtSuite=$SUITE" "${HEADER[@]}" > /dev/null 2>&1 &
+  "$EXE" -gproj "$GPROJ" -addonsDir "$ADDONS" -profile "$(cygpath -w "$PROFILE")" -server "worlds/GameMaster/GM_Arland.ent" -maxFPS 60 -skmtAutoExit "-skmtSuite=$SUITE" "${ADDR[@]}" "${HEADER[@]}" > /dev/null 2>&1 &
 else
   # -forceUpdate: 1.9 から、ウィンドウが裏にあると処理が止まるため
   "$EXE" -gproj "$GPROJ" -addonsDir "$ADDONS" -world "worlds/GameMaster/GM_Arland.ent" -window -noSound -forceUpdate -skmtAutoExit "-skmtSuite=$SUITE" "${HEADER[@]}" > /dev/null 2>&1 &
@@ -131,8 +180,10 @@ sleep 5
 stop
 
 mkdir -p "$REPO/tests/data"
-OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-$SUITE.log"
+# 同時に起動したサーバーは、同じ組を同じ秒に終えうるので、番号を付けて分ける
+OUT="$REPO/tests/data/$(date +%Y-%m-%d_%H%M%S)-$SUITE${SKMT_INSTANCE:+-p$SKMT_INSTANCE}.log"
 grep "SKM,\|SKMT,\|SCRIPT    (E)\|VIRTUAL MACHINE EXCEPTION\|Virtual Machine Exception\|Wrong GUID" "$LOG" > "$OUT"
+echo "記録: $OUT"
 grep "SKM,\|SKMT," "$OUT" | sed 's/^.*\(SKMT\?,\)/\1/'
 grep -q "SKMT,END" "$OUT" || { echo "END まで進まなかった"; exit 1; }
 grep -qi "virtual machine exception" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
