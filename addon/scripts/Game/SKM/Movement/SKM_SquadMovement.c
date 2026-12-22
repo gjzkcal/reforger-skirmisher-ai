@@ -80,7 +80,15 @@ class SKM_SquadMovement
 		if (utility.m_Owner.IsSlave() || utility.m_Owner.GetPlayerCount(true) > 0)
 			return activity && activity.IsInherited(SCR_AIMoveActivity);
 
-		return true;
+		// AI だけの分隊が、護衛などで、プレイヤーに付いて歩く間も、同じ理由で、本体のままにする
+		SCR_AIFollowActivity follow = SCR_AIFollowActivity.Cast(activity);
+		return !follow || !IsPlayer(follow.m_Entity.m_Value);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsPlayer(IEntity entity)
+	{
+		return entity && SCR_PossessingManagerComponent.GetPlayerIdFromControlledEntity(entity) > 0;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -117,7 +125,7 @@ class SKM_SquadMovement
 
 		// ゲームマスターが乗り移った兵士の構えは、操作している人が決める
 		ChimeraCharacter body = ChimeraCharacter.Cast(soldier.GetControlledEntity());
-		if (!body || !body.GetCharacterController() || SCR_PossessingManagerComponent.GetPlayerIdFromControlledEntity(body) > 0)
+		if (!body || !body.GetCharacterController() || IsPlayer(body))
 			return;
 
 		CharacterControllerComponent controller = body.GetCharacterController();

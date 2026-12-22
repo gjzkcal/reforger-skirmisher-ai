@@ -8,6 +8,7 @@ class SKMT_RoadTally
 
 //! 分隊に、道路に沿っても、道路を外れても行ける場所への移動を命じて、道路のそばにいた割合を測る。
 //! ROAD_CALM: 平時。ROAD_WARY: 警戒で出発する。ROAD_RISE: 平時で出発し、途中で警戒に上がる。
+//! ROAD_STRAIGHT: 警戒で、まっすぐな道路の先へ出発する。最短の道筋を選ぶだけの兵士は、道路を歩く。
 //! ROAD_FALL: 警戒で出発し、途中で平時に戻る。ROAD_CALMED: 一度警戒に上がり、平時に戻ってから出発する。
 //! ROAD_SETTLED: 警戒で移動を終え、移動の行動が終わった後に、平時に戻る
 class SKMT_RoadCase : SKMT_Case
@@ -32,6 +33,10 @@ class SKMT_RoadCase : SKMT_Case
 	static const int CALMED_HOLD_MS = 6000;
 	static const int CALMED_WAIT_MS = 14000;
 	static const int SETTLE_WAIT_MS = 8000;
+	static const int LOWER_WATCH_MS = 500;
+	// まっすぐな道路の先を選ぶときの、道のりの短さと、道路の上を通る割合
+	static const float STRAIGHT_MIN_M = 100;
+	static const float ON_ROAD_SHARE_MIN = 0.9;
 	static const float CALM_ROAD_MIN = 0.5;
 	// くさび形の隊形の、いちばん外の1人は、本体のままでも、道路の端から離れて歩く (2026-12-22、0〜0.11)
 	static const int CALM_OUTER_SOLDIERS = 1;
@@ -58,6 +63,9 @@ class SKMT_RoadCase : SKMT_Case
 	protected ref array<AIAgent> m_aRaisedByGame = {};
 	protected string m_sFormationOnArrival;
 	protected int m_iRaisedByModOnArrival;
+	// 平時に戻す直前に構えさせて、まだ下りたのを見ていない兵士
+	protected ref array<SCR_ChimeraAIAgent> m_aToLower = {};
+	protected int m_iRaisedAtCalm;
 	protected ref map<AIAgent, ref SKMT_RoadTally> m_mTallies = new map<AIAgent, ref SKMT_RoadTally>();
 	protected ref map<AIAgent, ref SKMT_RoadTally> m_mBeforeTallies = new map<AIAgent, ref SKMT_RoadTally>();
 	protected float m_fSpreadSumM;
@@ -108,7 +116,7 @@ class SKMT_RoadCase : SKMT_Case
 			return;
 		}
 
-		if (m_sName == "ROAD_WARY" || m_sName == "ROAD_FALL" || m_sName == "ROAD_SETTLED")
+		if (m_sName == "ROAD_WARY" || m_sName == "ROAD_STRAIGHT" || m_sName == "ROAD_FALL" || m_sName == "ROAD_SETTLED")
 			MakeWary(utility);
 
 		// 段階の変化は、2秒おきに見直される。出発の前に、行き渡らせる
@@ -235,8 +243,65 @@ class SKMT_RoadCase : SKMT_Case
 	//------------------------------------------------------------------------------------------------
 	protected void CalmDown()
 	{
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
+		// 移動が続いていると、本体が、移動の組み立て直しで隊形を書く。この Mod が書き戻したのかを、見分けられない
+		if (!utility || IsMoving(utility))
+		{
+			Fail("squad gone or still moving before calming down");
+			return;
+		}
+
+		RaiseMarkedSoldiers();
+		m_Queue.CallLater(WatchLowering, LOWER_WATCH_MS, true);
 		SaveHoldTimes();
 		SKM_AlertTuning.s_iWaryHoldMs = 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 着いた兵士の武器は、本体の待機の動作が下ろしていることがある。この Mod が下ろすのを見るために、構えた状態から始める
+	protected void RaiseMarkedSoldiers()
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		foreach (AIAgent agent : agents)
+		{
+			SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(agent);
+			ChimeraCharacter body = ChimeraCharacter.Cast(agent.GetControlledEntity());
+			if (!soldier || !soldier.m_SKM_bRaisedWeapon || !body)
+				continue;
+
+			body.GetCharacterController().SetWeaponRaised(true);
+			m_aToLower.Insert(soldier);
+		}
+
+		m_iRaisedAtCalm = m_aToLower.Count();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 終わりの時点だけを見ないのは、下りた後に、本体が待機の間にまた構えさせることがあるため
+	protected void WatchLowering()
+	{
+		// 段階が下がるまでは、この Mod は下ろさない。構える動作の途中を、下りたと数えないためでもある
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
+		if (!utility || IsWary(utility))
+			return;
+
+		for (int i = m_aToLower.Count() - 1; i >= 0; i--)
+		{
+			ChimeraCharacter body;
+			if (m_aToLower[i])
+				body = ChimeraCharacter.Cast(m_aToLower[i].GetControlledEntity());
+
+			if (body && !body.GetCharacterController().IsWeaponRaised())
+				m_aToLower.Remove(i);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsMoving(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		AIActionBase activity = utility.GetCurrentAction();
+		return activity && activity.IsInherited(SCR_AIMoveActivity) && activity.GetActionState() == EAIActionState.RUNNING;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -251,8 +316,7 @@ class SKMT_RoadCase : SKMT_Case
 
 		bool enabled = SKM_Settings.Get().m_bMovement;
 		string formation = FormationName();
-		AIActionBase activity = utility.GetCurrentAction();
-		bool moving = activity && activity.IsInherited(SCR_AIMoveActivity) && activity.GetActionState() == EAIActionState.RUNNING;
+		bool moving = IsMoving(utility);
 		int raisedByMod = CountSoldiers(true);
 		int avoiding = CountSoldiers(false);
 		string squadFormation = "-";
@@ -260,7 +324,7 @@ class SKMT_RoadCase : SKMT_Case
 		if (formationComponent && formationComponent.GetFormation())
 			squadFormation = formationComponent.GetFormation().GetName();
 
-		SKMT_Log.Line(string.Format("ROADSETTLED,wasWary=%1,onArrival=%2,formation=%3,squadFormation=%4,wary=%5,moving=%6", m_bWasWary, m_sFormationOnArrival, formation, squadFormation, IsWary(utility), moving) + string.Format(",raisedOnArrival=%1,raisedByMod=%2,avoiding=%3", m_iRaisedByModOnArrival, raisedByMod, avoiding));
+		SKMT_Log.Line(string.Format("ROADSETTLED,wasWary=%1,onArrival=%2,formation=%3,squadFormation=%4,wary=%5,moving=%6", m_bWasWary, m_sFormationOnArrival, formation, squadFormation, IsWary(utility), moving) + string.Format(",raisedOnArrival=%1,raisedByMod=%2,avoiding=%3,raisedAtCalm=%4,neverLowered=%5,enabled=%6", m_iRaisedByModOnArrival, raisedByMod, avoiding, m_iRaisedAtCalm, m_aToLower.Count(), enabled));
 		if (!m_bWasWary || IsWary(utility))
 			Fail("unexpected stage");
 		else if (moving)
@@ -271,8 +335,9 @@ class SKMT_RoadCase : SKMT_Case
 			Fail("the formation was not restored");
 		else if (enabled != (m_iRaisedByModOnArrival > 0))
 			Fail("wrong weapon marks on arrival");
-		// 印は、武器が下りたのを見てから消える。武器そのものを見ないのは、待機の間に、本体が構えさせることがあるため
-		else if (raisedByMod > 0)
+		else if (enabled != (m_iRaisedAtCalm > 0))
+			Fail("no weapon to lower when calming down");
+		else if (!m_aToLower.IsEmpty() || raisedByMod > 0)
 			Fail("a weapon raised by the mod was not lowered");
 		else if (avoiding > 0)
 			Fail("a soldier still avoids roads");
@@ -333,7 +398,7 @@ class SKMT_RoadCase : SKMT_Case
 
 			SKMT_RoadTally tally = TallyOf(agent, before);
 			tally.m_iSamples++;
-			if (RoadEdgeM(soldier.GetOrigin()) <= ROADSIDE_M)
+			if (RoadEdgeM(soldier.GetOrigin()) <= RoadsideM())
 				tally.m_iOnRoad++;
 
 			CharacterControllerComponent controller = soldier.GetCharacterController();
@@ -345,6 +410,16 @@ class SKMT_RoadCase : SKMT_Case
 
 		m_fSpreadSumM += farthest;
 		m_iSpreadSamples++;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// まっすぐな道路の先へ行く分隊は、道路を避けても、すぐ脇を歩く。脇まで数えると、道路の上を歩く分隊と、見分けられない
+	protected float RoadsideM()
+	{
+		if (m_sName == "ROAD_STRAIGHT")
+			return 0;
+
+		return ROADSIDE_M;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -411,7 +486,7 @@ class SKMT_RoadCase : SKMT_Case
 
 		string line = string.Format("ROAD,case=%1,road=%2,raised=%3,roadBefore=%4,raisedBefore=%5,seconds=%6,arrived=%7,wpKept=%8", m_sName, Average(roads), Average(raised), Average(roadsBefore), Average(raisedBefore), m_iWatchedS, arrived, m_bWaypointKept);
 		line += string.Format(",spread=%1,avoids=%2,avoidedBeforeCalm=%3,formation=%4", spreadM, utility.SKM_GetMovement().AvoidsRoads(), m_bAvoidedBeforeCalm, formation);
-		line += string.Format(",roads=%1,raiseds=%2,roadsBefore=%3,raisedsBefore=%4", Joined(roads), Joined(raised), Joined(roadsBefore), Joined(raisedBefore));
+		line += string.Format(",roads=%1,raiseds=%2,roadsBefore=%3,raisedsBefore=%4,enabled=%5,leaderRoad=%6", Joined(roads), Joined(raised), Joined(roadsBefore), Joined(raisedBefore), SKM_Settings.Get().m_bMovement, LeaderRoadShare());
 		SKMT_Log.Line(line);
 
 		if (!arrived)
@@ -434,7 +509,7 @@ class SKMT_RoadCase : SKMT_Case
 
 		// 設定で切った回は、段階が上がっても、本体の道筋のままになる
 		bool enabled = SKM_Settings.Get().m_bMovement;
-		bool endsWary = m_sName == "ROAD_WARY" || m_sName == "ROAD_RISE";
+		bool endsWary = m_sName == "ROAD_WARY" || m_sName == "ROAD_STRAIGHT" || m_sName == "ROAD_RISE";
 		bool expectAvoid = enabled && endsWary;
 
 		// 段階が狙いどおりでないと、道筋が合っていても、何も確かめたことにならない
@@ -463,6 +538,8 @@ class SKMT_RoadCase : SKMT_Case
 
 		if (enabled && m_sName == "ROAD_CALMED" && !m_bAvoidedBeforeCalm)
 			Fail("never avoided roads before calming down");
+		else if (m_sName == "ROAD_STRAIGHT")
+			JudgeStraight(expectAvoid);
 		else if (expectAvoid)
 			JudgeAvoid(roads, raised, roadsBefore, formation);
 		else
@@ -487,6 +564,32 @@ class SKMT_RoadCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 分隊長だけを見る。道筋を選ぶのは分隊長で、ほかの兵士は、分隊長に対する隊形の位置を歩く。まっすぐな道路では、
+	// 分隊長が脇に出ると、後ろの兵士が道路の上に来るので、全員の割合は、避けても避けなくても 0.30 だった (2026-12-23)
+	protected void JudgeStraight(bool expectAvoid)
+	{
+		float share = LeaderRoadShare();
+		if (share < 0)
+			Fail("the leader was not measured");
+		else if (expectAvoid && share > AVOID_ROAD_MAX)
+			Fail("the leader stayed on the road");
+		else if (!expectAvoid && share < CALM_ROAD_MIN)
+			Fail("the leader left the road");
+		else
+			Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float LeaderRoadShare()
+	{
+		SKMT_RoadTally tally = m_mTallies.Get(m_Group.GetLeaderAgent());
+		if (!tally)
+			return -1;
+
+		return Share(tally.m_iOnRoad, tally.m_iSamples);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected void JudgeCalm(notnull array<float> roads, notnull array<float> roadsBefore, notnull array<float> raisedBefore, string formation)
 	{
 		// 途中で平時に戻った分隊は、道路から離れた所にいる。残りの道のりの初めは、道路に戻る途中なので、全員の割合は見ない
@@ -499,9 +602,11 @@ class SKMT_RoadCase : SKMT_Case
 			Fail("the squad did not return to the road");
 		else if (fellFromWary && raisedBefore[0] < AVOID_RAISED_MIN)
 			Fail("a soldier kept the weapon lowered before the stage fell");
+		else if (!fellFromWary && m_aRaisedByGame.Count() >= SQUAD_SOLDIERS)
+			Fail("every soldier had the weapon raised before leaving");
 		else if (MostRaised(!fellFromWary) > CALM_RAISED_MAX)
 			Fail("a soldier kept the weapon raised");
-		else if (formation == AVOID_FORMATION)
+		else if (formation != VANILLA_FORMATION)
 			Fail("the formation was not restored");
 		else
 			Finish();
@@ -591,11 +696,52 @@ class SKMT_RoadCase : SKMT_Case
 				start = i;
 		}
 
+		if (m_sName == "ROAD_STRAIGHT")
+			return PickStraight(points);
+
 		float detour = DETOUR_MAX;
 		TryDirection(points, start, 1, detour);
 		TryDirection(points, start, -1, detour);
 		SKMT_Log.Line(string.Format("ROADROUTE,from=%1,to=%2,detour=%3,straightOffRoad=%4", m_vFrom, m_vTo, detour, OffRoadShare(m_vTo)));
 		return detour < DETOUR_MAX;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! まっすぐ結んでも、ほとんどが道路の上を通る点のうち、最も遠い点を選ぶ
+	protected bool PickStraight(notnull array<vector> points)
+	{
+		float farthestM = STRAIGHT_MIN_M;
+		foreach (vector point : points)
+		{
+			float straightM = vector.DistanceXZ(m_vFrom, point);
+			if (straightM < farthestM || straightM > ROUTE_MAX_M || OnRoadShare(point) < ON_ROAD_SHARE_MIN)
+				continue;
+
+			farthestM = straightM;
+			m_vTo = point;
+			m_vTo[1] = GetGame().GetWorld().GetSurfaceY(m_vTo[0], m_vTo[2]);
+		}
+
+		SKMT_Log.Line(string.Format("ROADROUTE,from=%1,to=%2,straight=%3,onRoad=%4", m_vFrom, m_vTo, farthestM, OnRoadShare(m_vTo)));
+		return m_vTo != vector.Zero;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float OnRoadShare(vector to)
+	{
+		int on = 0;
+		int count = 0;
+		for (float t = 0.05; t < 1; t += 0.05)
+		{
+			vector pos = vector.Lerp(m_vFrom, to, t);
+			pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+			if (RoadEdgeM(pos) <= 0)
+				on++;
+
+			count++;
+		}
+
+		return Share(on, count);
 	}
 
 	//------------------------------------------------------------------------------------------------
