@@ -4,6 +4,7 @@ class SKMT_HideSiteCase : SKMT_Case
 	protected static const int SITE_GRID = 24;
 	protected static const float SITE_RADIUS_M = 30;
 	protected static const int TIMES = 20;
+	protected static const int LOAD_MS = 3000;
 
 	protected int m_iTrees;
 	protected int m_iBushes;
@@ -108,24 +109,35 @@ class SKMT_HideSiteCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 検索の範囲の、歩ける場所のデータを読み込ませる。終わるまで、LOAD_MS ほどかかる。
+	//! 兵士が立っているだけでは、周りの 30 m 四方ほどしか読み込まれない (1.9.0.37、2026-12-23)
+	protected void LoadNavmesh(vector center, notnull IEntity body)
+	{
+		array<ref SKM_HidingSpot> spots = {};
+		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(SKM_EHidePurpose.HIDE, SKMT_Threat.At(center + "0 0 60"), center, AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent)));
+		search.Run(1, spots);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 検索にかかる時間を測る。1回ずつでは、時計の細かさ (1 ms) より短いことがある
 	protected void LogSearchTime(SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center, notnull IEntity body)
 	{
 		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
 		int found;
 		array<ref SKM_HidingSpot> spots = {};
-		SKM_HidingSpotSearch search;
+		SKMT_HidingSpotSearch search;
 		int startMs = System.GetTickCount();
 		for (int i = 0; i < TIMES; i++)
 		{
 			spots.Clear();
-			search = new SKM_HidingSpotSearch(purpose, threat, center, pathfinding);
+			search = new SKMT_HidingSpotSearch(purpose, threat, center, pathfinding);
 			search.Run(12, spots);
 			found = spots.Count();
 		}
 
 		int elapsedMs = System.GetTickCount() - startMs;
-		// 敵が動いたときに、兵士1人の場所を調べ直す時間
+		int lines = search.GetLines();
+		// 兵士1人の場所を調べ直す時間
 		int recheckMs = -1;
 		if (!spots.IsEmpty())
 		{
@@ -138,6 +150,6 @@ class SKMT_HideSiteCase : SKMT_Case
 			recheckMs = System.GetTickCount() - startMs;
 		}
 
-		SKMT_Log.Line(string.Format("HIDETIME,%1,purpose=%2,found=%3,x%4=%5ms,recheck_x%6=%7ms", m_sName, typename.EnumToString(SKM_EHidePurpose, purpose), found, TIMES, elapsedMs, TIMES * 10, recheckMs));
+		SKMT_Log.Line(string.Format("HIDETIME,%1,purpose=%2,found=%3,x%4=%5ms,recheck_x%6=%7ms,lines=%8,incomplete=%9", m_sName, typename.EnumToString(SKM_EHidePurpose, purpose), found, TIMES, elapsedMs, TIMES * 10, recheckMs, lines, search.IsIncomplete()));
 	}
 }

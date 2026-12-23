@@ -21,7 +21,7 @@ class SKM_HidingBasis : Managed
 			return false;
 
 		// 撃つ位置は、主な敵への射線だけを調べている
-		return m_ePurpose == SKM_EHidePurpose.HIDE || vector.DistanceXZ(m_Threat.GetPos(), other.m_Threat.GetPos()) <= toleranceM;
+		return m_ePurpose == SKM_EHidePurpose.HIDE || m_Threat.IsSameMain(other.m_Threat, toleranceM);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -37,7 +37,9 @@ class SKM_TakenSpot : Managed
 {
 	ref SKM_HidingSpot m_Spot;
 	ref SKM_HidingBasis m_Basis;
-	// 敵が動いた後に、最後に調べ直した時刻と、その結果
+	// m_Basis の条件で、目的に合うと、最後に確かめた時刻
+	float m_fFitMs;
+	// 最後に調べ直した時刻と、その結果
 	float m_fCheckedMs = -1;
 	bool m_bFits = true;
 }
@@ -67,8 +69,10 @@ class SKM_SquadHidingSpots
 
 	// 最後に検索した時刻。すべての分隊で共有する
 	protected static float s_fLastSearchMs = -1;
-	// 敵が動いた後の調べ直し。1回は、多いと 160本ほどの線を引く。敵が動くと、分隊の全員が同時に呼びうるので、
-	// 1フレームの数を限る。1つの分隊が、同じフレームに全員分を呼んでも、足りる数にする
+	// 割り当てた場所の調べ直し。場所が1人ずつ違うので、検索と違って、分隊でまとめられない。1回は、多いと 200本ほどの線を引く。
+	// 分隊の全員が同時に呼びうるので、1フレームの数を限る。1つの分隊が、同じフレームに全員分を呼んでも、足りる数にする。
+	// 足りないと、いつも後に呼ばれる兵士の場所が、調べ直されない。使い回す結果から配る前の確かめも、同じ数に入れる。その分で
+	// 足りなくなった兵士は、次に呼ばれたときに調べる。先に調べた兵士は、2秒の間、数を使わない
 	protected static const int CHECKS_PER_FRAME = 12;
 	protected static float s_fLastCheckMs = -1;
 	protected static int s_iChecksInFrame;
@@ -93,11 +97,11 @@ class SKM_SquadHidingSpots
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 兵士に、いちばん近い場所を割り当てる。割り当てたときと、目的、敵、center がほぼ同じなら、その場所を返す。
-	//! 呼ぶたびに、場所の間を行き来させないため。敵だけが変わったときも、そこでまだ隠れられるなら、同じ場所を返す。
-	//! 調べ直すのは、1人につき2秒に1回までで、その間は、前の判断のままにする。
+	//! 兵士に、いちばん近い場所を割り当てる。目的と center が、割り当てたときとほぼ同じなら、そこがまだ目的に合う間は
+	//! (隠れられる。HIDE_AND_FIRE では、撃つ位置から撃てることも)、同じ場所を返す。呼ぶたびに、場所の間を行き来させないため。
+	//! 合うかは、1人につき2秒に1回、調べ直す。その間は、前の判断のままにする。
 	//! 前に割り当てた場所は、新しい場所が見つかったときに、手放す。
-	//! 場所が見つからないときと、検索を次の機会に回したときは null。そのときは、前に割り当てた場所を、そのまま持つ。
+	//! 場所が見つからないときと、検索か、配る前の確かめを、次の機会に回したときは null。そのときは、前に割り当てた場所を、そのまま持つ。
 	//! 平時の分隊と、休止している兵士も null。その場所は、数秒のうちに手放す
 	//! \param center この周りを探す。分隊でまとめて検索するので、兵士ごとの位置ではなく、分隊の位置や、次の移動先を渡す
 	SKM_HidingSpot Take(notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center)
@@ -106,20 +110,76 @@ class SKM_SquadHidingSpots
 		if (!body || !MaySearch(soldier))
 			return null;
 
+		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
+		if (!pathfinding)
+			return null;
+
 		SKM_HidingBasis basis = new SKM_HidingBasis(purpose, threat, center);
 		SKM_TakenSpot current = m_mTaken.Get(soldier);
-		if (current && KeepsSpot(current, basis, body))
+		if (current && KeepsSpot(current, basis, pathfinding))
 			return current.m_Spot;
 
-		SKM_HidingSearchResult result = GetResult(body, basis);
+		SKM_HidingSearchResult result = GetResult(pathfinding, basis);
 		if (!result)
 			return null;
 
+		int nearest = FindNearest(result, body.GetOrigin());
+		if (nearest < 0)
+			return null;
+
+		SKM_TakenSpot taken = new SKM_TakenSpot();
+		taken.m_Basis = result.m_Basis;
+		taken.m_fFitMs = result.m_fMs;
+		// 結果を使い回している間に、敵が数メートル動いて、陰の裏が見えるようになっていることがある
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		if (nowMs - result.m_fMs >= MIN_INTERVAL_MS)
+		{
+			if (!CountCheck(nowMs))
+				return null;
+
+			if (StillFits(result.m_aSpots[nearest], basis, pathfinding))
+			{
+				taken.m_Basis = new SKM_HidingBasis(purpose, threat, result.m_Basis.m_vCenter);
+				taken.m_fFitMs = nowMs;
+			}
+			else
+			{
+				// 残りの場所も、同じく見えている見込みが高い。1つずつ調べずに、探し直す
+				result.m_fKeepMs = MIN_INTERVAL_MS;
+				// 変数が前の結果を持ったままだと、押さえていた場所が、次の検索の間も空かない
+				result = null;
+				result = GetResult(pathfinding, basis);
+				if (!result)
+					return null;
+
+				nearest = FindNearest(result, body.GetOrigin());
+				if (nearest < 0)
+					return null;
+
+				taken.m_Basis = result.m_Basis;
+				taken.m_fFitMs = result.m_fMs;
+			}
+		}
+
+		taken.m_Spot = result.m_aSpots[nearest];
+		m_mTaken.Set(soldier, taken);
+		result.m_aSpots.Remove(nearest);
+		// 配り切った結果を使い回すと、その間に空いた場所があっても、だれも受け取れない
+		if (result.m_aSpots.IsEmpty())
+			result.m_fKeepMs = MIN_INTERVAL_MS;
+
+		return taken.m_Spot;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! from にいちばん近い場所の番号。1つもなければ -1
+	protected int FindNearest(notnull SKM_HidingSearchResult result, vector from)
+	{
 		int nearest = -1;
 		float nearestSq = float.MAX;
 		foreach (int i, SKM_HidingSpot spot : result.m_aSpots)
 		{
-			float distanceSq = vector.DistanceSq(spot.m_vPos, body.GetOrigin());
+			float distanceSq = vector.DistanceSq(spot.m_vPos, from);
 			if (distanceSq < nearestSq)
 			{
 				nearest = i;
@@ -127,51 +187,60 @@ class SKM_SquadHidingSpots
 			}
 		}
 
-		if (nearest < 0)
-			return null;
-
-		SKM_TakenSpot taken = new SKM_TakenSpot();
-		taken.m_Spot = result.m_aSpots[nearest];
-		taken.m_Basis = result.m_Basis;
-		m_mTaken.Set(soldier, taken);
-		result.m_aSpots.Remove(nearest);
-		return taken.m_Spot;
+		return nearest;
 	}
 
 	//------------------------------------------------------------------------------------------------
 	//! 敵が動いても、今の場所でまだ隠れられるなら、移らせない。移る間は、姿を見せるため
-	protected bool KeepsSpot(notnull SKM_TakenSpot current, notnull SKM_HidingBasis basis, notnull IEntity body)
+	protected bool KeepsSpot(notnull SKM_TakenSpot current, notnull SKM_HidingBasis basis, notnull AIPathfindingComponent pathfinding)
 	{
-		if (current.m_Basis.IsSame(basis, MOVED_M))
-		{
-			current.m_bFits = true;
-			return true;
-		}
-
-		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
-		if (!pathfinding || !current.m_Basis.IsSameGoal(basis, MOVED_M))
+		if (!current.m_Basis.IsSameGoal(basis, MOVED_M))
 			return false;
 
+		// 敵がほとんど動いていなくても、確かめたばかりでなければ、調べ直す。近くの敵は、数メートル動くだけで、陰の裏が見える。
+		// 遮っていた車両が走り去ることも、塀が壊れることもある
 		float nowMs = GetGame().GetWorld().GetWorldTime();
+		if (nowMs - current.m_fFitMs < MIN_INTERVAL_MS && current.m_Basis.IsSame(basis, MOVED_M))
+			return true;
+
 		if (current.m_fCheckedMs >= 0 && nowMs - current.m_fCheckedMs < MIN_INTERVAL_MS)
 			return current.m_bFits;
 
+		if (!CountCheck(nowMs))
+			return current.m_bFits;
+
+		current.m_fCheckedMs = nowMs;
+		current.m_bFits = StillFits(current.m_Spot, basis, pathfinding);
+		// 中心は、割り当てたときのままにする。敵と一緒に改めると、分隊が少しずつ離れていっても、同じ場所を持ち続ける
+		if (current.m_bFits)
+		{
+			current.m_Basis = new SKM_HidingBasis(basis.m_ePurpose, basis.m_Threat, current.m_Basis.m_vCenter);
+			current.m_fFitMs = nowMs;
+		}
+
+		return current.m_bFits;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! このフレームで、もう1か所を調べ直してよいか。よければ、数に入れる
+	protected static bool CountCheck(float nowMs)
+	{
 		if (nowMs != s_fLastCheckMs)
 			s_iChecksInFrame = 0;
 
 		if (s_iChecksInFrame >= CHECKS_PER_FRAME)
-			return current.m_bFits;
+			return false;
 
 		s_fLastCheckMs = nowMs;
 		s_iChecksInFrame++;
-		current.m_fCheckedMs = nowMs;
-		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(basis.m_ePurpose, basis.m_Threat, basis.m_vCenter, pathfinding);
-		current.m_bFits = search.StillFits(current.m_Spot);
-		// 中心は、割り当てたときのままにする。敵と一緒に改めると、分隊が少しずつ離れていっても、同じ場所を持ち続ける
-		if (current.m_bFits)
-			current.m_Basis = new SKM_HidingBasis(basis.m_ePurpose, basis.m_Threat, current.m_Basis.m_vCenter);
+		return true;
+	}
 
-		return current.m_bFits;
+	//------------------------------------------------------------------------------------------------
+	protected bool StillFits(notnull SKM_HidingSpot spot, notnull SKM_HidingBasis basis, notnull AIPathfindingComponent pathfinding)
+	{
+		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(basis.m_ePurpose, basis.m_Threat, basis.m_vCenter, pathfinding);
+		return search.StillFits(spot);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -207,7 +276,7 @@ class SKM_SquadHidingSpots
 
 	//------------------------------------------------------------------------------------------------
 	//! 使い回せる結果か、新しく検索した結果。今は検索できないときは null
-	protected SKM_HidingSearchResult GetResult(notnull IEntity body, notnull SKM_HidingBasis basis)
+	protected SKM_HidingSearchResult GetResult(notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis)
 	{
 		float nowMs = GetGame().GetWorld().GetWorldTime();
 		for (int i = m_aResults.Count() - 1; i >= 0; i--)
@@ -223,7 +292,11 @@ class SKM_SquadHidingSpots
 			if (ageMs < MIN_INTERVAL_MS)
 				return null;
 
-			// 前の結果で押さえていた場所も、次の検索で、また見つかるように、先に手放す
+			if (nowMs == s_fLastSearchMs)
+				return null;
+
+			// 前の結果で押さえていた場所も、次の検索で、また見つかるように、先に手放す。このフレームで検索できないときは、
+			// 手放さない。ほかの分隊に、先に取られる
 			m_aResults.Remove(i);
 		}
 
@@ -232,16 +305,12 @@ class SKM_SquadHidingSpots
 			return null;
 
 		s_fLastSearchMs = nowMs;
-		return Search(body, basis, nowMs);
+		return Search(pathfinding, basis, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected SKM_HidingSearchResult Search(notnull IEntity body, notnull SKM_HidingBasis basis, float nowMs)
+	protected SKM_HidingSearchResult Search(notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis, float nowMs)
 	{
-		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
-		if (!pathfinding)
-			return null;
-
 		SKM_HidingSearchResult result = new SKM_HidingSearchResult();
 		result.m_Basis = basis;
 		result.m_fMs = nowMs;
@@ -255,7 +324,7 @@ class SKM_SquadHidingSpots
 		m_aResults.Insert(result);
 		m_iSearches++;
 		SchedulePrune();
-		SKM_Log.Line(string.Format("HIDING,SEARCH,%1,found=%2,squad=%3", typename.EnumToString(SKM_EHidePurpose, basis.m_ePurpose), result.m_aSpots.Count(), m_Utility.m_Owner));
+		SKM_Log.Line(string.Format("HIDING,SEARCH,%1,found=%2,cut=%3,squad=%4", typename.EnumToString(SKM_EHidePurpose, basis.m_ePurpose), result.m_aSpots.Count(), search.IsCut(), m_Utility.m_Owner));
 		return result;
 	}
 
@@ -272,7 +341,7 @@ class SKM_SquadHidingSpots
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 古くなった検索の結果と、倒れた兵士、分隊を離れた兵士、休止した兵士、平時に戻った分隊の場所を、手放す
+	//! 古くなった検索の結果と、倒れた兵士 (意識のない兵士を含む)、分隊を離れた兵士、休止した兵士、平時に戻った分隊の場所を、手放す
 	protected void Prune()
 	{
 		float nowMs = GetGame().GetWorld().GetWorldTime();
@@ -305,6 +374,6 @@ class SKM_SquadHidingSpots
 			return false;
 
 		IEntity body = soldier.GetControlledEntity();
-		return body && SCR_AIDamageHandling.IsAlive(body);
+		return body && SCR_AIDamageHandling.IsConscious(body);
 	}
 }

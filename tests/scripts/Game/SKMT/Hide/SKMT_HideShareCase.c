@@ -7,7 +7,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	protected static const float SPACING_M = 2;
 	// 同じ条件とみなす距離 (10 m) より近い。2回続くと、超える
 	protected static const float DRIFT_M = 8;
-	// 敵が動いた後の調べ直しは、2秒に1回まで
+	// 調べ直しは、2秒に1回まで
 	protected static const int RECHECK_MS = 2500;
 	// 歩ける場所のデータが読み込まれるまで、探し直す回数
 	protected static const int LOAD_TRIES = 12;
@@ -17,6 +17,11 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	protected ref array<vector> m_aTaken = {};
 	protected vector m_vReleased;
 	protected vector m_vDead;
+	protected vector m_vUnconscious;
+	protected vector m_vLeft;
+	protected AIAgent m_Leaver;
+	protected ref SKM_Threat m_Exposing;
+	protected int m_iCalmS;
 	protected vector m_vCenter;
 	protected vector m_vKept;
 	protected vector m_vFar;
@@ -122,7 +127,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 		m_Group.GetAgents(agents);
 		array<AIAgent> others = {};
 		m_ThirdGroup.GetAgents(others);
-		if (agents.Count() < 3 || others.IsEmpty())
+		if (agents.Count() < 4 || others.IsEmpty())
 		{
 			Fail("too few soldiers");
 			return;
@@ -147,9 +152,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	protected void CheckDormant()
 	{
 		array<AIAgent> agents = {};
-		array<AIAgent> others = {};
 		m_Group.GetAgents(agents);
-		m_ThirdGroup.GetAgents(others);
 		SKM_SquadHidingSpots spots = GetUtility(m_Group).SKM_GetHidingSpots();
 		int dormantLod = agents[0].GetLOD();
 		if (dormantLod < AIAgent.GetMaxLOD() || TakeFor(m_Group, agents[0]) || spots.GetSearchCount() != 0)
@@ -170,6 +173,8 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 		array<AIAgent> others = {};
 		m_Group.GetAgents(agents);
 		m_ThirdGroup.GetAgents(others);
+		// 最後の1人は、次のフレームに回す。検索の結果を、フレームをまたいで使い回すかを見るため
+		agents.Resize(3);
 		if (!TakeAll(m_Group, agents))
 			return;
 
@@ -190,7 +195,8 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 		m_Group.GetAgents(agents);
 		m_ThirdGroup.GetAgents(others);
 		SKM_SquadHidingSpots spots = GetUtility(m_Group).SKM_GetHidingSpots();
-		if (!TakeAll(m_ThirdGroup, others))
+		array<AIAgent> last = {agents[3]};
+		if (!TakeAll(m_Group, last) || !TakeAll(m_ThirdGroup, others))
 			return;
 
 		LogSearchTime(SKM_EHidePurpose.HIDE, m_Threat, m_vSite, agents[0].GetControlledEntity());
@@ -210,6 +216,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 
 		m_vReleased = spots.GetTaken(agents[1]).m_vPos;
 		m_vDead = spots.GetTaken(agents[2]).m_vPos;
+		m_vUnconscious = spots.GetTaken(agents[3]).m_vPos;
 		spots.Release(agents[1]);
 		if (!SKM_HidingSpot.IsFree(m_vReleased) || SKM_HidingSpot.IsFree(m_vDead))
 		{
@@ -219,6 +226,11 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 
 		SCR_CharacterDamageManagerComponent damage = SCR_CharacterDamageManagerComponent.Cast(agents[2].GetControlledEntity().FindComponent(SCR_CharacterDamageManagerComponent));
 		damage.Kill(Instigator.CreateInstigator(null));
+		SCR_CharacterDamageManagerComponent.Cast(agents[3].GetControlledEntity().FindComponent(SCR_CharacterDamageManagerComponent)).ForceUnconsciousness();
+		m_Leaver = others[0];
+		m_vLeft = GetUtility(m_ThirdGroup).SKM_GetHidingSpots().GetTaken(m_Leaver).m_vPos;
+		m_ThirdGroup.RemoveAgent(m_Leaver);
+		m_Group.AddAgent(m_Leaver);
 		// 検索の結果を使い回す時間 (5秒) と、手放すのを見直す周期 (2秒) の、両方が過ぎるまで待つ
 		m_Queue.CallLater(CheckFreed, 9000);
 	}
@@ -258,27 +270,33 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 		SKM_SquadHidingSpots spots = GetUtility(m_Group).SKM_GetHidingSpots();
 		bool keeps = spots.GetTaken(agents[0]) != null;
 		bool deadFree = SKM_HidingSpot.IsFree(m_vDead);
+		bool unconsciousFree = SKM_HidingSpot.IsFree(m_vUnconscious);
+		bool leftFree = SKM_HidingSpot.IsFree(m_vLeft);
 		spots.Release(agents[0]);
 		SKM_HidingSpot again = TakeFor(m_Group, agents[0]);
-		SKMT_Log.Line(string.Format("HIDEFREED,keeps=%1,deadFree=%2,again=%3,searches=%4", keeps, deadFree, again != null, spots.GetSearchCount()));
+		SKMT_Log.Line(string.Format("HIDEFREED,keeps=%1,deadFree=%2,again=%3,searches=%4,unconsciousFree=%5,leftFree=%6", keeps, deadFree, again != null, spots.GetSearchCount(), unconsciousFree, leftFree));
 		if (!keeps)
 			Fail("living soldier lost the spot");
 		else if (!deadFree)
 			Fail("spot of the dead soldier is still taken");
+		else if (!unconsciousFree)
+			Fail("spot of the unconscious soldier is still taken");
+		else if (!leftFree)
+			Fail("spot of the soldier who left is still taken");
 		else if (!again || spots.GetSearchCount() != 2)
 			Fail("old result was used");
-		else if (TakeAtMoved() || spots.GetSearchCount() != 2)
-			Fail("searched again too soon");
 		else
-			m_Queue.CallLater(CheckMoved, 2500);
+			m_Queue.CallLater(CheckTooSoon, 500);
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected SKM_HidingSpot TakeAtMoved()
+	//! 分隊が離れても、前の検索から2秒は空ける。同じフレームでは、1フレームに1回の決まりだけでも断られるので、後のフレームで見る
+	protected void CheckTooSoon()
 	{
-		array<AIAgent> agents = {};
-		m_Group.GetAgents(agents);
-		return GetUtility(m_Group).SKM_GetHidingSpots().Take(SCR_ChimeraAIAgent.Cast(agents[0]), SKM_EHidePurpose.HIDE, m_Threat, m_vSite + Vector(MOVED_M, 0, 0));
+		if (TakeFrom(m_Threat, m_vSite + Vector(MOVED_M, 0, 0)) || GetSpots().GetSearchCount() != 2)
+			Fail("searched again too soon");
+		else
+			m_Queue.CallLater(CheckMoved, 2000);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -286,7 +304,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	{
 		array<AIAgent> agents = {};
 		m_Group.GetAgents(agents);
-		if (!TakeAtMoved() || GetUtility(m_Group).SKM_GetHidingSpots().GetSearchCount() != 3)
+		if (!TakeFrom(m_Threat, m_vSite + Vector(MOVED_M, 0, 0)) || GetSpots().GetSearchCount() != 3)
 		{
 			Fail("did not search again after the squad moved");
 			return;
@@ -404,6 +422,81 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 		}
 
 		m_vKept = spot.m_vPos;
+		m_Queue.CallLater(CheckStep, RECHECK_MS);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 今の場所は隠れるが、敵が 9 m 動くと見える、敵の位置。同じ条件とみなす距離 (10 m) より、近くにする
+	protected SKM_Threat FindStep(out SKM_Threat exposing)
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(agents[0].GetControlledEntity().FindComponent(AIPathfindingComponent));
+		SKM_HidingSpot held = GetSpots().GetTaken(agents[0]);
+		for (float distanceM = 15; distanceM <= 45; distanceM += 10)
+		{
+			for (int angle = 0; angle < 360; angle += 5)
+			{
+				vector dir = Vector(Math.Sin(angle * Math.DEG2RAD), 0, Math.Cos(angle * Math.DEG2RAD));
+				vector pos = m_vKept + dir * distanceM;
+				vector moved = pos + Vector(-dir[2], 0, dir[0]) * 9;
+				pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+				moved[1] = GetGame().GetWorld().GetSurfaceY(moved[0], moved[2]);
+				SKM_Threat threat = SKMT_Threat.At(pos);
+				exposing = SKMT_Threat.At(moved);
+				SKM_HidingSpotSearch before = new SKM_HidingSpotSearch(SKM_EHidePurpose.HIDE, threat, m_vCenter, pathfinding);
+				SKM_HidingSpotSearch after = new SKM_HidingSpotSearch(SKM_EHidePurpose.HIDE, exposing, m_vCenter, pathfinding);
+				if (!after.StillFits(held) && before.StillFits(held))
+					return threat;
+			}
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 調べ直すのは、2秒に1回まで。その間は、見える位置に敵が来ても、前の判断のままにする
+	protected void CheckStep()
+	{
+		SKM_Threat threat = FindStep(m_Exposing);
+		if (!threat)
+		{
+			Fail("no step of the enemy exposes the spot");
+			return;
+		}
+
+		SKM_HidingSpot spot = TakeFrom(threat, m_vCenter);
+		if (!spot || spot.m_vPos != m_vKept || GetSpots().GetSearchCount() != m_iSearches)
+		{
+			Fail("soldier left a spot that still hides");
+			return;
+		}
+
+		spot = TakeFrom(SKMT_Threat.At(m_vKept), m_vCenter);
+		if (!spot || spot.m_vPos != m_vKept || GetSpots().GetSearchCount() != m_iSearches)
+		{
+			Fail("checked the spot again too soon");
+			return;
+		}
+
+		m_Queue.CallLater(CheckSteppedOut, RECHECK_MS);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵が、同じ条件とみなす距離の中で動いても、見えるようになったら、その場所を返さない
+	protected void CheckSteppedOut()
+	{
+		SKM_HidingSpot spot = TakeFrom(m_Exposing, m_vCenter);
+		if (spot && spot.m_vPos == m_vKept || GetSpots().GetSearchCount() != m_iSearches + 1)
+		{
+			Fail("kept a spot exposed by a short step");
+			return;
+		}
+
+		m_iSearches = GetSpots().GetSearchCount();
+		if (spot)
+			m_vKept = spot.m_vPos;
+
 		m_Queue.CallLater(CheckExposed, RECHECK_MS);
 	}
 
@@ -509,6 +602,28 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 		else if (m_iTries < 2 || vector.DistanceXZ(spot.m_vPos, m_vFar) > SKM_HidingSpotSearch.RADIUS_M + 1)
 			Fail("the far spot is wrong");
 		else
+			WaitForCalm();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void WaitForCalm()
+	{
+		SaveHoldTimes();
+		SKM_AlertTuning.s_iWaryHoldMs = 0;
+		m_Queue.CallLater(CheckCalmed, 1000, true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 平時に戻った分隊は、起きていても、場所を手放す
+	protected void CheckCalmed()
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		m_iCalmS++;
+		bool calm = GetUtility(m_Group).SKM_GetState().GetStage() == SKM_EAlertStage.CALM;
+		if (calm && agents[0].GetLOD() < AIAgent.GetMaxLOD() && !GetSpots().GetTaken(agents[0]))
 			Finish();
+		else if (m_iCalmS > 30)
+			Fail(string.Format("calm squad keeps the spot,calm=%1", calm));
 	}
 }

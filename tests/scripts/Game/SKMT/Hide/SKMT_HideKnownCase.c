@@ -67,9 +67,31 @@ class SKMT_HideKnownCase : SKMT_Case
 		SKMT_Log.Line(string.Format("HIDEKNOWN,t=%1,unknownChecked=%2,pos=%3,known=%4,aboveGroundM=%5", m_iWatchedS, m_bUnknownChecked, threat.GetPos(), known.Count(), threat.GetPos()[1] - GetGame().GetWorld().GetSurfaceY(threat.GetPos()[0], threat.GetPos()[2])));
 		if (!m_bUnknownChecked)
 			Fail("never saw the squad without a known enemy");
-		else if (!known.Contains(threat.GetPos()))
+		else if (!known.Contains(threat.GetPos()) || !AreKnown(threat, known))
 			Fail("threat is not at a known position");
 		else
 			Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 隠れる相手の位置が、2つ目から後も、すべて、分隊の知っている位置か
+	protected bool AreKnown(notnull SKM_Threat threat, notnull array<vector> known)
+	{
+		array<vector> eyes = {};
+		threat.GetEyes(m_Group.GetOrigin(), false, eyes);
+		foreach (vector eye : eyes)
+		{
+			bool found;
+			foreach (vector pos : known)
+			{
+				if (vector.DistanceXZ(eye, pos) < 0.1)
+					found = true;
+			}
+
+			if (!found)
+				return false;
+		}
+
+		return true;
 	}
 }

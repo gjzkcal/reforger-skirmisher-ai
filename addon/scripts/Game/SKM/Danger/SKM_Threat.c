@@ -19,7 +19,15 @@ class SKM_Threat : Managed
 	protected static const float SIDE_RATIO = 0.1;
 	protected static const float SIDE_MAX_M = 10;
 
+	// 本体は、10秒気づかないだけで、敵を「見失った」とする。そのくらいでは、まだ近くにいるので、今いる敵と同じに扱う
+	protected static const float LOST_RECENT_S = 30;
+	// 方向だけの敵どうしを、同じ敵とみなす、方向の差 (約10度) の余弦
+	protected static const float SAME_DIRECTION_COS = 0.985;
+
 	protected ref array<vector> m_aPositions = {};
+	// 方向だけから作ったときに入る。どこから見て、どの方向か
+	protected vector m_vFrom;
+	protected vector m_vDirection;
 
 	//------------------------------------------------------------------------------------------------
 	//! 分隊が知っている、生きている敵から作る。知っている敵がいなければ null
@@ -29,8 +37,14 @@ class SKM_Threat : Managed
 		if (!utility.m_Perception || !SKM_AlertEvents.GetSquadPos(utility, squadPos))
 			return null;
 
+		float nowS;
+		PerceptionManager manager = GetGame().GetPerceptionManager();
+		if (manager)
+			nowS = manager.GetTime();
+
 		// 見失った敵の位置は、2分ほど前のものもある。今いる敵を、近さによらず、先に入れる
 		array<vector> known = {};
+		array<vector> recent = {};
 		array<vector> lost = {};
 		foreach (SCR_AIGroupTargetCluster cluster : utility.m_Perception.m_aTargetClusters)
 		{
@@ -39,20 +53,25 @@ class SKM_Threat : Managed
 
 			foreach (SCR_AITargetInfo target : cluster.m_aTargets)
 			{
-				// 武器をなくした敵も、本体と同じく、倒した敵として扱う (SCR_AITargetClusterState.ProcessTargets)
-				if (!target || target.m_eCategory == EAITargetInfoCategory.DESTROYED || target.m_eCategory == EAITargetInfoCategory.DISARMED)
+				if (!SKM_Exposure.IsLiveEnemy(target))
 					continue;
 
-				if (target.m_eCategory == EAITargetInfoCategory.LOST)
-					lost.Insert(target.m_vWorldPos);
-				else
+				if (target.m_eCategory != EAITargetInfoCategory.LOST)
 					known.Insert(target.m_vWorldPos);
+				else if (nowS - target.m_fTimestamp <= LOST_RECENT_S)
+					recent.Insert(target.m_vWorldPos);
+				else
+					lost.Insert(target.m_vWorldPos);
 			}
 		}
 
 		SKM_Threat threat = new SKM_Threat();
-		threat.AddNearest(known, squadPos);
-		threat.AddNearest(lost, squadPos);
+		// 撃つ相手は先頭で決まるので、先頭は、今いる敵にする。残りは、見失ったばかりの敵も混ぜて、近い順に入れる。
+		// 混ぜないと、すぐ近くの塀の裏に入った敵が、遠くの敵に押し出される
+		threat.AddNearest(known, squadPos, 1);
+		known.InsertAll(recent);
+		threat.AddNearest(known, squadPos, MAX_POSITIONS);
+		threat.AddNearest(lost, squadPos, MAX_POSITIONS);
 		if (threat.m_aPositions.IsEmpty())
 			return null;
 
@@ -69,7 +88,9 @@ class SKM_Threat : Managed
 			return null;
 
 		SKM_Threat threat = new SKM_Threat();
-		threat.m_aPositions.Insert(FindAssumedPos(from, direction.Normalized()));
+		threat.m_vFrom = from;
+		threat.m_vDirection = direction.Normalized();
+		threat.m_aPositions.Insert(FindAssumedPos(from, threat.m_vDirection));
 		return threat;
 	}
 
@@ -82,12 +103,18 @@ class SKM_Threat : Managed
 		for (float distanceM = ASSUMED_DISTANCE_M; distanceM >= ASSUMED_STEP_M; distanceM -= ASSUMED_STEP_M)
 		{
 			pos = from + dir * distanceM;
-			pos[1] = Math.Max(GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]), GetGame().GetWorld().GetOceanBaseHeight());
+			pos[1] = GroundY(pos);
 			if (IsTerrainClear(pos, from))
 				return pos;
 		}
 
 		return pos;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static float GroundY(vector pos)
+	{
+		return Math.Max(GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]), GetGame().GetWorld().GetOceanBaseHeight());
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -102,7 +129,8 @@ class SKM_Threat : Managed
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 主な敵の位置 (足もと)。見失っていない敵のうち、いちばん近いもの
+	//! 主な敵の位置 (足もと)。見失っていない敵のうち、いちばん近いもの。
+	//! 全員を見失っていれば、最後に知った位置。方向だけの敵なら、いると見なした位置
 	vector GetPos()
 	{
 		return m_aPositions[0];
@@ -136,9 +164,17 @@ class SKM_Threat : Managed
 			float sideM = Math.Min(dir.Length() * SIDE_RATIO, SIDE_MAX_M);
 			dir.Normalize();
 			vector side = Vector(-dir[2], 0, dir[0]) * sideM;
-			outEyes.Insert(eye + side);
-			outEyes.Insert(eye - side);
+			outEyes.Insert(StandingAt(eye + side, eye));
+			outEyes.Insert(StandingAt(eye - side, eye));
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 斜面では、横に動くと、目の高さも変わる。地面からの高さを保つ。建物の上の敵なら、その階の高さのまま
+	protected static vector StandingAt(vector movedEye, vector eye)
+	{
+		movedEye[1] = GroundY(movedEye) + eye[1] - GroundY(eye);
+		return movedEye;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -146,7 +182,33 @@ class SKM_Threat : Managed
 	//! 隠れると敵を見失い、敵が動いていなくても、並び順が変わるため
 	bool IsSamePlace(notnull SKM_Threat other, float toleranceM)
 	{
+		if (IsDirectionOnly() && other.IsDirectionOnly())
+			return IsSameDirection(other, toleranceM);
+
 		return IsCoveredBy(other, toleranceM) && other.IsCoveredBy(this, toleranceM);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 主な敵が、同じ場所にいるか
+	bool IsSameMain(notnull SKM_Threat other, float toleranceM)
+	{
+		if (IsDirectionOnly() && other.IsDirectionOnly())
+			return IsSameDirection(other, toleranceM);
+
+		return vector.DistanceXZ(GetPos(), other.GetPos()) <= toleranceM;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsDirectionOnly()
+	{
+		return m_vDirection != vector.Zero;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// いると見なした位置では、比べない。分隊が 1 m 動いただけでも、尾根の見え方が変わり、30 m 跳ぶことがある
+	protected bool IsSameDirection(notnull SKM_Threat other, float toleranceM)
+	{
+		return vector.Dot(m_vDirection, other.m_vDirection) >= SAME_DIRECTION_COS && vector.DistanceXZ(m_vFrom, other.m_vFrom) <= toleranceM;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -174,9 +236,9 @@ class SKM_Threat : Managed
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void AddNearest(notnull array<vector> known, vector squadPos)
+	protected void AddNearest(notnull array<vector> known, vector squadPos, int maxPositions)
 	{
-		while (m_aPositions.Count() < MAX_POSITIONS)
+		while (m_aPositions.Count() < maxPositions)
 		{
 			int nearest = FindNearestNew(known, squadPos);
 			if (nearest < 0)

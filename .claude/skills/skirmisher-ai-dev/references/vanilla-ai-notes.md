@@ -93,7 +93,8 @@
 - 線の1本が通るだけでは、AI どうしは見えないことが多い。茂みの多い場所で、見えたのは 13か所のうち6。頭と胸の高さで、体の幅だけ開いている位置では、25か所のうち19 [実測]
 - 伏せさせた兵士は、体の幅 (左右 0.2 m) だけ隠れる物の陰では、のべ 8か所のうち4か所で見えた。陰から押し出されたか、伏せるのを断られて、しゃがんだままだった。左右 0.45 m まで隠れる陰では、のべ 7か所のどこでも見えなかった [実測]
 - 物のすぐ陰では、`SetStanceChange` で伏せさせても、立つかしゃがんだままのことがある。何秒待っても、変わらなかった [実測]。`CharacterControllerComponent.CanChangeStance` で先に分かるかは、試していない
-- navmesh は、区画ごとに、要る所だけが読み込まれる。読み込まれていない所では、`GetClosestPositionOnNavmesh` が見つからずに終わる。`AIPathfindingComponent.GetNavmeshComponent()` の `IsTileLoaded(pos)` で確かめ、`LoadTileIn(pos)` で読み込みを頼める。1.7 km 離れた所でも、2.5秒後には使えた [実測]
+- navmesh は、区画ごとに、要る所だけが読み込まれる。読み込まれていない所では、`GetClosestPositionOnNavmesh` が見つからずに終わる。`AIPathfindingComponent.GetNavmeshComponent()` の `IsTileLoaded(pos)` で確かめ、`LoadTileIn(pos)` で読み込みを頼める。1.7 km 離れた所でも、2.5秒後には使えた。兵士が立っているだけでは、周りの約 30 m 四方しか読み込まれず、その外の場所は、近くでも見つからない [実測]
+- 敵の車両の車体は、乗っている敵の目の高さから引いた線を遮る。8 m 先の開けた8か所は、除かないと、6か所が「見えない」と出た。敵の近く (5 m まで) の線を飛ばすと、0か所になった [実測]
 - `AIPathfindingComponent.GetClosestPositionOnNavmesh` が返す高さは、実際の床より 1.1 m 高いことがあった。本体の遮蔽物の検索 (`GetBestCover`) の位置も、0.5 m ほど高いことがあった。体の高さで線を調べる前に、`EPhysicsLayerDefs.Static | EPhysicsLayerDefs.Terrain` で下向きに線を引いて、床に合わせる [実測]
 - 分隊が知っている敵の位置 (`SCR_AITargetInfo.m_vWorldPos`) は、足もとの高さだった (地面との差は 1 cm 未満) [実測。歩いて来る敵を見つけたとき、1回]
 - 兵士を除いて線を調べるには、`ChimeraCharacter.TraceMoveWithoutCharacters(world, param)` を使う [実測]

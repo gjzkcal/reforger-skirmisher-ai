@@ -15,6 +15,8 @@ class SKMT_HideSidesCase : SKMT_HideSiteCase
 	protected int m_iChecked;
 	protected int m_iSeenByFirst;
 	protected int m_iSeenBySecond;
+	protected int m_iSeenFromSides;
+	protected int m_iUpright;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
@@ -40,7 +42,22 @@ class SKMT_HideSidesCase : SKMT_HideSiteCase
 			return;
 		}
 
-		m_Queue.CallLater(Check, 12000);
+		m_Queue.CallLater(Load, 12000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Load()
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		if (agents.IsEmpty() || !agents[0].GetControlledEntity())
+		{
+			Fail("no soldiers");
+			return;
+		}
+
+		LoadNavmesh(m_aSites[m_iSite], agents[0].GetControlledEntity());
+		m_Queue.CallLater(Check, LOAD_MS);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -72,15 +89,17 @@ class SKMT_HideSidesCase : SKMT_HideSiteCase
 			body.GetTransform(transform);
 			transform[3] = m_aSites[m_iSite];
 			BaseGameEntity.Cast(body).Teleport(transform);
-			m_Queue.CallLater(Check, 5000);
+			m_Queue.CallLater(Load, 2000);
 			return;
 		}
 
-		SKMT_Log.Line(string.Format("HIDESIDES,checked=%1,seenByFirst=%2,seenBySecond=%3", m_iChecked, m_iSeenByFirst, m_iSeenBySecond));
+		SKMT_Log.Line(string.Format("HIDESIDES,checked=%1,seenByFirst=%2,seenBySecond=%3,seenFromSides=%4,upright=%5", m_iChecked, m_iSeenByFirst, m_iSeenBySecond, m_iSeenFromSides, m_iUpright));
 		if (m_iChecked < CHECKED_MIN)
 			Fail("too few places checked");
-		else if (m_iSeenByFirst > 0 || m_iSeenBySecond > 0)
+		else if (m_iSeenByFirst > 0 || m_iSeenBySecond > 0 || m_iSeenFromSides > 0)
 			Fail("hiding spots are visible");
+		else if (m_iUpright == 0)
+			Fail("every soldier has to lie down");
 		else
 			Finish();
 	}
@@ -101,6 +120,13 @@ class SKMT_HideSidesCase : SKMT_HideSiteCase
 
 			if (IsSeenFrom(second, spot))
 				m_iSeenBySecond++;
+
+			// 敵が数歩動いても見えない場所を選んでいるか。ずらす幅は、検索と同じ、距離の 10%
+			if (IsSeenFrom(Beside(first, spot.m_vPos, 0.1), spot) || IsSeenFrom(Beside(first, spot.m_vPos, -0.1), spot))
+				m_iSeenFromSides++;
+
+			if (spot.m_eHideStance != ECharacterStance.PRONE)
+				m_iUpright++;
 		}
 	}
 
@@ -108,6 +134,15 @@ class SKMT_HideSidesCase : SKMT_HideSiteCase
 	protected vector EnemyAt(vector site, float angle)
 	{
 		vector pos = site + Vector(Math.Sin(angle * Math.DEG2RAD), 0, Math.Cos(angle * Math.DEG2RAD)) * ENEMY_M;
+		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+		return pos;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected vector Beside(vector enemy, vector target, float ratio)
+	{
+		vector sight = target - enemy;
+		vector pos = enemy + Vector(-sight[2], 0, sight[0]) * ratio;
 		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
 		return pos;
 	}
@@ -126,9 +161,17 @@ class SKMT_HideSidesCase : SKMT_HideSiteCase
 		sight[1] = 0;
 		sight.Normalize();
 		vector side = Vector(-sight[2], 0, sight[0]) * HALF_WIDTH_M;
-		vector body = spot.m_vPos + Vector(0, heightM, 0);
 		vector eye = enemy + Vector(0, EYE_M, 0);
-		return IsLineClear(eye, body) || IsLineClear(eye, body + side) || IsLineClear(eye, body - side);
+		// 頭だけでなく、足もとから、姿勢の高さまでを調べる
+		array<float> heights = {0.2, 0.4, 0.7, 1.1, 1.4, 1.7};
+		foreach (float partM : heights)
+		{
+			vector body = spot.m_vPos + Vector(0, partM, 0);
+			if (partM <= heightM + 0.01 && (IsLineClear(eye, body) || IsLineClear(eye, body + side) || IsLineClear(eye, body - side)))
+				return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------

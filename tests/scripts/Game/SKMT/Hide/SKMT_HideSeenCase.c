@@ -59,6 +59,7 @@ class SKMT_HideSeenCase : SKMT_HideSiteCase
 	protected int m_iBlindSides;
 	protected vector m_vBlindFrom;
 	protected bool m_bOverlap;
+	protected vector m_vTrunkNear;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
@@ -91,7 +92,24 @@ class SKMT_HideSeenCase : SKMT_HideSiteCase
 			return;
 		}
 
-		m_Queue.CallLater(Search, 12000);
+		m_Queue.CallLater(Load, 12000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Load()
+	{
+		KeepAwake(m_Group);
+		KeepAwake(m_EnemyGroup);
+		m_Hider = KeepOne(m_Group);
+		m_Watcher = KeepOne(m_EnemyGroup);
+		if (!m_Hider || !m_Watcher)
+		{
+			Fail("no soldiers");
+			return;
+		}
+
+		LoadNavmesh(m_vSite, m_Hider);
+		m_Queue.CallLater(Search, LOAD_MS);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -150,10 +168,6 @@ class SKMT_HideSeenCase : SKMT_HideSiteCase
 	//------------------------------------------------------------------------------------------------
 	protected void Search()
 	{
-		KeepAwake(m_Group);
-		KeepAwake(m_EnemyGroup);
-		m_Hider = KeepOne(m_Group);
-		m_Watcher = KeepOne(m_EnemyGroup);
 		if (!m_Hider || !m_Watcher)
 		{
 			Fail("no soldiers");
@@ -183,6 +197,12 @@ class SKMT_HideSeenCase : SKMT_HideSiteCase
 		if (m_sName == "HIDE_BUSH" && !HasKind(SKM_EHideKind.PLANT) || m_sName == "HIDE_TOWN" && !HasKind(SKM_EHideKind.BUILDING))
 		{
 			Fail("expected kind is missing");
+			return;
+		}
+
+		if (m_sName == "HIDE_GROVE" && !HasTree())
+		{
+			Fail("no spot behind a tree");
 			return;
 		}
 
@@ -268,6 +288,33 @@ class SKMT_HideSeenCase : SKMT_HideSiteCase
 		}
 
 		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 木の陰の場所があるか。種類では、木と茂みを見分けられない
+	protected bool HasTree()
+	{
+		foreach (SKM_HidingSpot spot : m_aSpots)
+		{
+			m_iTrees = 0;
+			m_iBushes = 0;
+			m_vTrunkNear = spot.m_vPos;
+			GetGame().GetWorld().QueryEntitiesBySphere(spot.m_vPos, 1.5, CountTrunk);
+			if (spot.m_eKind == SKM_EHideKind.PLANT && m_iTrees > 0 && m_iBushes == 0)
+				return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 枝の届く範囲では、離れた木も拾うので、幹の位置で見る
+	protected bool CountTrunk(IEntity entity)
+	{
+		if (vector.DistanceXZ(entity.GetOrigin(), m_vTrunkNear) < 1.5)
+			CountEntity(entity);
+
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
