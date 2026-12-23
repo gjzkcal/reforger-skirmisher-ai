@@ -5,6 +5,7 @@ modded class SCR_AIGroupUtilityComponent
 	protected ref SKM_SquadAlertSensors m_SKM_Sensors;
 	protected ref SKM_VehicleGunnerHold m_SKM_GunnerHold;
 	protected ref SKM_SquadMovement m_SKM_Movement;
+	protected ref SKM_SquadHidingSpots m_SKM_HidingSpots;
 
 	//------------------------------------------------------------------------------------------------
 	//! この分隊の状態。最初に呼ばれたときに作る
@@ -38,6 +39,16 @@ modded class SCR_AIGroupUtilityComponent
 			m_SKM_Movement = new SKM_SquadMovement();
 
 		return m_SKM_Movement;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! この分隊が、兵士に割り当てる、身を隠せる場所。最初に呼ばれたときに作る
+	SKM_SquadHidingSpots SKM_GetHidingSpots()
+	{
+		if (!m_SKM_HidingSpots)
+			m_SKM_HidingSpots = new SKM_SquadHidingSpots(this);
+
+		return m_SKM_HidingSpots;
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -80,8 +80,23 @@
 - 守る行動の Behavior Tree (`Defend.bt`) も、武器の構えを決めない。`MoveIndividually.bt` は決める [確認 2026-12-23、1.9.0.37]
 - 兵士の prefab では、`AIPathfindingComponent` は、`ChimeraAIControlComponent` の中に入っている。`SCR_BaseContainerTools.FindComponentSource` は、いちばん外側のコンポーネントしか探さないので、`GetComponentSourceChildren` で中を見る。実行中のエンティティの `FindComponent` では、直接見つかる [実測 2026-12-23]
 - 分隊のウェイポイントの先頭に、移動先を割り込ませられる (`AddWaypointAt(wp, 0)`)。割り込ませた移動先に着いた後、分隊は元のウェイポイントに戻る [実測]
-- 遮蔽物の検索は、`ChimeraCoverManagerComponent.GetBestCover`。同期で、経路探索を含むので重い [未確認]
+- 遮蔽物の検索は、`ChimeraCoverManagerComponent.GetBestCover`。同期で、1回に1か所を返す。続けて別の場所を得るには、見つけた場所を `SCR_AICoverLock` で占有してから、もう一度呼ぶ。返すのは、墓石や幹など、弾を止める物のそばで、敵から見えない場所とは限らない。茂みは返さない [実測 2026-12-23、1.9.0.37]
 - 「道路の上か」は、`RoadNetworkManager.GetClosestRoad` で調べられる [実測]
+
+## 視界と、スクリプトの線
+
+専用サーバーで、敵の兵士の知覚 (`PerceptionComponent.FindTargetPerceptionObject` の `GetTimeSinceSeen`) と、スクリプトの線 (`TraceMove`) を比べた結果 (2026-12-23、1.9.0.37)。
+
+- AI の視界の設定は、`ChimeraSystemsConfig.conf` の `VisionTraceLayer` で、値は `0x8000` (`ViewGeometry`) だけ [確認]。しかし、スクリプトの線は、このレイヤーでは、茂みにも木の幹にも当たらない。茂みは `Foliage`、幹や墓石は `Projectile` などで当たる [実測]
+- 茂みと太い幹は、AI の視界を遮る。消す前は、80回の記録で一度も見えず、消すと、80回とも見えた (ハシバミ、ヨシ、カバノキ、太い松の幹)。ニワトコは、見えることがあった。イラクサは、遮らなかった [実測]
+- 草も、AI の視界を遮る。スクリプトの線には、当たらない。公式の更新履歴では、1.8.0.10 (2026-08-13) で、草とカモネットが AI の視界を遮るようになった。線の通る位置で、互いに見えたのは、しゃがむと 19か所のうち10、立つと 55か所のうち43だった [実測。見えない原因が草かは、推測]。草の有無をスクリプトで調べる手段は、見つからなかった
+- 線の1本が通るだけでは、AI どうしは見えないことが多い。茂みの多い場所で、見えたのは 13か所のうち6。頭と胸の高さで、体の幅だけ開いている位置では、25か所のうち19 [実測]
+- 伏せさせた兵士は、体の幅 (左右 0.2 m) だけ隠れる物の陰では、のべ 8か所のうち4か所で見えた。陰から押し出されたか、伏せるのを断られて、しゃがんだままだった。左右 0.45 m まで隠れる陰では、のべ 7か所のどこでも見えなかった [実測]
+- 物のすぐ陰では、`SetStanceChange` で伏せさせても、立つかしゃがんだままのことがある。何秒待っても、変わらなかった [実測]。`CharacterControllerComponent.CanChangeStance` で先に分かるかは、試していない
+- navmesh は、区画ごとに、要る所だけが読み込まれる。読み込まれていない所では、`GetClosestPositionOnNavmesh` が見つからずに終わる。`AIPathfindingComponent.GetNavmeshComponent()` の `IsTileLoaded(pos)` で確かめ、`LoadTileIn(pos)` で読み込みを頼める。1.7 km 離れた所でも、2.5秒後には使えた [実測]
+- `AIPathfindingComponent.GetClosestPositionOnNavmesh` が返す高さは、実際の床より 1.1 m 高いことがあった。本体の遮蔽物の検索 (`GetBestCover`) の位置も、0.5 m ほど高いことがあった。体の高さで線を調べる前に、`EPhysicsLayerDefs.Static | EPhysicsLayerDefs.Terrain` で下向きに線を引いて、床に合わせる [実測]
+- 分隊が知っている敵の位置 (`SCR_AITargetInfo.m_vWorldPos`) は、足もとの高さだった (地面との差は 1 cm 未満) [実測。歩いて来る敵を見つけたとき、1回]
+- 兵士を除いて線を調べるには、`ChimeraCharacter.TraceMoveWithoutCharacters(world, param)` を使う [実測]
 
 ## 車両
 
