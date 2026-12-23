@@ -36,6 +36,8 @@ class SKM_SquadMovement
 		m_fNextUpdateMs = nowMs + UPDATE_INTERVAL_MS;
 
 		bool avoid = ShouldAvoidRoads(utility, activity);
+		// プレイヤーの分隊は、警戒の間に移動を終えると、道路を避けるのをやめる。そのときに下ろすと、交戦の最中でも、下ろさせてしまう
+		bool lowerWeapons = !avoid && (!IsAlert(utility) || SCR_AIFollowActivity.Cast(activity));
 		array<AIAgent> agents = {};
 		utility.m_Owner.GetAgents(agents);
 		bool anyInVehicle = false;
@@ -51,7 +53,7 @@ class SKM_SquadMovement
 
 			if (soldier.m_InfoComponent && soldier.m_InfoComponent.HasUnitState(EUnitState.IN_VEHICLE))
 				anyInVehicle = true;
-			else
+			else if (avoid || lowerWeapons)
 				UpdateWeapon(soldier, avoid);
 		}
 
@@ -63,26 +65,71 @@ class SKM_SquadMovement
 
 		// 移動の途中でコストを変えても、今の道筋は変わらない。移動を組み立て直すと、道筋も計算し直される。
 		// 車両に乗っている兵士がいる間は、組み立て直さない。本体は、移動を組み立てるときに、車両の乗り降りも決め直す。
-		// 後で全員が降りても、やり直さない。降りた分隊を、また車両に乗せることがあるため
-		bool restart = !starting && !anyInVehicle && activity && activity.IsInherited(SCR_AIMoveActivity) && activity.GetActionState() == EAIActionState.RUNNING;
+		// 後で全員が降りても、やり直さない
+		bool restart = !starting && !anyInVehicle && CanRestartMove(utility, activity);
 		SKM_Log.Line(string.Format("MOVEMENT,AVOID_ROADS,on=%1,restart=%2,squad=%3", avoid, restart, utility.m_Owner));
 		return restart;
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 降りて歩いている分隊が、また車両に乗ることになるなら、偽を返す。本体は、移動を組み立てるときに、全員が降りていて、
+	// 分隊の車両に乗り切れるなら、乗るよう命じる (MovePlanning.bt。1.9.0.37、2026-12-23 に読んで確かめた)。
+	// 車両の数だけでは決めない。守る行動で使った銃座なども、分隊の車両として残り続ける
+	protected bool CanRestartMove(notnull SCR_AIGroupUtilityComponent utility, SCR_AIActionBase activity)
+	{
+		SCR_AIMoveActivity move = SCR_AIMoveActivity.Cast(activity);
+		if (!move || move.GetActionState() != EAIActionState.RUNNING)
+			return false;
+
+		SKM_CanGroupDriveTest test = new SKM_CanGroupDriveTest();
+		return !move.m_bUseVehicles.m_Value || !test.Test(utility.m_Owner);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsAlert(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		return SKM_Settings.Get().m_bMovement && utility.SKM_GetState().GetStage() >= SKM_EAlertStage.WARY;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected bool ShouldAvoidRoads(notnull SCR_AIGroupUtilityComponent utility, SCR_AIActionBase activity)
 	{
-		if (!SKM_Settings.Get().m_bMovement || utility.SKM_GetState().GetStage() < SKM_EAlertStage.WARY)
+		if (!IsAlert(utility))
 			return false;
 
 		// プレイヤーの分隊の AI は、移動を命じられている間だけ、道筋を選ぶ。プレイヤーに付いて歩いている間に道路を避けると、
 		// 道路を歩くプレイヤーから、離れてしまう
-		if (utility.m_Owner.IsSlave() || utility.m_Owner.GetPlayerCount(true) > 0)
+		if (utility.SKM_IsPlayerSquad())
 			return activity && activity.IsInherited(SCR_AIMoveActivity);
 
 		// AI だけの分隊が、護衛などで、プレイヤーに付いて歩く間も、同じ理由で、本体のままにする
 		SCR_AIFollowActivity follow = SCR_AIFollowActivity.Cast(activity);
-		return !follow || !IsPlayer(follow.m_Entity.m_Value);
+		return !follow || !HasPlayer(follow.m_Entity.m_Value);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! プレイヤーの兵士か、プレイヤーが乗っている車両か
+	protected bool HasPlayer(IEntity entity)
+	{
+		if (!entity)
+			return false;
+
+		if (IsPlayer(entity))
+			return true;
+
+		BaseCompartmentManagerComponent seats = BaseCompartmentManagerComponent.Cast(entity.FindComponent(BaseCompartmentManagerComponent));
+		if (!seats)
+			return false;
+
+		array<BaseCompartmentSlot> slots = {};
+		seats.GetCompartments(slots);
+		foreach (BaseCompartmentSlot slot : slots)
+		{
+			if (IsPlayer(slot.GetOccupant()))
+				return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -139,9 +186,10 @@ class SKM_SquadMovement
 		if (!action)
 			return;
 
-		// 下ろすのは、待機の間にも行う。段階が下がったときに、待機や、ほかの行動をしていた兵士が、構えたまま歩き続けるため
+		// 下ろすのは、待機と、守る行動の間にも行う。段階が下がったときに、ほかの行動をしていた兵士が、構えたままになるため。
+		// 守る行動の Behavior Tree (Defend.bt) も、構えを決めない (1.9.0.37、2026-12-23 に読んで確かめた)
 		bool inFormation = action.IsInherited(SCR_AIMoveInFormationBehavior);
-		if (!inFormation && (raise || !action.IsInherited(SCR_AIIdleBehavior)))
+		if (!inFormation && (raise || !(action.IsInherited(SCR_AIIdleBehavior) || action.IsInherited(SCR_AIDefendBehavior))))
 			return;
 
 		if (controller.IsWeaponRaised() != raise)
@@ -167,10 +215,19 @@ class SKM_SquadMovement
 		if (!prefabData)
 			return COSTS_VANILLA;
 
-		IEntityComponentSource source = SCR_BaseContainerTools.FindComponentSource(IEntitySource.Cast(prefabData.GetPrefab()), AIPathfindingComponent);
+		// 経路探索のコンポーネントは、AI の制御のコンポーネントの中に入っている。FindComponentSource は、いちばん外側しか探さない
+		IEntityComponentSource control = SCR_BaseContainerTools.FindComponentSource(IEntitySource.Cast(prefabData.GetPrefab()), AIControlComponent);
 		ResourceName costs;
-		if (source)
-			source.Get("AreaCosts", costs);
+		if (control)
+		{
+			array<IEntityComponentSource> children = {};
+			SCR_BaseContainerTools.GetComponentSourceChildren(control, children);
+			foreach (IEntityComponentSource child : children)
+			{
+				if (child.GetClassName() == "AIPathfindingComponent")
+					child.Get("AreaCosts", costs);
+			}
+		}
 
 		if (costs.IsEmpty())
 			return COSTS_VANILLA;
@@ -199,8 +256,11 @@ class SKM_SquadMovement
 			return;
 		}
 
-		m_bSameFormationBefore = formation && IsStaggered(formation.GetFormation());
-		m_bSameHandlerFormationBefore = movement && IsStaggered(movement.GetFormationDefinition(AIGroupMovementComponent.DEFAULT_HANDLER_ID));
+		// 設定が指定した隊形は、戻すときの設定から決め直す。警戒の間に、その指定が外れていることがあるため (ウェイポイントの設定など)
+		SCR_AIGroupFormationSettingBase current = SCR_AIGroupFormationSettingBase.Cast(settings.GetCurrentSetting(SCR_AIGroupFormationSettingBase));
+		bool fromSetting = VanillaFormation(current, 0) == typename.EnumToString(SCR_EAIGroupFormation, SCR_EAIGroupFormation.StaggeredColumn);
+		m_bSameFormationBefore = !fromSetting && formation && IsStaggered(formation.GetFormation());
+		m_bSameHandlerFormationBefore = !fromSetting && movement && IsStaggered(movement.GetFormationDefinition(AIGroupMovementComponent.DEFAULT_HANDLER_ID));
 		m_Formation = SCR_AIGroupFormationSetting.Create(SCR_EAISettingOrigin.BEHAVIOR, SCR_EAIGroupFormation.StaggeredColumn);
 		settings.AddSetting(m_Formation, false);
 	}

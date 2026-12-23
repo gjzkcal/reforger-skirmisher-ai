@@ -10,7 +10,7 @@ class SKM_Settings
 	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Soldiers stay quiet until the enemy knows where they are.")]
 	bool m_bVoice;
 
-	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads that expect contact leave roads and move through concealment.")]
+	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads that expect contact avoid roads, move in a staggered column and keep their weapons raised.")]
 	bool m_bMovement;
 
 	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads take cover before opening fire, and hide when hit by an unseen shooter.")]

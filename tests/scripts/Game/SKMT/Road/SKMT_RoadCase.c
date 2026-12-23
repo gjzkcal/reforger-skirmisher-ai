@@ -47,13 +47,14 @@ class SKMT_RoadCase : SKMT_Case
 	static const float AVOID_ROAD_MAX = 0.5;
 	static const float AVOID_RAISED_MIN = 0.7;
 	static const float CALM_RAISED_MAX = 0.2;
-	static const string AVOID_FORMATION = "StaggeredColumn";
 	static const string VANILLA_FORMATION = "Wedge";
 
 	protected RoadNetworkManager m_Roads;
 	protected vector m_vFrom;
 	protected vector m_vTo;
 	protected AIWaypoint m_Waypoint;
+	// 組み立て直しの後も、次のウェイポイントが、順番どおりに残っているのを見る。ケースは、最初の目的地に着いたら終わる
+	protected AIWaypoint m_NextWaypoint;
 	protected bool m_bChanged;
 	protected bool m_bAvoidedBeforeCalm;
 	protected bool m_bWaypointKept = true;
@@ -142,7 +143,8 @@ class SKMT_RoadCase : SKMT_Case
 	protected void Go()
 	{
 		m_Waypoint = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_vTo));
-		if (!m_Group || !m_Waypoint)
+		m_NextWaypoint = AIWaypoint.Cast(SpawnAt(WP_MOVE, m_vFrom));
+		if (!m_Group || !m_Waypoint || !m_NextWaypoint)
 		{
 			Fail("no group or waypoint");
 			return;
@@ -151,6 +153,10 @@ class SKMT_RoadCase : SKMT_Case
 		LogSoldiers();
 		m_Waypoint.SetCompletionRadius(COMPLETION_M);
 		m_Group.AddWaypoint(m_Waypoint);
+		// 着いた後も見続けるケースでは、次の目的地へ歩き出させない
+		if (m_sName != "ROAD_SETTLED")
+			m_Group.AddWaypoint(m_NextWaypoint);
+
 		m_Queue.CallLater(Sample, SAMPLE_MS, true);
 	}
 
@@ -212,7 +218,7 @@ class SKMT_RoadCase : SKMT_Case
 		{
 			array<AIWaypoint> waypoints = {};
 			m_Group.GetWaypoints(waypoints);
-			if (!waypoints.Contains(m_Waypoint))
+			if (waypoints.Find(m_Waypoint) != 0 || (m_sName != "ROAD_SETTLED" && waypoints.Find(m_NextWaypoint) != 1))
 				m_bWaypointKept = false;
 		}
 
@@ -259,10 +265,9 @@ class SKMT_RoadCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! フックが、この Mod が兵士の武器を下ろしたときに呼ぶ
-	void OnLoweredByMod(notnull SCR_ChimeraAIAgent soldier)
+	override void OnWeaponSetByMod(notnull SCR_ChimeraAIAgent soldier, bool raised)
 	{
-		if (!m_aLoweredByMod.Contains(soldier))
+		if (!raised && !m_aLoweredByMod.Contains(soldier))
 			m_aLoweredByMod.Insert(soldier);
 	}
 
@@ -516,7 +521,7 @@ class SKMT_RoadCase : SKMT_Case
 
 		if (!m_bWaypointKept)
 		{
-			Fail("the waypoint was removed before arrival");
+			Fail("a waypoint was removed or reordered before arrival");
 			return;
 		}
 
@@ -660,16 +665,6 @@ class SKMT_RoadCase : SKMT_Case
 			joined += share.ToString(4, 2) + " ";
 
 		return joined;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected string FormationName()
-	{
-		AIGroupMovementComponent movement = AIGroupMovementComponent.Cast(m_Group.FindComponent(AIGroupMovementComponent));
-		if (!movement || !movement.GetFormationDefinition(0))
-			return "-";
-
-		return movement.GetFormationDefinition(0).GetName();
 	}
 
 	//------------------------------------------------------------------------------------------------

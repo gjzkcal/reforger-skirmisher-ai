@@ -1,5 +1,5 @@
-//! 警戒の分隊と、平時の分隊の間で、兵士を1人ずつ入れ替える。道路を避ける印が、移った先の分隊に合うかを見る。
-//! 歩かせないので、道筋そのものは見ない
+//! 警戒の分隊と、平時の分隊の間で、兵士を1人ずつ入れ替える。道路を避ける印が、移った先の分隊に合うかと、
+//! この Mod が構えさせた武器を、移った先の平時の分隊が下ろすかを見る。歩かせないので、道筋そのものは見ない
 class SKMT_RoadTransferCase : SKMT_Case
 {
 	static const int SPAWN_WAIT_MS = 6000;
@@ -9,6 +9,7 @@ class SKMT_RoadTransferCase : SKMT_Case
 
 	protected SCR_ChimeraAIAgent m_FromWary;
 	protected SCR_ChimeraAIAgent m_FromCalm;
+	protected bool m_bLoweredByMod;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
@@ -68,11 +69,45 @@ class SKMT_RoadTransferCase : SKMT_Case
 			return;
 		}
 
+		RaiseBeforeMoving();
+		m_Queue.CallLater(KeepRaisedUntilLowered, 200, true);
 		m_Group.RemoveAgent(m_FromWary);
 		m_ThirdGroup.RemoveAgent(m_FromCalm);
 		m_ThirdGroup.AddAgent(m_FromWary);
 		m_Group.AddAgent(m_FromCalm);
-		m_Queue.CallLater(Judge, UPDATE_WAIT_MS);
+		m_Queue.CallLater(Judge, UPDATE_WAIT_MS * 2);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 移る前に、この Mod が構えさせた状態にする。立ち止まっている分隊では、この Mod は構えさせないため
+	protected void RaiseBeforeMoving()
+	{
+		ChimeraCharacter body = ChimeraCharacter.Cast(m_FromWary.GetControlledEntity());
+		if (!body || !SKM_Settings.Get().m_bMovement)
+			return;
+
+		m_FromWary.m_SKM_bRaisedWeapon = true;
+		body.GetCharacterController().SetWeaponRaised(true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void OnWeaponSetByMod(notnull SCR_ChimeraAIAgent soldier, bool raised)
+	{
+		if (soldier == m_FromWary && !raised)
+			m_bLoweredByMod = true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 下りたのを次の見直しで見てから、印が消えるので、待つ間に、本体の待機の動作が先に下ろすことがある。
+	// その回は、この Mod が下ろしたかを見られないので、もう一度構えさせる
+	protected void KeepRaisedUntilLowered()
+	{
+		if (!m_FromWary || m_bLoweredByMod || !m_FromWary.m_SKM_bRaisedWeapon)
+			return;
+
+		ChimeraCharacter body = ChimeraCharacter.Cast(m_FromWary.GetControlledEntity());
+		if (body && !body.GetCharacterController().IsWeaponRaised())
+			body.GetCharacterController().SetWeaponRaised(true);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -85,7 +120,7 @@ class SKMT_RoadTransferCase : SKMT_Case
 		}
 
 		bool swapped = m_FromWary.GetParentGroup() == m_ThirdGroup && m_FromCalm.GetParentGroup() == m_Group;
-		SKMT_Log.Line(string.Format("ROADTRANSFER,swapped=%1,toCalm=%2,toWary=%3", swapped, m_FromWary.m_SKM_bAvoidsRoads, m_FromCalm.m_SKM_bAvoidsRoads));
+		SKMT_Log.Line(string.Format("ROADTRANSFER,swapped=%1,toCalm=%2,toWary=%3,loweredByMod=%4,stillMarked=%5", swapped, m_FromWary.m_SKM_bAvoidsRoads, m_FromCalm.m_SKM_bAvoidsRoads, m_bLoweredByMod, m_FromWary.m_SKM_bRaisedWeapon));
 		if (!swapped)
 			Fail("the soldiers did not change squads");
 		else if (!StagesAsPlanned())
@@ -94,6 +129,8 @@ class SKMT_RoadTransferCase : SKMT_Case
 			Fail("still avoids roads in the calm squad");
 		else if (m_FromCalm.m_SKM_bAvoidsRoads != SKM_Settings.Get().m_bMovement)
 			Fail("wrong routes in the wary squad");
+		else if (m_bLoweredByMod != SKM_Settings.Get().m_bMovement || m_FromWary.m_SKM_bRaisedWeapon)
+			Fail("the weapon raised by the mod was not lowered in the calm squad");
 		else
 			Finish();
 	}
@@ -107,16 +144,5 @@ class SKMT_RoadTransferCase : SKMT_Case
 			return false;
 
 		return wary.SKM_GetState().GetStage() >= SKM_EAlertStage.WARY && calm.SKM_GetState().GetStage() == SKM_EAlertStage.CALM;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected SCR_ChimeraAIAgent LastSoldier(notnull SCR_AIGroup group)
-	{
-		array<AIAgent> agents = {};
-		group.GetAgents(agents);
-		if (agents.IsEmpty())
-			return null;
-
-		return SCR_ChimeraAIAgent.Cast(agents[agents.Count() - 1]);
 	}
 }

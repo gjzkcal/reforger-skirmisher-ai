@@ -2,7 +2,7 @@
 # Mod とテストをコンパイルだけする (compile。Workbench)、ゲーム本体の診断版で自動テストを流す (run)、
 # または専用サーバーの診断版で自動テストを流す (server。複数台を同時に起動するのが parallel)。
 # 使い方: bash tools/test.sh compile
-#         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD)、ALL を + でつないだもの。既定は BASIC。STAGE、VEHICLE、GUNNER、ALL は 10分では終わらないので、上限の分を付ける。目安は docs/development.md] [上限の分]
+#         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD)、ALL を + でつないだもの。既定は BASIC。STAGE、VEHICLE、GUNNER、ROAD、ALL は 10分では終わらないので、上限の分を付ける。目安は docs/development.md] [上限の分]
 #         bash tools/test.sh server [組] [上限の分]   専用サーバーの診断版で流す (SKM_SERVER_DIR が要る)
 #         bash tools/test.sh parallel [組を , で区切ったもの] [上限の分]   組ごとに専用サーバーを1台ずつ同時に起動して流す。
 #             既定は、ALL を3つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE+ROAD と、45分。45分は、この分け方に合わせた値なので、
@@ -41,7 +41,7 @@ DOCS="$USERPROFILE/OneDrive/Documents/My Games"
 if [ "$MODE" = "parallel" ]; then
   [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
   # 既定の分け方は、組の時間がなるべくそろうもの。2026-12-22 に3台で流して、GUNNER が約33分、VEHICLE+VOICE が約31分、
-  # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は、その後に足した組で、約8分
+  # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は、その後に足した組で、約13分 (2026-12-23)
   SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+ROAD}"
   LIMIT_MIN="${3:-45}"
   IFS=',' read -r -a PARTS <<< "$SPEC"

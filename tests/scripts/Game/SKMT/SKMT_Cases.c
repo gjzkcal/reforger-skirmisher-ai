@@ -64,8 +64,29 @@ class SKMT_Cases
 		if (name == "ROAD_TRANSFER")
 			return new SKMT_RoadTransferCase();
 
-		if (name == "ROAD_FOLLOW")
+		if (name == "ROAD_FOLLOW" || name == "ROAD_FOLLOW_VEHICLE")
 			return new SKMT_RoadFollowCase();
+
+		if (name == "ROAD_PLAYER")
+			return new SKMT_RoadPlayerCase();
+
+		if (name == "ROAD_FORMATION")
+			return new SKMT_RoadFormationCase();
+
+		if (name == "ROAD_WOUNDED")
+			return new SKMT_RoadWoundedCase();
+
+		if (name == "ROAD_VEHICLE")
+			return new SKMT_RoadVehicleCase();
+
+		if (name == "ROAD_NO_SEAT")
+			return new SKMT_RoadNoSeatCase();
+
+		if (name == "ROAD_DEFEND")
+			return new SKMT_RoadDefendCase();
+
+		if (name == "ROAD_PREFAB")
+			return new SKMT_RoadPrefabCase();
 
 		if (InGroup("ROAD", name))
 			return new SKMT_RoadCase();
@@ -104,7 +125,7 @@ class SKMT_Cases
 		else if (group == "VEHICLE")
 			list = {"VEHICLE_UNARMED", "VEHICLE_ARMED", "VEHICLE_SMOKE", "VEHICLE_HEAVYSMOKE", "VEHICLE_IGNITING", "VEHICLE_UNARMED_UNSHOT", "VEHICLE_GETOUT", "VEHICLE_DRIVER_WOUNDED", "VEHICLE_IMMOBILE_UNSHOT", "VEHICLE_SHOT_EARLIER", "VEHICLE_ARMED_UNSHOT"};
 		else if (group == "ROAD")
-			list = {"ROAD_CALM", "ROAD_WARY", "ROAD_STRAIGHT", "ROAD_RISE", "ROAD_FALL", "ROAD_CALMED", "ROAD_SETTLED", "ROAD_TRANSFER", "ROAD_FOLLOW"};
+			list = {"ROAD_CALM", "ROAD_WARY", "ROAD_STRAIGHT", "ROAD_RISE", "ROAD_FALL", "ROAD_CALMED", "ROAD_SETTLED", "ROAD_TRANSFER", "ROAD_FOLLOW", "ROAD_FOLLOW_VEHICLE", "ROAD_PLAYER", "ROAD_FORMATION", "ROAD_WOUNDED", "ROAD_DEFEND", "ROAD_VEHICLE", "ROAD_NO_SEAT", "ROAD_PREFAB"};
 		else if (group == "GUNNER")
 			list = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
 

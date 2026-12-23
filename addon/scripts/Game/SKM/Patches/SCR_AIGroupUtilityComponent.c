@@ -41,6 +41,13 @@ modded class SCR_AIGroupUtilityComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! プレイヤーが入っている分隊か、プレイヤーが指揮する AI の分隊か
+	bool SKM_IsPlayerSquad()
+	{
+		return m_Owner && (m_Owner.IsSlave() || m_Owner.GetPlayerCount(true) > 0);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 段階を上げるきっかけを、この分隊に伝える
 	void SKM_Stimulate(SKM_EAlertStage stage, SKM_EAlertReason reason)
 	{

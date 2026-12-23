@@ -1,7 +1,8 @@
 //! 警戒の分隊を歩かせてから、離れた所の兵士に付いて行くよう命じる。相手がプレイヤーなら、道筋、隊形、武器の構えが本体のままに戻り、
 //! AI なら道路を避けるのを見る。最後に命令を消して、付いて歩くのをやめると、また避けるのを見る。
-//! 専用サーバーにはプレイヤーがいないので、相手がプレイヤーかどうかの答えだけを、テストの側で差し替える (Hooks/SKM_SquadMovement.c)。
-//! 道筋は、兵士に付けた印で見る。歩いた跡は見ない
+//! 専用サーバーにはプレイヤーがいないので、相手がプレイヤーかどうかの答えだけを、テストの側で差し替える (ActsAsPlayer)。
+//! 道筋は、兵士に付けた印で見る。歩いた跡は見ない。
+//! ROAD_FOLLOW_VEHICLE は、付いて行く相手を、その兵士が運転席にいる車両に替える
 class SKMT_RoadFollowCase : SKMT_Case
 {
 	static const ResourceName WP_FOLLOW = "{A0509D3C4DD4475E}Prefabs/AI/Waypoints/AIWaypoint_Follow.et";
@@ -13,9 +14,9 @@ class SKMT_RoadFollowCase : SKMT_Case
 	static const int LOWER_WAIT_MS = 8000;
 	// ケースが終わるまでに追い付くと、付いて歩く行動が終わる
 	static const float TARGET_DISTANCE_M = 200;
-	static const string AVOID_FORMATION = "StaggeredColumn";
 
 	protected IEntity m_Followed;
+	protected IEntity m_Player;
 	protected AIWaypoint m_MoveWaypoint;
 	protected SCR_EntityWaypoint m_FollowWaypoint;
 	protected bool m_bFollowedIsPlayer;
@@ -26,10 +27,9 @@ class SKMT_RoadFollowCase : SKMT_Case
 	protected int m_iRaised;
 
 	//------------------------------------------------------------------------------------------------
-	//! フックが、付いて行く相手がプレイヤーかを、本体に尋ねる代わりに呼ぶ
-	bool IsFollowedPlayer(IEntity entity)
+	override bool ActsAsPlayer(notnull IEntity entity)
 	{
-		if (!m_bFollowedIsPlayer || !entity || entity != m_Followed)
+		if (!m_bFollowedIsPlayer || entity != m_Player)
 			return false;
 
 		m_iAskedAsPlayer++;
@@ -60,11 +60,22 @@ class SKMT_RoadFollowCase : SKMT_Case
 		KeepAwake(m_Group);
 		KeepAwake(m_ThirdGroup);
 		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
-		m_Followed = m_ThirdGroup.GetLeaderEntity();
-		if (!utility || !m_Followed)
+		m_Player = m_ThirdGroup.GetLeaderEntity();
+		if (!utility || !m_Player)
 		{
 			Fail("no utility or nobody to follow");
 			return;
+		}
+
+		m_Followed = m_Player;
+		if (m_sName == "ROAD_FOLLOW_VEHICLE")
+		{
+			m_Followed = SpawnAt(SKMT_VehicleCase.VEHICLE_UNARMED, m_Player.GetOrigin() + Vector(6, 0, 0));
+			if (!m_Followed || !SeatDriver(m_Followed, m_Player))
+			{
+				Fail("nobody in the followed vehicle");
+				return;
+			}
 		}
 
 		utility.SKM_Stimulate(SKM_EAlertStage.WARY, SKM_EAlertReason.GUNSHOT_FAR);
@@ -134,8 +145,15 @@ class SKMT_RoadFollowCase : SKMT_Case
 	//------------------------------------------------------------------------------------------------
 	protected void FollowPlayerAgain()
 	{
-		if (!Check("SOLDIER", true, SKM_Settings.Get().m_bMovement))
+		bool enabled = SKM_Settings.Get().m_bMovement;
+		if (!Check("SOLDIER", true, enabled))
 			return;
+
+		if (enabled && (m_iMarkedRaised != m_iSoldiers || m_iRaised != m_iSoldiers))
+		{
+			Fail("a soldier did not raise the weapon: SOLDIER");
+			return;
+		}
 
 		m_bFollowedIsPlayer = true;
 		m_Queue.CallLater(StopFollowing, UPDATE_WAIT_MS);
@@ -183,6 +201,8 @@ class SKMT_RoadFollowCase : SKMT_Case
 
 		if (!wary)
 			Fail("unexpected stage: " + step);
+		else if (m_Followed != m_Player && CompartmentAccessComponent.GetVehicleIn(m_Player) != m_Followed)
+			Fail("the player left the followed vehicle: " + step);
 		else if (following != expectFollowing)
 			Fail("unexpected activity: " + step);
 		else if (m_iSoldiers == 0 || avoids != expectAvoid || m_iAvoiding != expectAvoiding)
@@ -222,15 +242,5 @@ class SKMT_RoadFollowCase : SKMT_Case
 
 			SKMT_Log.Line(string.Format("ROADFOLLOWER,step=%1,raised=%2,byMod=%3,action=%4", step, raised, soldier.m_SKM_bRaisedWeapon, soldier.m_UtilityComponent.GetCurrentAction()));
 		}
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected string FormationName()
-	{
-		AIGroupMovementComponent movement = AIGroupMovementComponent.Cast(m_Group.FindComponent(AIGroupMovementComponent));
-		if (!movement || !movement.GetFormationDefinition(0))
-			return "-";
-
-		return movement.GetFormationDefinition(0).GetName();
 	}
 }
