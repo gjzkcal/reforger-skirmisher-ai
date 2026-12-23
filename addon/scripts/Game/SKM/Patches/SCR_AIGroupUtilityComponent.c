@@ -4,6 +4,7 @@ modded class SCR_AIGroupUtilityComponent
 	protected ref SKM_SquadState m_SKM_State;
 	protected ref SKM_SquadAlertSensors m_SKM_Sensors;
 	protected ref SKM_VehicleGunnerHold m_SKM_GunnerHold;
+	protected ref SKM_SquadMovement m_SKM_Movement;
 
 	//------------------------------------------------------------------------------------------------
 	//! この分隊の状態。最初に呼ばれたときに作る
@@ -27,6 +28,23 @@ modded class SCR_AIGroupUtilityComponent
 			m_SKM_GunnerHold = new SKM_VehicleGunnerHold();
 
 		return m_SKM_GunnerHold;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! この分隊の、道筋の選び方。最初に呼ばれたときに作る
+	SKM_SquadMovement SKM_GetMovement()
+	{
+		if (!m_SKM_Movement)
+			m_SKM_Movement = new SKM_SquadMovement();
+
+		return m_SKM_Movement;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! プレイヤーが入っている分隊か、プレイヤーが指揮する AI の分隊か
+	bool SKM_IsPlayerSquad()
+	{
+		return m_Owner && (m_Owner.IsSlave() || m_Owner.GetPlayerCount(true) > 0);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -56,7 +74,13 @@ modded class SCR_AIGroupUtilityComponent
 		if (!m_SKM_Sensors)
 			m_SKM_Sensors = new SKM_SquadAlertSensors();
 
-		m_SKM_Sensors.Tick(this, GetGame().GetWorld().GetWorldTime());
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		m_SKM_Sensors.Tick(this, nowMs);
+
+		// 本体も、移動の途中で隊員が加わると、同じ値を返して、今の行動を最初からやり直す
+		if (SKM_GetMovement().Update(this, activity, restartActivity, nowMs))
+			restartActivity = true;
+
 		return activity;
 	}
 

@@ -352,8 +352,7 @@ class SKM_VehicleGunnerHold
 	// プレイヤーが移動を命じたのに、銃手だけが残ると、プレイヤーの命令を、この Mod が変えたことになる
 	protected static bool IsAiOnlySquad(notnull SCR_AIGroupUtilityComponent utility)
 	{
-		SCR_AIGroup group = utility.m_Owner;
-		return group && !group.IsSlave() && group.GetPlayerCount(true) == 0;
+		return utility.m_Owner && !utility.SKM_IsPlayerSquad();
 	}
 
 	//------------------------------------------------------------------------------------------------

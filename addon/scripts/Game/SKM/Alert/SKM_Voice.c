@@ -14,13 +14,13 @@ class SKM_Voice
 
 		// プレイヤーが入っている分隊と、プレイヤーが指揮する AI の分隊の声は、本体のままにする。
 		// 命令への復唱や報告が聞こえないと、プレイヤーは、命令が通ったかが分からない
-		if (group.IsSlave() || group.GetPlayerCount(true) > 0)
+		SCR_AIGroupUtilityComponent utility = group.GetGroupUtilityComponent();
+		if (!utility || utility.SKM_IsPlayerSquad())
 			return false;
 
 		// 軍事の陣営でない分隊は、撃たれても、露呈のきっかけが届かない (段階のきっかけの入口で、除いている)。
 		// 止めると、ずっと声が出なくなるので、本体のままにする
-		SCR_AIGroupUtilityComponent utility = group.GetGroupUtilityComponent();
-		if (!utility || !utility.IsMilitary())
+		if (!utility.IsMilitary())
 			return false;
 
 		SKM_SquadState state = utility.SKM_GetState();

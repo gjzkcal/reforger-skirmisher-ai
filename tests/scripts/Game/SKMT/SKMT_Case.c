@@ -15,6 +15,9 @@ class SKMT_Case
 	static const float MOVE_DISTANCE_M = 60;
 	static const float MOVE_MIN_M = 15;
 
+	// 警戒以上の段階で、この Mod が指定する隊形
+	static const string AVOID_FORMATION = "StaggeredColumn";
+
 	protected string m_sName;
 	// ケースの予約は、ゲームのキューではなく、ここに積む。ケースが終わったら進めず、ケースと一緒に捨てる。
 	// ゲームのキューに積むと、途中で失敗したケースの予約が、次のケースの最中に動く
@@ -81,6 +84,32 @@ class SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! フックが、この兵士をプレイヤーと答えるかを尋ねる。専用サーバーには、プレイヤーがいないため
+	bool ActsAsPlayer(notnull IEntity entity)
+	{
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! フックが、この分隊を、プレイヤーの分隊と答えるかを尋ねる
+	bool ActsAsPlayerSquad(notnull SCR_AIGroup group)
+	{
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! フックが、この Mod が兵士の武器の構えを変えたときに呼ぶ。本体が変えたときは、呼ばれない
+	void OnWeaponSetByMod(notnull SCR_ChimeraAIAgent soldier, bool raised)
+	{
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! フックが、この Mod が移動を組み立て直させたときに呼ぶ
+	void OnMoveRestartedByMod(notnull SCR_AIGroup group)
+	{
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 次のケースに移る前に、ランナーが呼ぶ。ケースのクラスで書き換えるときは、super を呼ぶ
 	void Cleanup()
 	{
@@ -115,6 +144,26 @@ class SKMT_Case
 			if (ent)
 				SCR_EntityHelper.DeleteEntityAndChildren(ent);
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士を、車両の運転席に、すぐに座らせる
+	protected bool SeatDriver(notnull IEntity vehicle, IEntity soldier)
+	{
+		ChimeraCharacter body = ChimeraCharacter.Cast(soldier);
+		BaseCompartmentManagerComponent seats = BaseCompartmentManagerComponent.Cast(vehicle.FindComponent(BaseCompartmentManagerComponent));
+		if (!body || !seats)
+			return false;
+
+		array<BaseCompartmentSlot> slots = {};
+		seats.GetCompartments(slots);
+		foreach (BaseCompartmentSlot slot : slots)
+		{
+			if (PilotCompartmentSlot.Cast(slot))
+				return body.GetCompartmentAccessComponent().GetInVehicle(vehicle, slot, true, -1, ECloseDoorAfterActions.INVALID, false);
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -231,6 +280,28 @@ class SKMT_Case
 			return null;
 
 		return SCR_AIGroupUtilityComponent.Cast(group.FindComponent(SCR_AIGroupUtilityComponent));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊の移動が、いま使っている隊形の名前
+	protected string FormationName()
+	{
+		AIGroupMovementComponent movement = AIGroupMovementComponent.Cast(m_Group.FindComponent(AIGroupMovementComponent));
+		if (!movement || !movement.GetFormationDefinition(0))
+			return "-";
+
+		return movement.GetFormationDefinition(0).GetName();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SCR_ChimeraAIAgent LastSoldier(notnull SCR_AIGroup group)
+	{
+		array<AIAgent> agents = {};
+		group.GetAgents(agents);
+		if (agents.IsEmpty())
+			return null;
+
+		return SCR_ChimeraAIAgent.Cast(agents[agents.Count() - 1]);
 	}
 
 	//------------------------------------------------------------------------------------------------
