@@ -1,5 +1,5 @@
 //! ケースの一覧。ケースを足すときは、ここの組 (Names) に名前を足し、Create でクラスを返す。
-//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD)、ALL を、+ でつないで書ける
+//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE)、ALL を、+ でつないで書ける
 class SKMT_Cases
 {
 	static const string ALL = "ALL";
@@ -9,7 +9,7 @@ class SKMT_Cases
 	//! 組の名前と ALL は、その中のケースに広げて cases に足す。それ以外は、ケースの名前として、そのまま足す
 	static void Expand(string token, notnull array<string> cases)
 	{
-		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD"};
+		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD", "HIDE"};
 		if (token == ALL)
 		{
 			foreach (string group : groups)
@@ -91,6 +91,27 @@ class SKMT_Cases
 		if (InGroup("ROAD", name))
 			return new SKMT_RoadCase();
 
+		if (name == "HIDE_SIDES")
+			return new SKMT_HideSidesCase();
+
+		if (name == "HIDE_SHARE")
+			return new SKMT_HideShareCase();
+
+		if (name == "HIDE_PURPOSE")
+			return new SKMT_HidePurposeCase();
+
+		if (name == "HIDE_REUSE")
+			return new SKMT_HideReuseCase();
+
+		if (name == "HIDE_PARTS")
+			return new SKMT_HidePartsCase();
+
+		if (name == "HIDE_KNOWN")
+			return new SKMT_HideKnownCase();
+
+		if (InGroup("HIDE", name))
+			return new SKMT_HideSeenCase();
+
 		if (InGroup("GUNNER", name))
 		{
 			if (name.StartsWith("GUNNER_ENEMY_"))
@@ -126,6 +147,8 @@ class SKMT_Cases
 			list = {"VEHICLE_UNARMED", "VEHICLE_ARMED", "VEHICLE_SMOKE", "VEHICLE_HEAVYSMOKE", "VEHICLE_IGNITING", "VEHICLE_UNARMED_UNSHOT", "VEHICLE_GETOUT", "VEHICLE_DRIVER_WOUNDED", "VEHICLE_IMMOBILE_UNSHOT", "VEHICLE_SHOT_EARLIER", "VEHICLE_ARMED_UNSHOT"};
 		else if (group == "ROAD")
 			list = {"ROAD_CALM", "ROAD_WARY", "ROAD_STRAIGHT", "ROAD_RISE", "ROAD_FALL", "ROAD_CALMED", "ROAD_SETTLED", "ROAD_TRANSFER", "ROAD_FOLLOW", "ROAD_FOLLOW_VEHICLE", "ROAD_PLAYER", "ROAD_FORMATION", "ROAD_WOUNDED", "ROAD_DEFEND", "ROAD_VEHICLE", "ROAD_NO_SEAT", "ROAD_PREFAB"};
+		else if (group == "HIDE")
+			list = {"HIDE_GROVE", "HIDE_SIDES", "HIDE_TOWN", "HIDE_BUSH", "HIDE_FIRE_TOWN", "HIDE_FIRE_BUSH", "HIDE_SHARE", "HIDE_PURPOSE", "HIDE_REUSE", "HIDE_PARTS", "HIDE_KNOWN"};
 		else if (group == "GUNNER")
 			list = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
 
