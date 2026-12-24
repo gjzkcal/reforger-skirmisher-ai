@@ -254,7 +254,9 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		AIWaypoint wp;
 		if (getOut)
 			wp = AIWaypoint.Cast(SpawnAt(WP_GETOUT, m_vVehicleStart));
-		else if (FindLandPoint(m_vVehicleStart, distance, target))
+		// 北東には、高い木の塀がある。塀の北寄りを目的地にすると、本体の経路探索は、塀を通る道筋を選び、兵士は、塀に突き当たったまま動かなくなる
+		// (1.9.0.37、2026-12-24、専用サーバー。この Mod の移動の機能を切っても、本体の1人で移動する行動だけで、同じ点で止まった)
+		else if (FindLandPoint(m_vVehicleStart, distance, target, AvoidsTallFence()))
 			wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
 
 		if (!wp)
@@ -274,6 +276,12 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		}
 
 		m_Group.AddWaypoint(wp);
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool AvoidsTallFence()
+	{
 		return true;
 	}
 
@@ -380,7 +388,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		if (utility.GetCurrentAction())
 			activity = utility.GetCurrentAction().Type().ToString();
 
-		SKMT_Log.Line(string.Format("GUNNERACT,t=%1,activity=%2,waypoints=%3", m_iWatchedS, activity, waypoints.Count()));
+		SKMT_Log.Line(string.Format("GUNNERACT,t=%1,activity=%2,waypoints=%3,gunner=%4", m_iWatchedS, activity, waypoints.Count(), DescribeActions(gunner)));
 
 		if (m_iWatchedS == m_iGunnerOrderAtS && !GiveSecondOrder(utility, gunnerIn, held))
 			return;
@@ -664,5 +672,34 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 			return "the gunner got out but did not come to the squad";
 
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士が持っている行動と、その優先度。今の行動に * を付ける
+	protected string DescribeActions(IEntity body)
+	{
+		if (!body)
+			return "none";
+
+		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(AIControlComponent.Cast(body.FindComponent(AIControlComponent)).GetControlAIAgent());
+		if (!soldier || !soldier.m_UtilityComponent)
+			return "none";
+
+		string text;
+		array<ref AIActionBase> actions = {};
+		soldier.m_UtilityComponent.GetActions(actions);
+		foreach (AIActionBase action : actions)
+		{
+			if (!action)
+				continue;
+
+			// CustomEvaluate は、呼ぶだけで行動を終わらせるものがあるので、記録には使わない (SCR_AIProvideAmmoBehavior など)
+			if (action == soldier.m_UtilityComponent.GetCurrentAction())
+				text += "*";
+
+			text += action.Type().ToString() + ":" + action.GetPriority().ToString() + " ";
+		}
+
+		return text;
 	}
 }

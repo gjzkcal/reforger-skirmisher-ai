@@ -189,12 +189,16 @@ class SKMT_Case
 
 	//------------------------------------------------------------------------------------------------
 	//! start から distance だけ離れた、陸の上の点を探す (海に向かわせると、着けない)
-	protected bool FindLandPoint(vector start, float distance, out vector point)
+	//! \param opposite 最初に見る向きを、北東ではなく、南西にする
+	protected bool FindLandPoint(vector start, float distance, out vector point, bool opposite = false)
 	{
 		// 東西南北に、ぴったりは置かない。本体の制圧射撃の処理 (SCR_AISuppressionVolumeBox.GetOutsideEdgePos) が、
 		// 相手への向きの z が 0 のときに、ゼロ除算の例外を出す。診断版のサーバーは、そこで止まったままになる
 		// (1.9.0.37、2026-11-30。敵を真東の 40 m に置いて踏んだ)
 		array<vector> dirs = {Vector(0.8, 0, 0.6), Vector(-0.8, 0, -0.6), Vector(-0.6, 0, 0.8), Vector(0.6, 0, -0.8)};
+		if (opposite)
+			dirs.SwapItems(0, 1);
+
 		foreach (vector dir : dirs)
 		{
 			point = start + dir * distance;

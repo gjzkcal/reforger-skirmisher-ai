@@ -24,10 +24,14 @@ class SKM_AlertEvents
 		if (!GetSquadPos(utility, listenerPos))
 			return;
 
-		if (vector.DistanceXZ(listenerPos, worldPos) <= SKM_AlertTuning.s_fNearGunshotM)
-			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.GUNSHOT_NEAR);
-		else
+		if (vector.DistanceXZ(listenerPos, worldPos) > SKM_AlertTuning.s_fNearGunshotM)
+		{
 			utility.SKM_Stimulate(SKM_EAlertStage.WARY, SKM_EAlertReason.GUNSHOT_FAR);
+			return;
+		}
+
+		utility.SKM_GetState().SetDangerPos(worldPos);
+		utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.GUNSHOT_NEAR);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -121,6 +125,7 @@ class SKM_AlertEvents
 			if (!GetSquadPos(other, otherPos) || vector.DistanceXZ(pos, otherPos) > SKM_AlertTuning.s_fShoutRangeM)
 				continue;
 
+			other.SKM_GetState().SetFriendlyFightPos(pos);
 			other.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.SHOUT_HEARD);
 		}
 	}

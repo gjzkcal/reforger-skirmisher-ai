@@ -102,6 +102,9 @@ class SKM_SquadState
 	protected float m_fNextFightReportMs;
 	// 最後に、露呈のきっかけがあったときの、分隊の位置と時刻。露呈している間、きっかけのたびに更新する
 	protected vector m_vExposedPos;
+	// 敵がいそうな所と、それを覚えた時刻。敵の姿を知らない間の、隠れる向きに使う
+	protected vector m_vDangerPos;
+	protected float m_fDangerMs;
 	// 2秒おきの判定の、その時点の値。外から、後で読み直すと、分隊が動いた後の値になり、判定が早すぎたか、遅すぎたかが分からない
 	protected float m_fUnexposedAtM = -1;
 	protected float m_fFiringEnemyM = -1;
@@ -192,6 +195,30 @@ class SKM_SquadState
 	SKM_EExposeReason GetExposeReason()
 	{
 		return m_eExposeReason;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵の銃声がした所を覚える。位置は、おおよそなので、使う側は、方向だけを使う
+	void SetDangerPos(vector pos)
+	{
+		m_vDangerPos = pos;
+		m_fDangerMs = GetGame().GetWorld().GetWorldTime();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 味方が戦っている所を覚える。敵ではなく、味方の位置なので、自分で聞いた銃声があれば、そちらを残す
+	void SetFriendlyFightPos(vector pos)
+	{
+		vector known;
+		if (!GetDangerPos(known))
+			SetDangerPos(pos);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool GetDangerPos(out vector pos)
+	{
+		pos = m_vDangerPos;
+		return pos != vector.Zero && GetGame().GetWorld().GetWorldTime() - m_fDangerMs <= SKM_AlertTuning.s_iContactNearHoldMs;
 	}
 
 	//------------------------------------------------------------------------------------------------

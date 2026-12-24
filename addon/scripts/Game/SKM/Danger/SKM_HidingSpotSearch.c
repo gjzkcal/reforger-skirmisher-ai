@@ -54,6 +54,8 @@ class SKM_HidingSpotSearch
 	protected static const float FIRE_CHEST_M = 1.25;
 	// 敵のすぐ前の物で遮られていても、敵が一歩動けば見える。その分は、線を調べない
 	protected static const float NEAR_THREAT_M = 5;
+	// 歩く間に見えるかを調べる間隔
+	protected static const float WAY_STEP_M = 4;
 	// 床を探す範囲
 	protected static const float FLOOR_ABOVE_M = 0.5;
 	protected static const float FLOOR_BELOW_M = 2;
@@ -371,7 +373,8 @@ class SKM_HidingSpotSearch
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected bool FindWalkable(vector pos, out vector walkable)
+	//! pos のすぐそばの、立てる所。床に合わせる。navmesh の外と、水の中では偽
+	bool FindWalkable(vector pos, out vector walkable)
 	{
 		m_iLines += WALKABLE_LINES;
 		return m_Pathfinding.GetClosestPositionOnNavmesh(pos, "0.5 2 0.5", walkable) && SnapToFloor(walkable, walkable);
@@ -546,6 +549,26 @@ class SKM_HidingSpotSearch
 		vector head = pos + Vector(0, FIRE_HEAD_M, 0);
 		vector chest = pos + Vector(0, FIRE_CHEST_M, 0);
 		return IsLineClear(eye, head + side) && IsLineClear(eye, head - side) && IsLineClear(eye, chest + side) && IsLineClear(eye, chest - side);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! from から to へ、まっすぐ歩く間に、主な敵から見える割合 (0〜1)。しゃがんだ兵士の高さで見る
+	float ExposedShare(vector from, vector to)
+	{
+		int steps = Math.Ceil(vector.DistanceXZ(from, to) / WAY_STEP_M);
+		if (steps < 1)
+			return 0;
+
+		int seen;
+		for (int i = 1; i <= steps; i++)
+		{
+			vector pos = vector.Lerp(from, to, i / (float)steps);
+			pos[1] = Math.Max(pos[1], GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]));
+			if (IsClear(m_Threat.GetEye(), pos + Vector(0, WAIST_M, 0)))
+				seen++;
+		}
+
+		return seen / (float)steps;
 	}
 
 	//------------------------------------------------------------------------------------------------

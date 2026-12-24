@@ -44,6 +44,13 @@ class SKMT_HidingSpotSearch : SKM_HidingSpotSearch
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 敵の目から point へ引いた線が、何かに遮られるか
+	bool IsPointHidden(vector point)
+	{
+		return !IsClear(m_Threat.GetEye(), point);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	bool FindFloor(vector pos)
 	{
 		vector floorPos;

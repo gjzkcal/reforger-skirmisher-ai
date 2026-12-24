@@ -50,6 +50,7 @@ class SKM_HidingSearchResult : Managed
 	ref SKM_HidingBasis m_Basis;
 	float m_fMs;
 	float m_fKeepMs;
+	bool m_bIncomplete;
 	ref array<ref SKM_HidingSpot> m_aSpots = {};
 }
 
@@ -169,6 +170,29 @@ class SKM_SquadHidingSpots
 			result.m_fKeepMs = MIN_INTERVAL_MS;
 
 		return taken.m_Spot;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! その条件で見つかる場所の数。割り当てはしないので、行き先を選ぶのに使う。続けて Take を呼べば、同じ結果から割り当てる。
+	//! 検索を次の機会に回したときと、平時の分隊、休止している兵士では、負の値
+	//! \param incomplete 歩ける場所のデータを読み込んでいる途中で、少し後に探し直すと、増えるかもしれない
+	int Count(notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center, out bool incomplete)
+	{
+		incomplete = false;
+		IEntity body = soldier.GetControlledEntity();
+		if (!body || !MaySearch(soldier))
+			return -1;
+
+		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
+		if (!pathfinding)
+			return -1;
+
+		SKM_HidingSearchResult result = GetResult(pathfinding, new SKM_HidingBasis(purpose, threat, center));
+		if (!result)
+			return -1;
+
+		incomplete = result.m_bIncomplete;
+		return result.m_aSpots.Count();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -316,6 +340,7 @@ class SKM_SquadHidingSpots
 		result.m_fMs = nowMs;
 		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(basis.m_ePurpose, basis.m_Threat, basis.m_vCenter, pathfinding);
 		search.Run(Math.Min(m_Utility.m_Owner.GetAgentsCount() + SPARE_SPOTS, MAX_SPOTS), result.m_aSpots);
+		result.m_bIncomplete = search.IsIncomplete();
 		// 歩ける場所のデータの読み込みを待っている間は、早めに探し直す
 		result.m_fKeepMs = KEEP_RESULT_MS;
 		if (search.IsIncomplete())

@@ -119,6 +119,13 @@ class SKMT_GunnerEnemyCase : SKMT_GunnerCase
 
 
 	//------------------------------------------------------------------------------------------------
+	// 敵を、北東へ進む兵士の反対の側に置く (SpawnGunnerEnemy) ので、向きを変えない。塀に突き当たっても、判定するのは銃座の銃手だけ
+	override protected bool AvoidsTallFence()
+	{
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected bool IsGunnerEnemyWatching()
 	{
 		return !m_bGunnerEnemyEnded;

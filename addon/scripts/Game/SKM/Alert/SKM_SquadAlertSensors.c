@@ -194,6 +194,7 @@ class SKM_SquadAlertSensors
 				{
 					reaction.m_fNearMs = site.m_fLastMs;
 					near = true;
+					utility.SKM_GetState().SetFriendlyFightPos(site.m_vPos);
 				}
 			}
 		}
