@@ -33,6 +33,17 @@ modded class SKM_SquadMovement
 	}
 
 	//------------------------------------------------------------------------------------------------
+	override protected void UpdateWeapon(notnull SCR_ChimeraAIAgent soldier, bool raise)
+	{
+		ChimeraCharacter body = ChimeraCharacter.Cast(soldier.GetControlledEntity());
+		bool markedWhileLowered = soldier.m_SKM_bRaisedWeapon && body && !body.GetCharacterController().IsWeaponRaised();
+		super.UpdateWeapon(soldier, raise);
+		SKMT_Case current = SKMT_Runner.GetCurrentCase();
+		if (current && markedWhileLowered && !soldier.m_SKM_bRaisedWeapon)
+			current.OnMarkClearedByMod(soldier);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	bool SKMT_HasPlayer(IEntity entity)
 	{
 		return HasPlayer(entity);
