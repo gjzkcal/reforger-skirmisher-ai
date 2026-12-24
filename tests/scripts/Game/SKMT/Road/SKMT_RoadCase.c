@@ -34,6 +34,7 @@ class SKMT_RoadCase : SKMT_Case
 	static const int CALMED_WAIT_MS = 14000;
 	static const int SETTLE_WAIT_MS = 8000;
 	static const int LOWER_WATCH_MS = 500;
+	static const int LOWER_EXTRA_MS = 20000;
 	// まっすぐな道路の先を選ぶときの、直線の距離の下限と、道路の上を通る割合
 	static const float STRAIGHT_MIN_M = 100;
 	static const float ON_ROAD_SHARE_MIN = 0.9;
@@ -66,6 +67,7 @@ class SKMT_RoadCase : SKMT_Case
 	protected int m_iRaisedByModOnArrival;
 	// 平時に戻す直前に構えさせて、まだ下りたのを見ていない兵士
 	protected ref array<SCR_ChimeraAIAgent> m_aToLower = {};
+	protected int m_iLowerExtraMs;
 	protected int m_iRaisedAtCalm;
 	protected ref array<SCR_ChimeraAIAgent> m_aLoweredByMod = {};
 	protected ref map<AIAgent, ref SKMT_RoadTally> m_mTallies = new map<AIAgent, ref SKMT_RoadTally>();
@@ -272,6 +274,13 @@ class SKMT_RoadCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 下りたのを見るのは 0.5秒おきなので、その前に印が消えると、判定の時刻に、下りていない兵士として残る
+	override void OnMarkClearedByMod(notnull SCR_ChimeraAIAgent soldier)
+	{
+		m_aToLower.RemoveItem(soldier);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 着いた兵士の武器は、本体の待機の動作が下ろしていることがある。この Mod が下ろすのを見るために、構えた状態から始める
 	protected void RaiseMarkedSoldiers()
 	{
@@ -335,17 +344,26 @@ class SKMT_RoadCase : SKMT_Case
 			return;
 		}
 
+		int raisedByMod = CountSoldiers(true);
+		// 印は、武器が下りているのを、次の見直し (2秒おき) で見るまで残る。本体が先に下ろして、構え直させた兵士では、
+		// さらに遅れるので、決まった時刻で判定すると、まれに、消える前に当たる (2026-12-24)
+		if (raisedByMod > 0 && m_iLowerExtraMs < LOWER_EXTRA_MS)
+		{
+			m_iLowerExtraMs += LOWER_WATCH_MS;
+			m_Queue.CallLater(JudgeSettled, LOWER_WATCH_MS);
+			return;
+		}
+
 		bool enabled = SKM_Settings.Get().m_bMovement;
 		string formation = FormationName();
 		bool moving = IsMoving(utility);
-		int raisedByMod = CountSoldiers(true);
 		int avoiding = CountSoldiers(false);
 		string squadFormation = "-";
 		AIFormationComponent formationComponent = AIFormationComponent.Cast(m_Group.FindComponent(AIFormationComponent));
 		if (formationComponent && formationComponent.GetFormation())
 			squadFormation = formationComponent.GetFormation().GetName();
 
-		SKMT_Log.Line(string.Format("ROADSETTLED,wasWary=%1,onArrival=%2,formation=%3,squadFormation=%4,wary=%5,moving=%6", m_bWasWary, m_sFormationOnArrival, formation, squadFormation, IsWary(utility), moving) + string.Format(",raisedOnArrival=%1,raisedByMod=%2,avoiding=%3,raisedAtCalm=%4,neverLowered=%5,enabled=%6,loweredByMod=%7", m_iRaisedByModOnArrival, raisedByMod, avoiding, m_iRaisedAtCalm, m_aToLower.Count(), enabled, m_aLoweredByMod.Count()));
+		SKMT_Log.Line(string.Format("ROADSETTLED,wasWary=%1,onArrival=%2,formation=%3,squadFormation=%4,wary=%5,moving=%6", m_bWasWary, m_sFormationOnArrival, formation, squadFormation, IsWary(utility), moving) + string.Format(",raisedOnArrival=%1,raisedByMod=%2,avoiding=%3,raisedAtCalm=%4,neverLowered=%5,enabled=%6,loweredByMod=%7,extraMs=%8", m_iRaisedByModOnArrival, raisedByMod, avoiding, m_iRaisedAtCalm, m_aToLower.Count(), enabled, m_aLoweredByMod.Count(), m_iLowerExtraMs));
 		if (!m_bWasWary || IsWary(utility))
 			Fail("unexpected stage");
 		else if (moving)
@@ -358,7 +376,7 @@ class SKMT_RoadCase : SKMT_Case
 			Fail("wrong weapon marks on arrival");
 		else if (enabled != (m_iRaisedAtCalm > 0))
 			Fail("no weapon to lower when calming down");
-		else if (!m_aToLower.IsEmpty() || raisedByMod > 0)
+		else if (raisedByMod > 0 || !m_aToLower.IsEmpty())
 			Fail("a weapon raised by the mod was not lowered");
 		// 本体が全員の武器を下ろした回は、この Mod が壊れていても、上の判定を通る
 		else if (enabled && m_aLoweredByMod.IsEmpty())

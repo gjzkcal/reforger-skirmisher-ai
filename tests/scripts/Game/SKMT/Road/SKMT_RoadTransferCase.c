@@ -10,6 +10,7 @@ class SKMT_RoadTransferCase : SKMT_Case
 	protected SCR_ChimeraAIAgent m_FromWary;
 	protected SCR_ChimeraAIAgent m_FromCalm;
 	protected bool m_bLoweredByMod;
+	protected int m_iMarkedAgain;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
@@ -69,25 +70,36 @@ class SKMT_RoadTransferCase : SKMT_Case
 			return;
 		}
 
+		// 下で印を書き換えるので、機能が無効なのに付いた印は、その前に見る
+		if (m_FromWary.m_SKM_bRaisedWeapon && !SKM_Settings.Get().m_bMovement)
+		{
+			Fail("the mod marked a weapon while disabled");
+			return;
+		}
+
 		RaiseBeforeMoving();
 		m_Queue.CallLater(KeepRaisedUntilLowered, 200, true);
 		m_Group.RemoveAgent(m_FromWary);
 		m_ThirdGroup.RemoveAgent(m_FromCalm);
 		m_ThirdGroup.AddAgent(m_FromWary);
 		m_Group.AddAgent(m_FromCalm);
+		// 印がないと、移った先の分隊は、武器を下ろさない
+		if (m_FromWary.m_SKM_bRaisedWeapon != SKM_Settings.Get().m_bMovement)
+		{
+			Fail("the weapon mark was lost while changing squads");
+			return;
+		}
+
 		m_Queue.CallLater(Judge, UPDATE_WAIT_MS * 2);
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 移る前に、この Mod が構えさせた状態にする。立ち止まっている分隊では、この Mod は構えさせないため
+	// 移る前に、この Mod が構えさせた状態にする。立ち止まっている分隊では、この Mod は構えさせないため。
+	// 移動の機能が無効の回は、印を付けず、構えた武器を、この Mod が下ろさないことを見る
 	protected void RaiseBeforeMoving()
 	{
-		ChimeraCharacter body = ChimeraCharacter.Cast(m_FromWary.GetControlledEntity());
-		if (!body || !SKM_Settings.Get().m_bMovement)
-			return;
-
-		m_FromWary.m_SKM_bRaisedWeapon = true;
-		body.GetCharacterController().SetWeaponRaised(true);
+		m_FromWary.m_SKM_bRaisedWeapon = SKM_Settings.Get().m_bMovement;
+		KeepRaisedUntilLowered();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -98,16 +110,29 @@ class SKMT_RoadTransferCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 下りたのを次の見直しで見てから、印が消えるので、待つ間に、本体の待機の動作が先に下ろすことがある。
-	// その回は、この Mod が下ろしたかを見られないので、もう一度構えさせる
+	// この Mod の見直しは2秒おきなので、その前に、本体の待機の動作が、武器を下ろすことがある。この Mod が下ろすのを見るために、
+	// もう一度構えさせる
 	protected void KeepRaisedUntilLowered()
 	{
-		if (!m_FromWary || m_bLoweredByMod || !m_FromWary.m_SKM_bRaisedWeapon)
+		if (!m_FromWary || m_bLoweredByMod)
 			return;
 
 		ChimeraCharacter body = ChimeraCharacter.Cast(m_FromWary.GetControlledEntity());
 		if (body && !body.GetCharacterController().IsWeaponRaised())
 			body.GetCharacterController().SetWeaponRaised(true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体が下ろした後、もう一度構えさせる前に、この Mod の見直しが来ると、下ろさずに、印だけを消す (2026-12-24)。
+	// その回は、この Mod が下ろすのを見られないので、印を付け直す。ほかの理由で消えた印は、誤りなので、付け直さない
+	override void OnMarkClearedByMod(notnull SCR_ChimeraAIAgent soldier)
+	{
+		if (soldier != m_FromWary || m_bLoweredByMod)
+			return;
+
+		m_iMarkedAgain++;
+		m_FromWary.m_SKM_bRaisedWeapon = true;
+		KeepRaisedUntilLowered();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -120,7 +145,7 @@ class SKMT_RoadTransferCase : SKMT_Case
 		}
 
 		bool swapped = m_FromWary.GetParentGroup() == m_ThirdGroup && m_FromCalm.GetParentGroup() == m_Group;
-		SKMT_Log.Line(string.Format("ROADTRANSFER,swapped=%1,toCalm=%2,toWary=%3,loweredByMod=%4,stillMarked=%5", swapped, m_FromWary.m_SKM_bAvoidsRoads, m_FromCalm.m_SKM_bAvoidsRoads, m_bLoweredByMod, m_FromWary.m_SKM_bRaisedWeapon));
+		SKMT_Log.Line(string.Format("ROADTRANSFER,swapped=%1,toCalm=%2,toWary=%3,loweredByMod=%4,stillMarked=%5,markedAgain=%6", swapped, m_FromWary.m_SKM_bAvoidsRoads, m_FromCalm.m_SKM_bAvoidsRoads, m_bLoweredByMod, m_FromWary.m_SKM_bRaisedWeapon, m_iMarkedAgain));
 		if (!swapped)
 			Fail("the soldiers did not change squads");
 		else if (!StagesAsPlanned())
