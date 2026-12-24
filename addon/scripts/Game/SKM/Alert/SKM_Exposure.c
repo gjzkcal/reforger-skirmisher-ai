@@ -105,6 +105,13 @@ class SKM_Exposure
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! まだ脅威になる敵か。武器をなくした敵も、本体と同じく、倒した敵として扱う (SCR_AITargetClusterState.ProcessTargets)
+	static bool IsLiveEnemy(SCR_AITargetInfo target)
+	{
+		return target && target.m_eCategory != EAITargetInfoCategory.DESTROYED && target.m_eCategory != EAITargetInfoCategory.DISARMED;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 分隊が知っている、生きている敵のうち、from にいちばん近いものまでの距離。知っている敵がいなければ、とても大きい値。
 	//! 見失った敵は、最後に知った位置で、数える。分隊は、まだ、そこに敵がいると考えている。
 	//! 本体が、敵のまとまりごとに持つ最短距離 (SCR_AITargetClusterState.m_fDistMin) は、使わない。倒れた敵と、
@@ -122,7 +129,7 @@ class SKM_Exposure
 
 			foreach (SCR_AITargetInfo target : cluster.m_aTargets)
 			{
-				if (!target || target.m_eCategory == EAITargetInfoCategory.DESTROYED || target.m_eCategory == EAITargetInfoCategory.DISARMED)
+				if (!IsLiveEnemy(target))
 					continue;
 
 				float distance = vector.Distance(from, target.m_vWorldPos);
