@@ -27,10 +27,12 @@ class SKM_BoundLeg : Managed
 	//------------------------------------------------------------------------------------------------
 	void Clear()
 	{
-		if (m_Move && !m_Move.HasEnded())
+		// 死んだ兵士の AI は、エンティティごと消える。その後で、足した行動を終わらせると、エンジンが、消えたメモリに触れて落ちる
+		// (1.9.0.37、2026-12-25 に、専用サーバーで、ヒープの破損で落ちた)
+		if (m_Soldier && m_Move && !m_Move.HasEnded())
 			m_Move.Fail();
 
-		if (m_Hold && !m_Hold.HasEnded())
+		if (m_Soldier && m_Hold && !m_Hold.HasEnded())
 			m_Hold.Complete();
 	}
 }
@@ -211,7 +213,7 @@ class SKM_SquadBounds
 		if (!move || move.GetActionState() != EAIActionState.RUNNING || !SKM_Settings.Get().m_bMovement)
 			return false;
 
-		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.CONTACT_NEAR)
+		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.CONTACT_NEAR || utility.SKM_GetEngage().IsActive())
 			return false;
 
 		// プレイヤーの、強制の命令など。撃たれても足を止めずに進ませるものなので、本体のまま、まっすぐ行かせる
@@ -677,7 +679,7 @@ class SKM_SquadBounds
 
 	//------------------------------------------------------------------------------------------------
 	// 立ったまま隠れられる所でも、敵を待つ間は、しゃがむ
-	protected ECharacterStance HoldStance(notnull SKM_HidingSpot spot)
+	static ECharacterStance HoldStance(notnull SKM_HidingSpot spot)
 	{
 		if (spot.m_eHideStance == ECharacterStance.STAND)
 			return ECharacterStance.CROUCH;
@@ -687,7 +689,7 @@ class SKM_SquadBounds
 
 	//------------------------------------------------------------------------------------------------
 	// 線を何本も引くので、兵士ごとには調べず、分隊の全員を、同じ速さで動かす
-	protected bool IsExposed(notnull SCR_ChimeraAIAgent soldier, vector from, vector target, notnull SKM_Threat threat)
+	static bool IsExposed(notnull SCR_ChimeraAIAgent soldier, vector from, vector target, notnull SKM_Threat threat)
 	{
 		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(soldier.GetControlledEntity().FindComponent(AIPathfindingComponent));
 		if (!pathfinding)

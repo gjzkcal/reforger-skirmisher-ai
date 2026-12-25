@@ -4,4 +4,14 @@ modded class SCR_ChimeraAIAgent
 {
 	bool m_SKM_bAvoidsRoads;
 	bool m_SKM_bRaisedWeapon;
+	//! 撃ち始めたばかりで、この時刻までは、今の場所から動かさない (SKM_SquadEngage)
+	float m_SKM_fStayUntilMs;
+	//! 倒れたことを、分隊が数えた (SKM_SquadEngage)。立ち直ったら消す
+	bool m_SKM_bDown;
+
+	//------------------------------------------------------------------------------------------------
+	bool SKM_MustStay()
+	{
+		return GetGame().GetWorld().GetWorldTime() < m_SKM_fStayUntilMs;
+	}
 }

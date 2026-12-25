@@ -2,10 +2,10 @@
 # Mod とテストをコンパイルだけする (compile。Workbench)、ゲーム本体の診断版で自動テストを流す (run)、
 # または専用サーバーの診断版で自動テストを流す (server。複数台を同時に起動するのが parallel)。
 # 使い方: bash tools/test.sh compile
-#         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND)、ALL を + でつないだもの。既定は BASIC。STAGE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ALL は 10分では終わらないので、上限の分を付ける。目安は docs/development.md] [上限の分]
+#         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE)、ALL を + でつないだもの。既定は BASIC。STAGE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE、ALL は 10分では終わらないので、上限の分を付ける。目安は docs/development.md] [上限の分]
 #         bash tools/test.sh server [組] [上限の分]   専用サーバーの診断版で流す (SKM_SERVER_DIR が要る)
 #         bash tools/test.sh parallel [組を , で区切ったもの] [上限の分]   組ごとに専用サーバーを1台ずつ同時に起動して流す。
-#             既定は、ALL を4つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND,ROAD+HIDE と、45分。45分は、この分け方に合わせた値なので、
+#             既定は、ALL を5つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND,ROAD+HIDE,ENGAGE と、45分。45分は、この分け方に合わせた値なので、
 #             ALL のように長い組を渡すときは、上限の分を付ける
 # 環境変数:
 #   SKM_GAME_DIR   ゲーム本体のフォルダ (既定は Steam の標準の場所)
@@ -41,8 +41,9 @@ DOCS="$USERPROFILE/OneDrive/Documents/My Games"
 if [ "$MODE" = "parallel" ]; then
   [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
   # 既定の分け方は、組の時間がなるべくそろうもの。2026-12-22 に3台で流して、GUNNER が約33分、VEHICLE+VOICE が約31分、
-  # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は約13分、HIDE は約15分 (2026-12-23)、BOUND は約15分 (2026-12-25)
-  SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND,ROAD+HIDE}"
+  # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は約13分、HIDE は約15分 (2026-12-23)、BOUND は約15分、
+  # ENGAGE は約12分 (2026-12-25)。ENGAGE は、ROAD+HIDE に足すと45分に近くなるので、分ける
+  SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND,ROAD+HIDE,ENGAGE}"
   LIMIT_MIN="${3:-45}"
   IFS=',' read -r -a PARTS <<< "$SPEC"
   for part in "${PARTS[@]}"; do
@@ -222,7 +223,8 @@ for ((i = 0; i < LIMIT_MIN * 6; i++)); do
   kill -0 "$PID" 2> /dev/null || { REASON="途中で終了した"; break; }
   sleep 10
 done
-sleep 5
+# 落ちるときは、END の約4秒後に落ちた (2026-12-25)。早く止めると、落ちたことに気付けない
+sleep 12
 stop
 
 mkdir -p "$REPO/tests/data"
@@ -240,6 +242,8 @@ if ! grep -q "SKMT,END" "$OUT"; then
   exit 1
 fi
 grep -qi "virtual machine exception" "$OUT" && { echo "実行時のエラーがある"; exit 1; }
+# ケースがすべて終わってから落ちることもある。メモリの壊れは、ゲームを閉じるときに見つかることが多い (2026-12-25)
+grep -q "Application crashed" "$LOG" && { echo "ゲームが落ちた。元のログ: $LOG"; exit 1; }
 grep -q "SKMT,FAIL" "$OUT" && { echo "失敗したケースがある"; exit 1; }
 # 合格だが、見たかった経路を通らなかったケース。失敗にはしない (本体の動きが、回によって変わるため)。流し直す目安に、最後に出す
 grep -q "SKMT,UNTESTED" "$OUT" && echo "確かめられなかったケースがある (SKMT,UNTESTED の行)"

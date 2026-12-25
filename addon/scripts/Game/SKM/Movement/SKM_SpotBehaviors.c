@@ -117,10 +117,25 @@ class SKM_HoldSpotBehavior : SCR_AIWaitBehavior
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 待っている途中で、姿勢を変え、敵のいるほうを見直す
+	void ChangeStance(ECharacterStance stance)
+	{
+		m_eStance = stance;
+		if (m_Utility && m_Utility.GetCurrentAction() == this)
+			ApplyHold();
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 待つ行動の Behavior Tree (Wait.bt) は、姿勢も構えも決めない。途中で別の行動 (銃声のほうを見るなど) を挟んだ後も、ここで戻す
 	override void OnActionSelected()
 	{
 		super.OnActionSelected();
+		ApplyHold();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ApplyHold()
+	{
 		if (!m_Utility || !m_Utility.m_OwnerEntity)
 			return;
 

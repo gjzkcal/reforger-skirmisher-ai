@@ -121,7 +121,7 @@ class SKM_SquadAlertSensors
 
 	//------------------------------------------------------------------------------------------------
 	//! 行動を選び直している兵士の数と、そのうち、遮蔽物に隠れている兵士の数。
-	//! 「隠れている」は、本体の IsHidingInValidCover で読む。遮蔽物に着いていても、身を出して撃っている間は、数えない
+	//! 「隠れている」は、この Mod が隠れさせている兵士か、本体の IsHidingInValidCover で読む。遮蔽物に着いていても、身を出して撃っている間は、数えない
 	//! (本体の「遮蔽物に着いている」の印 m_bInCover は、身を出している間も、真のまま。1.9.0.37、2026-12-03 に、本体のスクリプトで確かめた)
 	static void CountHiding(notnull SCR_AIGroupUtilityComponent utility, out int active, out int hiding)
 	{
@@ -135,7 +135,7 @@ class SKM_SquadAlertSensors
 
 			active++;
 			SCR_AICombatMoveState moveState = agent.m_UtilityComponent.m_CombatMoveState;
-			if (moveState && moveState.IsHidingInValidCover())
+			if ((moveState && moveState.IsHidingInValidCover()) || utility.SKM_GetEngage().IsHiding(agent))
 				hiding++;
 		}
 	}
