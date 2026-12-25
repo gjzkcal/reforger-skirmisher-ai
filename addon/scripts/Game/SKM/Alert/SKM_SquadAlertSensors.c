@@ -171,6 +171,7 @@ class SKM_SquadAlertSensors
 
 		bool heading;
 		bool near;
+		SKM_FightSite newestNear;
 		array<SKM_FightSite> sites = {};
 		foreach (AIWaypoint wp : waypoints)
 		{
@@ -194,12 +195,18 @@ class SKM_SquadAlertSensors
 				{
 					reaction.m_fNearMs = site.m_fLastMs;
 					near = true;
+					// 自分が戦った場所は、自分の前の位置。敵がいそうな所として覚えると、先へ進んだ後に、後ろを敵の方向とみなす
+					if (site.m_Reporter != utility && (!newestNear || site.m_fLastMs > newestNear.m_fLastMs))
+						newestNear = site;
 				}
 			}
 		}
 
 		if (heading)
 			utility.SKM_Stimulate(SKM_EAlertStage.WARY, SKM_EAlertReason.HEADING_TO_FIGHT);
+
+		if (newestNear)
+			utility.SKM_GetState().SetFriendlyFightPos(newestNear.m_vPos);
 
 		if (near)
 			utility.SKM_Stimulate(SKM_EAlertStage.CONTACT_NEAR, SKM_EAlertReason.NEAR_FIGHT);
@@ -333,7 +340,7 @@ class SKM_SquadAlertSensors
 	//------------------------------------------------------------------------------------------------
 	//! 行動を選び直している兵士だけを返す。休止している兵士 (LOD が最大) と、意識のない兵士は、行動を選び直さないので、
 	//! 最後に選んだ行動が、そのまま残る。それを読むと、撃ち合いが終わった後も、撃っている、と読み続ける
-	protected static SCR_ChimeraAIAgent GetActiveAgent(SCR_AIInfoComponent info)
+	static SCR_ChimeraAIAgent GetActiveAgent(SCR_AIInfoComponent info)
 	{
 		if (!info || info.HasUnitState(EUnitState.UNCONSCIOUS))
 			return null;

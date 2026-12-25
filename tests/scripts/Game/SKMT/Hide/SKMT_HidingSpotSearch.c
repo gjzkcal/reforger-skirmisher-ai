@@ -30,6 +30,20 @@ class SKMT_HidingSpotSearch : SKM_HidingSpotSearch
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! from から to への、塀を調べる高さの線を遮る物の種類を、ログに残す
+	void LogObstacle(vector from, vector to)
+	{
+		m_Trace.LayerMask = EPhysicsLayerDefs.Static;
+		bool clear = IsLineClear(from + Vector(0, BARRIER_HEIGHT_M, 0), to + Vector(0, BARRIER_HEIGHT_M, 0));
+		m_Trace.LayerMask = BLOCKING_LAYERS;
+		string kind = "none";
+		if (!clear && m_Trace.TraceEnt)
+			kind = m_Trace.TraceEnt.ClassName();
+
+		SKMT_Log.Line(string.Format("OBSTACLE,clear=%1,class=%2,building=%3", clear, kind, !clear && IsBuilding(m_Trace.TraceEnt)));
+	}
+
+	//------------------------------------------------------------------------------------------------
 	int GetLines()
 	{
 		return m_iLines;
@@ -41,6 +55,13 @@ class SKMT_HidingSpotSearch : SKM_HidingSpotSearch
 	{
 		ECharacterStance stance;
 		return super.FindHideStance(pos, false, stance);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵の目から point へ引いた線が、何かに遮られるか
+	bool IsPointHidden(vector point)
+	{
+		return !IsClear(m_Threat.GetEye(), point);
 	}
 
 	//------------------------------------------------------------------------------------------------

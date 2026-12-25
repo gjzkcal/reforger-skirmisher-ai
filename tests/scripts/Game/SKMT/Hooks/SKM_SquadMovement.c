@@ -14,7 +14,7 @@ modded class SKM_SquadMovement
 	}
 
 	//------------------------------------------------------------------------------------------------
-	override protected bool IsPlayer(IEntity entity)
+	override bool IsPlayer(IEntity entity)
 	{
 		SKMT_Case current = SKMT_Runner.GetCurrentCase();
 		if (current && entity && current.ActsAsPlayer(entity))

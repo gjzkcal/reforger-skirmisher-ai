@@ -4,6 +4,7 @@ class SKM_FightSite
 	Faction m_Faction;	//!< そこで交戦した分隊の陣営
 	vector m_vPos;
 	float m_fLastMs;	//!< 最後に、そこでの交戦が確かめられた時刻
+	SCR_AIGroupUtilityComponent m_Reporter;	//!< 最後に、そこで交戦した分隊。分隊が消えると null
 }
 
 //! 最近、戦闘が起きた場所の記録。交戦している分隊が、自分の位置を書き、戦闘の場所へ向かう味方の分隊が読む。
@@ -17,7 +18,7 @@ class SKM_FightSites
 	protected static ref array<ref SKM_FightSite> s_aSites;
 
 	//------------------------------------------------------------------------------------------------
-	static void Report(notnull Faction faction, vector pos, float nowMs)
+	static void Report(notnull Faction faction, notnull SCR_AIGroupUtilityComponent reporter, vector pos, float nowMs)
 	{
 		if (!s_aSites)
 			s_aSites = {};
@@ -29,6 +30,7 @@ class SKM_FightSites
 			{
 				site.m_vPos = pos;
 				site.m_fLastMs = nowMs;
+				site.m_Reporter = reporter;
 				return;
 			}
 		}
@@ -37,6 +39,7 @@ class SKM_FightSites
 		added.m_Faction = faction;
 		added.m_vPos = pos;
 		added.m_fLastMs = nowMs;
+		added.m_Reporter = reporter;
 		s_aSites.Insert(added);
 	}
 

@@ -75,7 +75,7 @@ class SKM_SquadMovement
 	// 降りて歩いている分隊が、また車両に乗ることになるなら、偽を返す。本体は、移動を組み立てるときに、全員が降りていて、
 	// 分隊の車両に乗り切れるなら、乗るよう命じる (MovePlanning.bt。1.9.0.37、2026-12-23 に読んで確かめた)。
 	// 車両の数だけでは決めない。守る行動で使った銃座なども、分隊の車両として残り続ける
-	protected bool CanRestartMove(notnull SCR_AIGroupUtilityComponent utility, SCR_AIActionBase activity)
+	bool CanRestartMove(notnull SCR_AIGroupUtilityComponent utility, SCR_AIActionBase activity)
 	{
 		SCR_AIMoveActivity move = SCR_AIMoveActivity.Cast(activity);
 		if (!move || move.GetActionState() != EAIActionState.RUNNING)
@@ -133,7 +133,7 @@ class SKM_SquadMovement
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected bool IsPlayer(IEntity entity)
+	bool IsPlayer(IEntity entity)
 	{
 		return entity && SCR_PossessingManagerComponent.GetPlayerIdFromControlledEntity(entity) > 0;
 	}

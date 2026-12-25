@@ -6,6 +6,7 @@ modded class SCR_AIGroupUtilityComponent
 	protected ref SKM_VehicleGunnerHold m_SKM_GunnerHold;
 	protected ref SKM_SquadMovement m_SKM_Movement;
 	protected ref SKM_SquadHidingSpots m_SKM_HidingSpots;
+	protected ref SKM_SquadBounds m_SKM_Bounds;
 
 	//------------------------------------------------------------------------------------------------
 	//! この分隊の状態。最初に呼ばれたときに作る
@@ -52,6 +53,16 @@ modded class SCR_AIGroupUtilityComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! この分隊の、区切った移動。最初に呼ばれたときに作る
+	SKM_SquadBounds SKM_GetBounds()
+	{
+		if (!m_SKM_Bounds)
+			m_SKM_Bounds = new SKM_SquadBounds();
+
+		return m_SKM_Bounds;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! プレイヤーが入っている分隊か、プレイヤーが指揮する AI の分隊か
 	bool SKM_IsPlayerSquad()
 	{
@@ -90,6 +101,9 @@ modded class SCR_AIGroupUtilityComponent
 
 		// 本体も、移動の途中で隊員が加わると、同じ値を返して、今の行動を最初からやり直す
 		if (SKM_GetMovement().Update(this, activity, restartActivity, nowMs))
+			restartActivity = true;
+
+		if (SKM_GetBounds().Update(this, activity, restartActivity, nowMs))
 			restartActivity = true;
 
 		return activity;

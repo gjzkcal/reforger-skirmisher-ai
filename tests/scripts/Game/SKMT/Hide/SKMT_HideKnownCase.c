@@ -38,7 +38,7 @@ class SKMT_HideKnownCase : SKMT_Case
 			return;
 		}
 
-		SKM_Threat threat = SKM_Threat.FromKnownEnemies(utility);
+		SKM_Threat threat = SKM_Threat.FromKnownEnemies(utility, m_Group.GetOrigin());
 		array<vector> known = {};
 		if (utility.m_Perception)
 		{
