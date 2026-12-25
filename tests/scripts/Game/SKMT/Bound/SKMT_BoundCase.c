@@ -36,6 +36,11 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 	protected static const float UPRIGHT_MAX = 0.8;
 	// 走って渡る間は、本体と同じく、ほとんど立っている
 	protected static const float DASH_UPRIGHT_MIN = 0.6;
+	// 移る途中で足を止めていないかだけを見る。全力で走る指定でも、測った平均は 3.7〜4.2 m/s で、しゃがんで走るときと重なるので、
+	// 速さでは見分けられない。指定が効いているかは、SamplePace で見る
+	protected static const float DASH_SPEED_MIN = 3;
+	// 隠れる所に着いたときは、4秒待つ。走って渡った後は、待たない
+	protected static const float DASH_WAIT_MAX_MS = 3000;
 
 	protected vector m_vFrom;
 	protected vector m_vTo;
@@ -56,7 +61,14 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 	protected float m_fSpeedSum;
 	// 途中の出来事 (命令や、段階の変化) を起こした時刻。起こすまでは -1
 	protected int m_iEventS = -1;
-	protected bool m_bWatchDown;
+	protected SCR_ChimeraAIAgent m_Down;
+	// 出来事の後始末を、確かめ終えたか
+	protected bool m_bEventChecked;
+	protected int m_iPaced;
+	protected int m_iWrongPace;
+	protected int m_iMoving;
+	protected float m_fMovingSpeedSum;
+	protected float m_fTopSpeed;
 	protected bool m_bSawNear;
 	protected bool m_bReturned;
 	protected AIAgent m_Player;
@@ -134,7 +146,7 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 			for (int angle = 0; angle < 360; angle += 30)
 			{
 				vector to = OnGround(m_vFrom + Vector(Math.Sin(angle * Math.DEG2RAD), 0, Math.Cos(angle * Math.DEG2RAD)) * distanceM);
-				if (to[0] < mins[0] || to[2] < mins[2] || to[0] > maxs[0] || to[2] > maxs[2] || to[1] < 3 || !IsOnLand(to))
+				if (to[0] < mins[0] || to[2] < mins[2] || to[0] > maxs[0] || to[2] > maxs[2] || to[1] < 3)
 					continue;
 
 				m_vTo = to;
@@ -161,7 +173,7 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 		for (int i = 0; i < ROUTE_POINTS; i++)
 		{
 			trace.End = RoutePoint(site, dir, i) + "0 1 0";
-			if (!IsOnLand(trace.End) || trace.End[1] < 3)
+			if (trace.End[1] < 3)
 				return 0;
 
 			if (GetGame().GetWorld().TraceMove(trace, null) >= 1)
@@ -232,13 +244,6 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected vector OnGround(vector pos)
-	{
-		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
-		return pos;
-	}
-
-	//------------------------------------------------------------------------------------------------
 	protected void StartWalk(bool modOn)
 	{
 		m_bModOn = modOn;
@@ -254,6 +259,11 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 		m_iFacing = 0;
 		m_fSpeedSum = 0;
 		m_iEventS = -1;
+		m_iPaced = 0;
+		m_iWrongPace = 0;
+		m_iMoving = 0;
+		m_fMovingSpeedSum = 0;
+		m_fTopSpeed = 0;
 		m_bReturned = false;
 		m_bSawNear = false;
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_US, m_vFrom));
@@ -387,8 +397,9 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 			if (CountBoundSettings() == 0)
 				return true;
 
-			m_iEventS = m_iWatchedS;
-			StartEvent(utility);
+			if (StartEvent(utility))
+				m_iEventS = m_iWatchedS;
+
 			return true;
 		}
 
@@ -404,11 +415,12 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 			return true;
 		}
 
-		if (m_bWatchDown && phase != SKM_EBoundPhase.MOVE)
+		if (m_sName == "BOUND_DOWN")
 		{
-			m_bWatchDown = false;
-			// 手当てのために、区切るのをやめるのは、かまわない
-			if (phase == SKM_EBoundPhase.WATCH && utility.SKM_GetBounds().SKMT_WaitedTooLong())
+			if (sinceS == 1 && (!m_Down || !m_Down.m_InfoComponent.HasUnitState(EUnitState.UNCONSCIOUS)))
+				return EndEvent("the soldier was not knocked out");
+
+			if (utility.SKM_GetBounds().SKMT_WaitedForNobody())
 				return EndEvent("waited for the soldier who is down");
 		}
 
@@ -421,6 +433,7 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 		if (phase != SKM_EBoundPhase.NONE || left > 0 || settings > 0)
 			return EndEvent("bounds left behind");
 
+		m_bEventChecked = true;
 		if (m_sName == "BOUND_STOP")
 		{
 			if (waypointCount > 0)
@@ -439,7 +452,8 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void StartEvent(notnull SCR_AIGroupUtilityComponent utility)
+	//! \return 出来事を起こせたか。起こせなければ、次の秒に、また試す
+	protected bool StartEvent(notnull SCR_AIGroupUtilityComponent utility)
 	{
 		if (m_sName == "BOUND_ENGAGED")
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
@@ -448,10 +462,10 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 			SKM_AlertTuning.s_iContactNearHoldMs = 0;
 
 		if (m_sName == "BOUND_DOWN")
-			KnockOutMover();
+			return KnockOutMover();
 
 		if (m_sName != "BOUND_STOP")
-			return;
+			return true;
 
 		array<AIWaypoint> waypoints = {};
 		m_Group.GetWaypoints(waypoints);
@@ -459,10 +473,12 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 		{
 			m_Group.RemoveWaypoint(waypoint);
 		}
+
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void KnockOutMover()
+	protected bool KnockOutMover()
 	{
 		array<AIAgent> agents = {};
 		m_Group.GetAgents(agents);
@@ -474,11 +490,11 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 
 			SCR_CharacterDamageManagerComponent.Cast(soldier.GetControlledEntity().FindComponent(SCR_CharacterDamageManagerComponent)).ForceUnconsciousness();
 			SKMT_Log.Line(string.Format("BOUNDDOWN,%1,t=%2", m_sName, m_iWatchedS));
-			m_bWatchDown = true;
-			return;
+			m_Down = soldier;
+			return true;
 		}
 
-		Fail("nobody was moving");
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -548,6 +564,32 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 移っている兵士の、姿勢と速さの設定が、見える道なら立って全力、そうでなければしゃがんで走る、になっているか
+	protected void SamplePace(notnull SCR_ChimeraAIAgent soldier)
+	{
+		SCR_AICharacterSettingsComponent settings = SCR_AICharacterSettingsComponent.Cast(soldier.FindComponent(SCR_AICharacterSettingsComponent));
+		if (!settings)
+			return;
+
+		SCR_AICharacterStanceSettingBase stance = SCR_AICharacterStanceSettingBase.Cast(settings.GetCurrentSetting(SCR_AICharacterStanceSettingBase, SCR_EAIBehaviorCause.SAFE));
+		SCR_AICharacterMovementSpeedSettingBase speed = SCR_AICharacterMovementSpeedSettingBase.Cast(settings.GetCurrentSetting(SCR_AICharacterMovementSpeedSettingBase, SCR_EAIBehaviorCause.SAFE));
+		if (!stance || !speed)
+			return;
+
+		ECharacterStance wantedStance = ECharacterStance.CROUCH;
+		EMovementType wantedSpeed = EMovementType.RUN;
+		if (GetUtility(m_Group).SKM_GetBounds().SKMT_IsExposed())
+		{
+			wantedStance = ECharacterStance.STAND;
+			wantedSpeed = EMovementType.SPRINT;
+		}
+
+		m_iPaced++;
+		if (stance.GetStance(ECharacterStance.PRONE) != wantedStance || speed.GetSpeed(EMovementType.IDLE) != wantedSpeed)
+			m_iWrongPace++;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected void SampleSoldier(int index, SCR_ChimeraAIAgent soldier)
 	{
 		if (!soldier || !soldier.m_UtilityComponent)
@@ -583,6 +625,13 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 		}
 
 		m_fSpeedSum += controller.GetVelocity().Length();
+		if (SKM_MoveToSpotBehavior.Cast(soldier.m_UtilityComponent.GetCurrentAction()))
+		{
+			m_iMoving++;
+			m_fMovingSpeedSum += controller.GetVelocity().Length();
+			m_fTopSpeed = Math.Max(m_fTopSpeed, controller.GetVelocity().Length());
+			SamplePace(soldier);
+		}
 
 		if (m_iWatchedS % LOG_EVERY == 0)
 			SKMT_Log.Line(string.Format("BOUNDSOLDIER,on=%1,t=%2,i=%3,left=%4,near=%5,unseen=%6,stance=%7,action=%8", m_bModOn, m_iWatchedS, index, vector.DistanceXZ(pos, m_vTo), nearSpot, unseen, controller.GetStance(), soldier.m_UtilityComponent.GetCurrentAction()));
@@ -592,7 +641,7 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 	protected void EndWalk(bool completed, float leftM, bool nextKept)
 	{
 		float samples = Math.Max(m_iSamples, 1);
-		SKMT_Log.Line(string.Format("BOUNDSPEED,%1,dashes=%2,speed=%3,holding=%4,facing=%5", m_sName, m_iDashes, m_fSpeedSum / samples, m_iHolding, m_iFacing));
+		SKMT_Log.Line(string.Format("BOUNDSPEED,%1,dashes=%2,speed=%3,holding=%4,facing=%5,movingSpeed=%6,topSpeed=%7,paced=%8,wrongPace=%9", m_sName, m_iDashes, m_fSpeedSum / samples, m_iHolding, m_iFacing, m_fMovingSpeedSum / Math.Max(m_iMoving, 1), m_fTopSpeed, m_iPaced, m_iWrongPace));
 		SKMT_Log.Line(string.Format("BOUNDRESULT,%1,on=%2,seconds=%3,near=%4,unseen=%5,upright=%6,raised=%7,completed=%8,left=%9", m_sName, m_bModOn, m_iWatchedS, m_iNearSpot / samples, m_iUnseen / samples, m_iUpright / samples, m_iRaised / samples, completed, leftM));
 		if (!completed || !nextKept)
 		{
@@ -608,16 +657,40 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 			return;
 		}
 
+		// 途中の出来事の後始末を見ないまま着いたら、何も確かめていない
+		if (m_sName == "BOUND_ENGAGED" || (m_sName == "BOUND_WARY" && !m_bEventChecked))
+		{
+			Fail("the walk ended before the event was checked");
+			return;
+		}
+
+		if (m_iWrongPace > 0)
+		{
+			Fail("wrong stance or speed while moving");
+			return;
+		}
+
 		if (!m_bSawNear)
 		{
 			Fail("stage was never CONTACT_NEAR");
 			return;
 		}
 
-		if (m_sName == "BOUND_OPEN" && (m_iDashes == 0 || m_iUpright / samples < DASH_UPRIGHT_MIN))
+		if (m_sName == "BOUND_OPEN" && (m_iDashes == 0 || m_iPaced == 0 || m_iUpright / samples < DASH_UPRIGHT_MIN || m_fMovingSpeedSum / Math.Max(m_iMoving, 1) < DASH_SPEED_MIN))
 		{
 			Fail("did not run across");
 			return;
+		}
+
+		if (m_sName == "BOUND_OPEN" && GetUtility(m_Group))
+		{
+			float waitedMs = GetUtility(m_Group).SKM_GetBounds().m_fSKMT_DashWaitMs;
+			SKMT_Log.Line(string.Format("BOUNDDASHWAIT,ms=%1", waitedMs));
+			if (waitedMs > DASH_WAIT_MAX_MS)
+			{
+				Fail("waited in the open");
+				return;
+			}
 		}
 
 		if (m_iEventS < 0 && m_sName != "BOUND_FORCED")
@@ -632,7 +705,7 @@ class SKMT_BoundCase : SKMT_HideSiteCase
 			return;
 		}
 
-		if (m_sName == "BOUND_AHEAD" && (m_iRaised / samples < RAISED_MIN || m_iUpright / samples > UPRIGHT_MAX || m_iFacing < m_iHolding * FACING_MIN || m_iHolding == 0))
+		if (m_sName == "BOUND_AHEAD" && (m_iRaised / samples < RAISED_MIN || m_iUpright / samples > UPRIGHT_MAX || m_iFacing < m_iHolding * FACING_MIN || m_iHolding == 0 || m_iPaced == 0))
 		{
 			Fail("wrong stance, weapon or facing");
 			return;

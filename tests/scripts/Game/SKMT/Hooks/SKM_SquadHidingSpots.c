@@ -4,8 +4,22 @@ modded class SKM_SquadHidingSpots
 	// 最後の検索の前に、配らずに残っていた場所の数と、そのうち、検索の時点で空いていなかった数
 	int m_iSKMT_Waited;
 	int m_iSKMT_Stuck;
+	//! この回数だけ、割り当てを断る
+	int m_iSKMT_RefuseTakes;
 	protected int m_iSKMT_Next = -1;
 	protected ref array<vector> m_aSKMT_Waiting = {};
+
+	//------------------------------------------------------------------------------------------------
+	override SKM_HidingSpot Take(notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center)
+	{
+		if (m_iSKMT_RefuseTakes > 0)
+		{
+			m_iSKMT_RefuseTakes--;
+			return null;
+		}
+
+		return super.Take(soldier, purpose, threat, center);
+	}
 
 	//------------------------------------------------------------------------------------------------
 	int SKMT_CountWaiting()

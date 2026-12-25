@@ -68,13 +68,6 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected vector OnGround(vector pos)
-	{
-		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
-		return pos;
-	}
-
-	//------------------------------------------------------------------------------------------------
 	protected vector Around(vector center, float angle, float distanceM)
 	{
 		return OnGround(center + Vector(Math.Sin(angle * Math.DEG2RAD), 0, Math.Cos(angle * Math.DEG2RAD)) * distanceM);
@@ -129,7 +122,7 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 	{
 		array<ref SCR_AIGroupTargetCluster> clusters = GetUtility(m_Group).m_Perception.m_aTargetClusters;
 		clusters.Insert(cluster);
-		SKM_Threat threat = SKM_Threat.FromKnownEnemies(GetUtility(m_Group));
+		SKM_Threat threat = SKM_Threat.FromKnownEnemies(GetUtility(m_Group), m_vForest);
 		clusters.RemoveItem(cluster);
 		return threat;
 	}

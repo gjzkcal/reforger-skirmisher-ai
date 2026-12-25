@@ -31,10 +31,11 @@ class SKM_Threat : Managed
 
 	//------------------------------------------------------------------------------------------------
 	//! 分隊が知っている、生きている敵から作る。知っている敵がいなければ null
-	static SKM_Threat FromKnownEnemies(notnull SCR_AIGroupUtilityComponent utility)
+	//! \param from 隠れる場所を探す所。近い敵を、ここから測って選ぶ。分隊長の位置を渡すと、プレイヤーの分隊では、
+	//! 命令を出した場所に残っている分隊長に近い敵が、先に選ばれる
+	static SKM_Threat FromKnownEnemies(notnull SCR_AIGroupUtilityComponent utility, vector from)
 	{
-		vector squadPos;
-		if (!utility.m_Perception || !SKM_AlertEvents.GetSquadPos(utility, squadPos))
+		if (!utility.m_Perception)
 			return null;
 
 		float nowS;
@@ -68,10 +69,10 @@ class SKM_Threat : Managed
 		SKM_Threat threat = new SKM_Threat();
 		// 撃つ相手は先頭で決まるので、先頭は、今いる敵にする。残りは、見失ったばかりの敵も混ぜて、近い順に入れる。
 		// 混ぜないと、すぐ近くの塀の裏に入った敵が、遠くの敵に押し出される
-		threat.AddNearest(known, squadPos, 1);
+		threat.AddNearest(known, from, 1);
 		known.InsertAll(recent);
-		threat.AddNearest(known, squadPos, MAX_POSITIONS);
-		threat.AddNearest(lost, squadPos, MAX_POSITIONS);
+		threat.AddNearest(known, from, MAX_POSITIONS);
+		threat.AddNearest(lost, from, MAX_POSITIONS);
 		if (threat.m_aPositions.IsEmpty())
 			return null;
 
@@ -80,7 +81,7 @@ class SKM_Threat : Managed
 
 	//------------------------------------------------------------------------------------------------
 	//! 敵のいる方向だけが分かるとき (撃たれた方向など) に使う。方向の長さは、見ない
-	//! \param from 分隊の位置。兵士ごとの位置を渡すと、敵の位置が兵士ごとに変わり、検索の結果を、分隊で使い回せない
+	//! \param from 分隊の位置か、隠れる場所を探す所。兵士ごとの位置を渡すと、敵の位置が兵士ごとに変わり、検索の結果を、分隊で使い回せない
 	static SKM_Threat FromDirection(vector from, vector direction)
 	{
 		direction[1] = 0;
@@ -236,11 +237,11 @@ class SKM_Threat : Managed
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void AddNearest(notnull array<vector> known, vector squadPos, int maxPositions)
+	protected void AddNearest(notnull array<vector> known, vector from, int maxPositions)
 	{
 		while (m_aPositions.Count() < maxPositions)
 		{
-			int nearest = FindNearestNew(known, squadPos);
+			int nearest = FindNearestNew(known, from);
 			if (nearest < 0)
 				return;
 
@@ -249,13 +250,13 @@ class SKM_Threat : Managed
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected int FindNearestNew(notnull array<vector> known, vector squadPos)
+	protected int FindNearestNew(notnull array<vector> known, vector from)
 	{
 		int nearest = -1;
 		float nearestM = float.MAX;
 		foreach (int i, vector pos : known)
 		{
-			float distanceM = vector.DistanceXZ(pos, squadPos);
+			float distanceM = vector.DistanceXZ(pos, from);
 			if (distanceM < nearestM && !HasNear(pos, SAME_PLACE_M))
 			{
 				nearest = i;

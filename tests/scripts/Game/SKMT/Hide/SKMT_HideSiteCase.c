@@ -11,6 +11,13 @@ class SKMT_HideSiteCase : SKMT_Case
 	protected int m_iBuildings;
 
 	//------------------------------------------------------------------------------------------------
+	protected vector OnGround(vector pos)
+	{
+		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+		return pos;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 種類 ("FOREST"、"GROVE"、"TOWN"、"BUSH") に、いちばん合う場所を探す
 	// 座標を決め打ちすると、ワールドの更新で使えなくなるので、毎回、数えて選ぶ
 	protected bool FindSite(string kind, out vector site)

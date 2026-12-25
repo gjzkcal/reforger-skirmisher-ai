@@ -13,8 +13,10 @@ class SKM_AlertEvents
 		if (!utility || !Replication.IsServer())
 			return;
 
+		// 手りゅう弾でも、位置は、落ちた所ではなく、投げた敵のもの (1.9.0.37、2026-12-25 に、本体のスクリプトで確かめた)
 		if (endangering)
 		{
+			utility.SKM_GetState().SetDangerPos(worldPos);
 			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
 			return;
 		}
@@ -91,7 +93,7 @@ class SKM_AlertEvents
 			return;
 
 		if (state.TakeFightReportSlot(nowMs, SHARE_INTERVAL_MS))
-			SKM_FightSites.Report(faction, pos, nowMs);
+			SKM_FightSites.Report(faction, utility, pos, nowMs);
 
 		// 叫ぶのは、撃たれたとき。自分から撃ち始めただけでは、叫ばない。
 		// 本体が、実際に声を鳴らしたかは、見ない。本体の「撃たれた」の声は、兵士が反応の行動を選んだときに 20% の確率でしか出ず、

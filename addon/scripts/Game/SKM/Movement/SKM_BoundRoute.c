@@ -21,83 +21,71 @@ class SKM_BoundRoute : Managed
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! pos にいちばん近い所から、道筋に沿って aheadM 進んだ点と、そこでの向き
-	//! \return pos にいちばん近い所から、終わりまでの長さ
-	float Advance(vector pos, float aheadM, out vector point, out vector direction)
+	float GetLengthM()
 	{
-		int nearestLeg;
-		vector nearest = m_aPoints[0];
-		float nearestM = float.MAX;
+		float totalM;
 		for (int i = 0; i < m_aPoints.Count() - 1; i++)
 		{
-			vector candidate = NearestOn(m_aPoints[i], m_aPoints[i + 1], pos);
-			float distanceM = vector.DistanceXZ(candidate, pos);
-			if (distanceM > nearestM)
-				continue;
-
-			nearestM = distanceM;
-			nearest = candidate;
-			nearestLeg = i;
-		}
-
-		point = m_aPoints[m_aPoints.Count() - 1];
-		float leftM = aheadM;
-		float totalM;
-		bool found;
-		vector from = nearest;
-		for (int j = nearestLeg + 1; j < m_aPoints.Count(); j++)
-		{
-			float legM = vector.DistanceXZ(from, m_aPoints[j]);
-			totalM += legM;
-			if (!found && legM > 0.1)
-			{
-				direction = m_aPoints[j] - from;
-				direction[1] = 0;
-				direction.Normalize();
-				if (legM >= leftM)
-				{
-					point = vector.Lerp(from, m_aPoints[j], leftM / legM);
-					found = true;
-				}
-
-				leftM -= legM;
-			}
-
-			from = m_aPoints[j];
+			totalM += vector.DistanceXZ(m_aPoints[i], m_aPoints[i + 1]);
 		}
 
 		return totalM;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 道筋の上の、終わりまでの長さが remainingM の点
-	vector PointBeforeEnd(float remainingM)
+	//! 道筋の fromM から toM までの間で、pos にいちばん近い所。道筋の始まりからの長さで返す。
+	//! 間を限るのは、橋への回り道などで、道筋が折り返して戻ってくると、先の区間のほうが近いことがあるため
+	float FindAlong(vector pos, float fromM = 0, float toM = float.MAX)
 	{
-		float leftM = remainingM;
-		for (int i = m_aPoints.Count() - 1; i > 0; i--)
+		float bestM = Math.Max(fromM, 0);
+		float nearestM = float.MAX;
+		float startM;
+		for (int i = 0; i < m_aPoints.Count() - 1; i++)
 		{
-			float legM = vector.DistanceXZ(m_aPoints[i], m_aPoints[i - 1]);
-			if (legM > 0.1 && legM >= leftM)
-				return vector.Lerp(m_aPoints[i], m_aPoints[i - 1], leftM / legM);
+			float legM = vector.DistanceXZ(m_aPoints[i], m_aPoints[i + 1]);
+			float endM = startM + legM;
+			if (legM > 0.1 && endM >= fromM && startM <= toM)
+			{
+				vector leg = m_aPoints[i + 1] - m_aPoints[i];
+				leg[1] = 0;
+				vector offset = pos - m_aPoints[i];
+				offset[1] = 0;
+				float alongM = Math.Clamp(vector.Dot(offset, leg) / legM, Math.Max(fromM - startM, 0), Math.Min(toM - startM, legM));
+				float distanceM = vector.DistanceXZ(vector.Lerp(m_aPoints[i], m_aPoints[i + 1], alongM / legM), pos);
+				if (distanceM < nearestM)
+				{
+					nearestM = distanceM;
+					bestM = startM + alongM;
+				}
+			}
+
+			startM = endM;
+		}
+
+		return bestM;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 道筋の始まりから alongM の点と、そこでの向き。道筋の外なら、始まりか、終わりの点
+	vector PointAt(float alongM, out vector direction)
+	{
+		float leftM = Math.Max(alongM, 0);
+		for (int i = 0; i < m_aPoints.Count() - 1; i++)
+		{
+			float legM = vector.DistanceXZ(m_aPoints[i], m_aPoints[i + 1]);
+			if (legM <= 0.1)
+				continue;
+
+			direction = m_aPoints[i + 1] - m_aPoints[i];
+			direction[1] = 0;
+			direction.Normalize();
+			if (legM >= leftM)
+				return vector.Lerp(m_aPoints[i], m_aPoints[i + 1], leftM / legM);
 
 			leftM -= legM;
 		}
 
-		return m_aPoints[0];
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected vector NearestOn(vector from, vector to, vector pos)
-	{
-		vector leg = to - from;
-		leg[1] = 0;
-		vector offset = pos - from;
-		offset[1] = 0;
-		float lengthSq = leg.LengthSq();
-		if (lengthSq < 0.01)
-			return from;
-
-		return vector.Lerp(from, to, Math.Clamp(vector.Dot(offset, leg) / lengthSq, 0, 1));
+		return m_aPoints[m_aPoints.Count() - 1];
 	}
 
 	//------------------------------------------------------------------------------------------------

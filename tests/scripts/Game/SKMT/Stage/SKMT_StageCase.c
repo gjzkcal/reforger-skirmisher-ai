@@ -16,6 +16,8 @@ class SKMT_StageCase : SKMT_Case
 	static const float SHOUT_FAR_M = 150;
 	// 戦闘の場所の広さ (300 m) の、少し外。見ている分隊が、歩いて、その中に入るのを見る
 	static const float FIGHT_DISTANCE_M = 360;
+	// 分隊は、出した位置から、少し動く
+	static const float DANGER_ERROR_M = 60;
 	// 戦闘の場所の広さの、中。守っている場所の近くで、味方が戦う場合
 	static const float FIGHT_NEAR_DEFENDED_M = 250;
 	// STAGE_DESTINATION_PATROL の、巡回の2点の、分隊の最初の位置からの距離。どちらも、戦闘の場所 (250 m 先) から 300 m 以内に入る
@@ -31,6 +33,10 @@ class SKMT_StageCase : SKMT_Case
 	protected int m_iStageLimitS;
 	protected ref array<string> m_aStageHistory = {};
 	protected ref array<float> m_aStageTimesMs = {};
+	// 分隊が、敵のいそうな所として覚えた位置。覚えていなければ、原点
+	protected vector m_vDanger;
+	// 敵か、戦っている味方の、実際の位置
+	protected vector m_vFight;
 	protected bool m_bSharePrepared;
 	protected vector m_vShareTarget;
 	protected AIWaypoint m_ShareWp;
@@ -160,6 +166,7 @@ class SKMT_StageCase : SKMT_Case
 				return;
 			}
 
+			m_vFight = shouterPos;
 			m_iStageLimitS = 20;
 		}
 		else if (m_sName == "STAGE_SHOUT_ENEMY")
@@ -201,6 +208,7 @@ class SKMT_StageCase : SKMT_Case
 			}
 
 			m_vShareTarget = fightPos;
+			m_vFight = fightPos;
 			m_iStageLimitS = 150;
 			if (m_sName == "STAGE_DESTINATION_OTHER")
 			{
@@ -359,6 +367,10 @@ class SKMT_StageCase : SKMT_Case
 		SKMT_Log.Line(string.Format("STAGEWATCH,t=%1,stage=%2,reason=%3,agents=%4,enemies=%5", m_iWatchedS, typename.EnumToString(SKM_EAlertStage, state.GetStage()), typename.EnumToString(SKM_EAlertReason, state.GetLastReason()), m_Group.GetAgentsCount(), enemies));
 		state.GetHistory(m_aStageHistory, m_aStageTimesMs);
 		RememberReceived(state);
+		vector danger;
+		if (state.GetDangerPos(danger))
+			m_vDanger = danger;
+
 		// 撃ち合いのケースは、長く見るほど、分隊が全滅して、結果がばらつく。期待した記録が出たら、そこで終える
 		// 目的地のケースは、歩く時間がばらつくので、同じく、期待した記録が出たら終える
 		bool fightCase = m_sName == "STAGE_SHOT_AT" || m_sName == "STAGE_FIRING" || (m_sName.StartsWith("STAGE_DESTINATION") && m_sName != "STAGE_DESTINATION_OTHER" && m_sName != "STAGE_DESTINATION_ARRIVED" && m_sName != "STAGE_DESTINATION_PATROL");
@@ -411,6 +423,9 @@ class SKMT_StageCase : SKMT_Case
 
 		SKMT_Log.Line(string.Format("STAGE,case=%1,history=%2,received=%3,endedAt=%4,registered=%5", m_sName, joined, received, m_iWatchedS, registered.Count()));
 		string problem = JudgeStage(m_aStageHistory, m_aStageTimesMs);
+		if (problem.IsEmpty())
+			problem = JudgeDanger();
+
 		if (problem.IsEmpty() && strangers > 0)
 			problem = "squads of earlier cases stayed in the squad registry";
 
@@ -418,6 +433,23 @@ class SKMT_StageCase : SKMT_Case
 			Finish();
 		else
 			Fail(problem);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵のいそうな所として覚えた位置が、銃声や、味方の戦闘の位置に合うか。隠れる向きは、これで決まるが、段階の記録には出ない
+	protected string JudgeDanger()
+	{
+		SKMT_Log.Line(string.Format("STAGEDANGER,case=%1,danger=%2,fight=%3", m_sName, m_vDanger, m_vFight));
+		if (m_sName == "STAGE_DECAY_AT_FIGHT" && m_vDanger != vector.Zero)
+			return "the squad took its own fight for the enemy";
+
+		if (m_sName != "STAGE_GUNSHOT_NEAR" && m_sName != "STAGE_SHOUT" && m_sName != "STAGE_DESTINATION")
+			return string.Empty;
+
+		if (m_vDanger == vector.Zero || vector.DistanceXZ(m_vDanger, m_vFight) > DANGER_ERROR_M)
+			return "the squad does not know where the danger is";
+
+		return string.Empty;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -800,6 +832,7 @@ class SKMT_StageCase : SKMT_Case
 
 			m_EnemyGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_US, enemyPos));
 			m_ThirdGroup = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, friendPos));
+			m_vFight = enemyPos;
 			break;
 		}
 

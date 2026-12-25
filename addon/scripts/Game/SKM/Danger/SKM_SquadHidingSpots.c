@@ -66,7 +66,7 @@ class SKM_SquadHidingSpots
 	protected static const int PRUNE_INTERVAL_MS = 2000;
 	// 分隊の全員に1つずつ配り、少し余る数だけ探す。多く押さえると、近くのほかの分隊と、別の目的の検索が、場所を見つけられない
 	protected static const int SPARE_SPOTS = 2;
-	protected static const int MAX_SPOTS = 12;
+	static const int MAX_SPOTS = 12;
 
 	// 最後に検索した時刻。すべての分隊で共有する
 	protected static float s_fLastSearchMs = -1;
@@ -107,13 +107,11 @@ class SKM_SquadHidingSpots
 	//! \param center この周りを探す。分隊でまとめて検索するので、兵士ごとの位置ではなく、分隊の位置や、次の移動先を渡す
 	SKM_HidingSpot Take(notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center)
 	{
-		IEntity body = soldier.GetControlledEntity();
-		if (!body || !MaySearch(soldier))
-			return null;
-
-		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
+		AIPathfindingComponent pathfinding = FindPathfinding(soldier);
 		if (!pathfinding)
 			return null;
+
+		IEntity body = soldier.GetControlledEntity();
 
 		SKM_HidingBasis basis = new SKM_HidingBasis(purpose, threat, center);
 		SKM_TakenSpot current = m_mTaken.Get(soldier);
@@ -179,11 +177,7 @@ class SKM_SquadHidingSpots
 	int Count(notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center, out bool incomplete)
 	{
 		incomplete = false;
-		IEntity body = soldier.GetControlledEntity();
-		if (!body || !MaySearch(soldier))
-			return -1;
-
-		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
+		AIPathfindingComponent pathfinding = FindPathfinding(soldier);
 		if (!pathfinding)
 			return -1;
 
@@ -193,6 +187,17 @@ class SKM_SquadHidingSpots
 
 		incomplete = result.m_bIncomplete;
 		return result.m_aSpots.Count();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 検索に使う、兵士の経路探索。検索してはいけない兵士なら null
+	protected AIPathfindingComponent FindPathfinding(notnull SCR_ChimeraAIAgent soldier)
+	{
+		IEntity body = soldier.GetControlledEntity();
+		if (!body || !MaySearch(soldier))
+			return null;
+
+		return AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent));
 	}
 
 	//------------------------------------------------------------------------------------------------

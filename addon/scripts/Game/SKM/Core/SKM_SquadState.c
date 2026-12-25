@@ -105,6 +105,7 @@ class SKM_SquadState
 	// 敵がいそうな所と、それを覚えた時刻。敵の姿を知らない間の、隠れる向きに使う
 	protected vector m_vDangerPos;
 	protected float m_fDangerMs;
+	protected bool m_bDangerFromFriend;
 	// 2秒おきの判定の、その時点の値。外から、後で読み直すと、分隊が動いた後の値になり、判定が早すぎたか、遅すぎたかが分からない
 	protected float m_fUnexposedAtM = -1;
 	protected float m_fFiringEnemyM = -1;
@@ -203,15 +204,20 @@ class SKM_SquadState
 	{
 		m_vDangerPos = pos;
 		m_fDangerMs = GetGame().GetWorld().GetWorldTime();
+		m_bDangerFromFriend = false;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 味方が戦っている所を覚える。敵ではなく、味方の位置なので、自分で聞いた銃声があれば、そちらを残す
+	//! 味方が戦っている所を覚える。敵ではなく、味方の位置なので、自分で聞いた銃声があれば、そちらを残す。
+	//! 前に覚えた味方の戦闘は、新しいものに置き換える
 	void SetFriendlyFightPos(vector pos)
 	{
 		vector known;
-		if (!GetDangerPos(known))
-			SetDangerPos(pos);
+		if (GetDangerPos(known) && !m_bDangerFromFriend)
+			return;
+
+		SetDangerPos(pos);
+		m_bDangerFromFriend = true;
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -66,6 +66,17 @@ class SKM_HidingSpotSearch
 	// 横に出る道を遮る物を調べる高さ。またげる高さの物は、遮ると見ない
 	protected static const float STEP_OVER_M = 0.5;
 	protected static const float WAIST_M = 1.1;
+	// 塀や川に隔てられていないかを調べる間隔と、並べて引く線の間隔。1本だけでは、木の幹に当たっても、塀と見分けられない
+	protected static const float BARRIER_STEP_M = 4;
+	protected static const float BARRIER_SIDE_M = 1;
+	// 3本が遮られた区間が、この数の中に収まれば、同じ塀とみなす。塀を斜めに横切ると、線ごとに、当たる区間がずれる
+	protected static const int BARRIER_STEPS = 3;
+	// 牧場の木の塀は、1 m ほどしかないが、本体の経路探索は越えられない。腰の高さでは、線がその上を通る (1.9.0.37、2026-12-25)
+	protected static const float BARRIER_HEIGHT_M = 0.7;
+	// 線の太さの半分。細い線は、横木のすき間を抜ける
+	protected static const float BARRIER_RADIUS_M = 0.2;
+	// 遮られた所から、これだけ横を通れれば、すぐ回り込める、岩や土のうとみなす
+	protected static const float DETOUR_M = 4;
 
 	// AI の視界の設定 (ChimeraSystemsConfig.conf の VisionTraceLayer) は、ViewGeometry だけ。しかし、スクリプトの線は、
 	// そのレイヤーでは、AI の視界を実際に遮る茂みと幹に当たらない。茂みは Foliage、幹と墓石などは Projectile で当たる
@@ -429,6 +440,9 @@ class SKM_HidingSpotSearch
 		if (m_ePurpose == SKM_EHidePurpose.HIDE_AND_FIRE && !FindFirePos(pos, hideStance, firePos))
 			return null;
 
+		if (!IsSameSide(m_vCenter, pos))
+			return null;
+
 		SKM_HidingSpot spot = new SKM_HidingSpot(candidate.m_eKind, pos, candidate.m_Cover);
 		spot.m_eHideStance = hideStance;
 		spot.m_vFirePos = firePos;
@@ -537,6 +551,88 @@ class SKM_HidingSpotSearch
 		bool clear = IsLineClear(from + low, to + low) && IsLineClear(from + waist, to + waist);
 		m_Trace.LayerMask = BLOCKING_LAYERS;
 		return clear;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! from から to への間を、越えられない塀や、水が隔てていないか。
+	//! 歩いて着けるかを尋ねる手段が、本体のスクリプトにないため (1.9.0.37、2026-12-25)、まっすぐな線で代わりに見る。
+	//! 建物は、回り込めるので、隔てているとみなさない。岩や土のうなど、短い物も、すぐ横を回り込めれば、同じ。
+	//! 遠回りすれば塀の切れ目に着く場合は、隔てているとみなす
+	bool IsSameSide(vector from, vector to)
+	{
+		vector blockedPos;
+		if (!FindBarrier(from, to, blockedPos))
+			return true;
+
+		vector side = SideOf(from, to) * DETOUR_M;
+		return IsDetourClear(from, blockedPos + side, to) || IsDetourClear(from, blockedPos - side, to);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsDetourClear(vector from, vector past, vector to)
+	{
+		vector blockedPos;
+		return !FindBarrier(from, past, blockedPos) && !FindBarrier(past, to, blockedPos);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! from から to へ、まっすぐ歩くと、塀や水に当たるか
+	//! \param blockedPos 当たった所を、少し過ぎた位置
+	protected bool FindBarrier(vector from, vector to, out vector blockedPos)
+	{
+		TraceSphere trace = new TraceSphere();
+		trace.Radius = BARRIER_RADIUS_M;
+		trace.LayerMask = EPhysicsLayerDefs.Static;
+		trace.Flags = m_Trace.Flags;
+		int steps = Math.Ceil(vector.DistanceXZ(from, to) / BARRIER_STEP_M);
+		vector side = SideOf(from, to) * BARRIER_SIDE_M;
+		// それぞれの線が、最後に遮られた区間。3本が、離れた所の別々の木に当たっただけのときと、見分ける
+		array<int> blockedAt = {-BARRIER_STEPS, -BARRIER_STEPS, -BARRIER_STEPS};
+		vector previous;
+		for (int i = 0; i <= steps; i++)
+		{
+			vector pos = vector.Lerp(from, to, i / (float)Math.Max(steps, 1));
+			pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+			// 渡す位置の高さは、地面から離れていることがあるので、最初の点も、地面に合わせてから比べる
+			if (i == 0)
+				previous = pos;
+
+			blockedPos = pos;
+			// 崖も、越えられない。川の橋の上から始まる線は、最初の点が水の中になる。橋の外へは、降りられない
+			if (ChimeraWorldUtils.TryGetWaterSurfaceSimple(GetGame().GetWorld(), pos) || Math.AbsFloat(pos[1] - previous[1]) > BARRIER_STEP_M)
+				return true;
+
+			// 地面の起伏で、線が塀の上を越えないように、区切って、地面からの高さを保つ
+			for (int line = 0; line < 3 && i > 0; line++)
+			{
+				vector up = Vector(0, BARRIER_HEIGHT_M, 0);
+				trace.Start = previous + up;
+				trace.End = pos + up;
+				// 3本とも、同じ点から出て、同じ点に着かせる。塀のすぐ裏の場所へ、斜めに近づくと、横の線が、塀の手前で終わる
+				if (i > 1)
+					trace.Start = trace.Start + side * (line - 1);
+
+				if (i < steps)
+					trace.End = trace.End + side * (line - 1);
+
+				m_iLines++;
+				if (ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), trace) < 1 && !IsBuilding(trace.TraceEnt))
+					blockedAt[line] = i;
+			}
+
+			if (Math.Min(Math.Min(blockedAt[0], blockedAt[1]), blockedAt[2]) > i - BARRIER_STEPS)
+				return true;
+
+			previous = pos;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsBuilding(IEntity entity)
+	{
+		return entity && BaseBuilding.Cast(entity.GetRootParent());
 	}
 
 	//------------------------------------------------------------------------------------------------
