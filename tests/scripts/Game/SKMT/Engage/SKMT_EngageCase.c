@@ -36,6 +36,19 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 	protected static const int LOOK_FROM_MS = 12000;
 	protected static const int LOOK_EVERY_MS = 4000;
 	protected static const float STAY_M = 3;
+	// 撃つ位置から敵まで、線が通っていた記録 (0.25秒おき) が、これだけあれば、見えない回とはみなさない
+	protected static const int SIGHT_SAMPLES = 8;
+	// 線が通っていても、AI は、茂みの多い所の 90 m 先の敵を、10秒以上、見つけないことがある (1.9.0.37、2026-12-25)。
+	// 撃ち始めの5秒のうち、のべ3秒、敵が見えていた兵士は、そろって撃てたはずとみなす
+	protected static const int WATCH_MS = 5000;
+	protected static const int WATCH_SAMPLES = 12;
+	protected static const float WATCH_SEEN_S = 1;
+	// 撃つ位置に出て、立ち終えるまでの時間と、その後に、立っていない記録が、これだけあれば、姿勢が悪くて見えなかったとみなす数
+	protected static const int STAND_UP_MS = 1500;
+	protected static const int LOW_SAMPLES = 4;
+	// 待たない距離を、実際の位置で測るときの、ずれ。Mod は、最後に見た位置で測る
+	protected static const float CLOSE_SLACK_M = 5;
+	protected static const string NOT_TOGETHER = "did not fire together";
 
 	protected vector m_vSite;
 	protected vector m_vDir;
@@ -63,6 +76,13 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 	protected ref array<IEntity> m_aStandBodies = {};
 	protected ref array<vector> m_aStandPos = {};
 	protected int m_iLeftPost = -1;
+	// 撃つ位置ごとの、敵まで線が通っていた記録の数
+	protected ref array<int> m_aSightSamples = {};
+	protected ref array<int> m_aWatchSamples = {};
+	protected int m_iLowSamples;
+	protected int m_iListened = -1;
+	// 撃つ位置に留まらせている間に、区切った移動が始まった
+	protected bool m_bBounded;
 	// 待つのをやめた後、本体の、敵を調べに行く行動を取った兵士の体
 	protected ref array<IEntity> m_aInvestigators = {};
 	protected bool m_bSavedEngagement = true;
@@ -82,8 +102,36 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		if (m_sName == "ENGAGE_OFF")
 			SKM_Settings.Get().m_bEngagement = false;
 
+		SpawnSquad();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void SpawnSquad()
+	{
 		m_Group = SCR_AIGroup.Cast(SpawnAt(GROUP_USSR, m_vSite));
 		m_Queue.CallLater(Meet, SPAWN_WAIT_MS);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃つのを待つはずのケースか
+	protected bool Waits()
+	{
+		return m_sName != "ENGAGE_OFF" && m_sName != "ENGAGE_CLOSE" && m_sName != "ENGAGE_FREE";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 待つのをやめた後に、撃つはずのケースか
+	protected bool FiresAfterWait()
+	{
+		return m_sName != "ENGAGE_ORDER";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 記録のたびに呼ぶ
+	//! \return ケースを終えたか
+	protected bool OnSampled(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage)
+	{
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -355,6 +403,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		if (m_iBeginMs < 0 && engage.GetMode() == SKM_EEngageMode.PREPARE)
 		{
 			m_iBeginMs = m_iClock;
+			m_iListened = engage.SKMT_CountListened();
 			RememberPositions();
 		}
 
@@ -372,10 +421,25 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		if (m_iEndMs >= 0 && m_iSeenMs < 0 && engage.SKMT_SeesEnemyNow(utility))
 			m_iSeenMs = m_iClock;
 
+		if (m_iEndMs >= 0 && m_iClock - m_iEndMs < ATTACK_MS)
+			RememberSight(engage.m_aSKMT_FirePos);
+
+		if (m_iEndMs >= 0 && m_iClock - m_iEndMs < WATCH_MS)
+			RememberWatchers(engage);
+
+		if (engage.KeepsPosts() && utility.SKM_GetBounds().GetPhase() != SKM_EBoundPhase.NONE)
+			m_bBounded = true;
+
+		if (OnSampled(utility, engage))
+		{
+			m_Queue.Remove(Sample);
+			return;
+		}
+
 		if (m_iAskedMs < 0 && engage.m_iSKMT_Asked > 0)
 			m_iAskedMs = m_iClock;
 
-		bool waits = m_sName != "ENGAGE_OFF" && m_sName != "ENGAGE_CLOSE" && m_sName != "ENGAGE_FREE";
+		bool waits = Waits();
 		if (m_iAttackMs < 0 && !engage.IsActive() && (!waits || m_iEndMs >= 0) && IsAnyAttacking(utility))
 			m_iAttackMs = m_iClock;
 
@@ -398,7 +462,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		if (waits)
 			doneMs = m_iEndMs;
 
-		bool stillToFire = waits && m_sName != "ENGAGE_ORDER" && m_iFirstShotMs < 0 && m_iClock - m_iEndMs <= SLOW_SHOT_MS;
+		bool stillToFire = waits && FiresAfterWait() && m_iFirstShotMs < 0 && m_iClock - m_iEndMs <= SLOW_SHOT_MS;
 		if (doneMs >= 0 && !stillToFire && m_iClock - doneMs >= WATCH_AFTER_MS)
 		{
 			m_Queue.Remove(Sample);
@@ -412,7 +476,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 			float askedM = engage.m_fSKMT_FirstAskedM;
 			SKMT_Log.Line(string.Format("ENGAGELATE,%1,found=%2,begin=%3,firstShot=%4,askedM=%5", m_sName, m_iFoundMs, m_iBeginMs, m_iFirstShotMs, askedM));
 			// 見分ける前に、調べに近づき、ごく近くで見分けた回。待たないのが正しいので、失敗にはしない
-			if (waits && m_iBeginMs < 0 && askedM >= 0 && askedM <= SKM_AlertTuning.s_fFireAtOnceM)
+			if (waits && m_iBeginMs < 0 && askedM >= 0 && askedM <= SKM_AlertTuning.s_fFireAtOnceM + CLOSE_SLACK_M)
 			{
 				SKMT_Log.Line("UNTESTED," + m_sName + ",the squad came too close before it recognized the enemy, so it did not wait");
 				Finish();
@@ -441,7 +505,16 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 	//! 制圧射撃のウェイポイントが足すのと、同じ活動を足す
 	protected void OrderSuppression(notnull SCR_AIGroupUtilityComponent utility)
 	{
-		utility.AddAction(new SCR_AISuppressActivity(utility, null, new SCR_AISuppressionVolumeSphere(OnGround(m_vSite + m_vDir * ENEMY_TO_M) + "0 1 0", 3)));
+		utility.AddAction(new SCR_AISuppressActivity(utility, null, MakeSuppressionTarget()));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 球 (SCR_AISuppressionVolumeSphere) は使わない。縁を狙うときに、丸めの誤差で、負の数の平方根になり、サーバーが止まることがある
+	//! (GetYRange。1.9.0.37、2026-12-25 に、専用サーバーで起きた)
+	protected SCR_AISuppressionVolumeBase MakeSuppressionTarget()
+	{
+		vector center = OnGround(m_vSite + m_vDir * ENEMY_TO_M) + "0 1 0";
+		return new SCR_AISuppressionVolumeBox(center - "3 1 3", center + "3 1 3");
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -518,6 +591,99 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		}
 
 		SKMT_Log.Line(string.Format("ENGAGELOOK,%1,t=%2,enemyM=%3,anglesDeg=%4,clear=%5", m_sName, m_iClock, Math.Round(vector.Distance(m_Group.GetCenterOfMass(), enemy.GetOrigin())), angles, clear));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! それぞれの位置に立てば、敵の兵士のだれかまで、線が通るかを、記録する
+	protected void RememberSight(notnull array<vector> positions)
+	{
+		if (!m_EnemyGroup)
+			return;
+
+		m_aSightSamples.Resize(positions.Count());
+
+		array<IEntity> squad = {};
+		foreach (IEntity body : m_aBodies)
+		{
+			if (body)
+				squad.Insert(body);
+		}
+
+		array<AIAgent> enemies = {};
+		m_EnemyGroup.GetAgents(enemies);
+		TraceParam trace = new TraceParam();
+		trace.LayerMask = EPhysicsLayerDefs.ViewGeometry | EPhysicsLayerDefs.Foliage | EPhysicsLayerDefs.Projectile;
+		trace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+		trace.ExcludeArray = squad;
+		foreach (int i, vector pos : positions)
+		{
+			trace.Start = pos + "0 1.6 0";
+			foreach (AIAgent agent : enemies)
+			{
+				IEntity enemy = agent.GetControlledEntity();
+				if (!enemy)
+					continue;
+
+				trace.End = enemy.GetOrigin() + "0 1.4 0";
+				if (GetGame().GetWorld().TraceMove(trace, null) < 1 && trace.TraceEnt != enemy)
+					continue;
+
+				m_aSightSamples[i] = m_aSightSamples[i] + 1;
+				break;
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃つ位置に着いた兵士が、狙う敵を、実際に見ているかと、留まらせている間に、立っていなかったかを、記録する
+	protected void RememberWatchers(notnull SKM_SquadEngage engage)
+	{
+		m_aWatchSamples.Resize(m_aStandBodies.Count());
+		foreach (int i, IEntity body : m_aStandBodies)
+		{
+			if (!body)
+				continue;
+
+			ChimeraCharacter character = ChimeraCharacter.Cast(body);
+			SCR_AICombatComponent combat = SCR_AICombatComponent.Cast(body.FindComponent(SCR_AICombatComponent));
+			if (!combat || !character)
+				continue;
+
+			// 撃ち返されたら、本体の動きに戻り、しゃがむ。そうでなければ、見ている間は、ずっと立たせておくはず
+			if (!engage.SKMT_WasShotAt() && m_iClock - m_iEndMs >= STAND_UP_MS && character.GetCharacterController().GetStance() != ECharacterStance.STAND)
+				m_iLowSamples++;
+
+			BaseTarget target = combat.GetCurrentTarget();
+			if (target && target.GetTimeSinceSeen() < WATCH_SEEN_S)
+				m_aWatchSamples[i] = m_aWatchSamples[i] + 1;
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected int CountWatchers()
+	{
+		int watchers;
+		foreach (int samples : m_aWatchSamples)
+		{
+			if (samples >= WATCH_SAMPLES)
+				watchers++;
+		}
+
+		return watchers;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵が見えていたはずの、撃つ位置の数
+	protected int CountPostsWithSight()
+	{
+		int posts;
+		foreach (int samples : m_aSightSamples)
+		{
+			if (samples >= SIGHT_SAMPLES)
+				posts++;
+		}
+
+		return posts;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -646,7 +812,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		SKM_EEngageEnd end = engage.GetLastEnd();
 		SKMT_Log.Line(string.Format("ENGAGE,%1,begin=%2,wait=%3,end=%4,firstShotAfterEnd=%5,shotsWaiting=%6,shooters=%7,movers=%8,spots=%9", m_sName, m_iBeginMs, waitMs, typename.EnumToString(SKM_EEngageEnd, end), shotAfterMs, m_iShotsWaiting, m_aShooters.Count(), m_iMovers, engage.m_iSKMT_AtPost));
 		SKMT_Log.Line(string.Format("ENGAGETIME,%1,found=%2,firstShot=%3,secondShooter=%4,asked=%5,askedAt=%6,attackAt=%7", m_sName, m_iFoundMs, m_iFirstShotMs, m_iSecondShooterMs, engage.m_iSKMT_Asked, m_iAskedMs, m_iAttackMs));
-		SKMT_Log.Line(string.Format("ENGAGESTAY,%1,atPost=%2,left=%3,stillStays=%4,seenAt=%5", m_sName, m_aStandBodies.Count(), m_iLeftPost, StillStays(), m_iSeenMs));
+		SKMT_Log.Line(string.Format("ENGAGESTAY,%1,atPost=%2,left=%3,stillStays=%4,seenAt=%5,sight=%6,holds=%7,listened=%8", m_sName, m_aStandBodies.Count(), m_iLeftPost, StillStays(), m_iSeenMs, CountPostsWithSight().ToString() + "/" + CountWatchers().ToString() + "/" + m_iLowSamples.ToString(), engage.SKMT_CountHolds(), m_iListened.ToString() + ">" + engage.SKMT_CountListened().ToString()));
 		string problem;
 		if (!waits)
 		{
@@ -662,49 +828,47 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 			return;
 		}
 
-		if (m_sName == "ENGAGE_CUT_SHORT" && engage.m_aSKMT_CutBodies.IsEmpty())
+		if (m_iShotsWaiting > 0 || (m_iFirstShotMs >= 0 && m_iFirstShotMs < m_iEndMs))
+			problem = "fired before the wait was over";
+		else if (waitMs > SKM_AlertTuning.s_iPrepareMaxMs + TIMING_SLACK_MS)
+			problem = "waited longer than the limit";
+		else if (end == SKM_EEngageEnd.TIME_UP && !engage.m_bSKMT_SteppedOut)
+			problem = "the limit came without stepping out";
+		else if (m_bBounded)
+			problem = "moved on in bounds while told to stay";
+		else if (engage.SKMT_CountHolds() > 0 || engage.SKMT_CountListened() > 0)
+			problem = "something added for the wait was left behind";
+
+		// 打ち切る前に、全員が着いていた回
+		if (problem.IsEmpty() && m_sName == "ENGAGE_CUT_SHORT" && engage.m_bSKMT_SteppedOut && engage.m_aSKMT_CutBodies.IsEmpty())
 		{
 			SKMT_Log.Line("UNTESTED," + m_sName + ",nobody was still moving when the limit came");
 			Finish();
 			return;
 		}
 
-		if (m_iShotsWaiting > 0 || (m_iFirstShotMs >= 0 && m_iFirstShotMs < m_iEndMs))
-			problem = "fired before the wait was over";
-		else if (waitMs > SKM_AlertTuning.s_iPrepareMaxMs + TIMING_SLACK_MS)
-			problem = "waited longer than the limit";
-		else if (m_sName == "ENGAGE_ORDER")
-		{
-			if (end != SKM_EEngageEnd.ORDER || m_iShots > 0)
-				problem = "did not obey the order to hold fire";
-		}
-		else if (m_sName == "ENGAGE_SHOT" && (end != SKM_EEngageEnd.SHOT_AT || waitMs > EVENT_AFTER_MS + TIMING_SLACK_MS))
-			problem = "kept waiting after being shot at";
-		else if (m_sName == "ENGAGE_PLAYER_FIRED" && (end != SKM_EEngageEnd.PLAYER_FIRED || waitMs > EVENT_AFTER_MS + TIMING_SLACK_MS))
-			problem = "kept waiting after the player fired";
-		else if (m_sName == "ENGAGE_SUPPRESS" && (end != SKM_EEngageEnd.ORDER || waitMs > EVENT_AFTER_MS + TIMING_SLACK_MS))
-			problem = "kept waiting after the order to suppress";
-		else if (m_sName == "ENGAGE_LIMIT" && (end != SKM_EEngageEnd.TIME_UP || waitMs < SKM_AlertTuning.s_iPrepareMaxMs - TIMING_SLACK_MS))
-			problem = "did not wait until the limit";
-		else if (m_sName == "ENGAGE_PREPARE" && (end != SKM_EEngageEnd.READY || m_iMovers == 0 || engage.m_iSKMT_AtPost < 2))
-			problem = "did not take their posts";
-		else if (m_sName == "ENGAGE_PREPARE" && m_aStandBodies.Count() != engage.m_iSKMT_AtPost)
-			problem = "not everyone at a post was told to stay";
-		else if (m_sName == "ENGAGE_CUT_SHORT" && (end != SKM_EEngageEnd.TIME_UP || engage.m_iSKMT_AtPost != m_aStandBodies.Count() || StandsAny(engage.m_aSKMT_CutBodies)))
-			problem = "soldiers who had not arrived were told to stay";
-		else if (m_sName == "ENGAGE_PREPARE" && StillStays())
-			problem = "was still held at the post";
+		if (problem.IsEmpty())
+			problem = JudgeWait(engage, end, waitMs);
 
-		if (!problem.IsEmpty() || m_sName == "ENGAGE_ORDER")
+		if (!problem.IsEmpty() || !FiresAfterWait())
 		{
 			EndCase(problem);
 			return;
 		}
 
 		problem = JudgeFiring();
+		// 1人は、すぐ撃った。2人目に敵が見えていなければ、そろって撃つかは、分からない
+		if (problem == NOT_TOGETHER && CountWatchers() < 2 && m_iLowSamples < LOW_SAMPLES)
+		{
+			SKMT_Log.Line("UNTESTED," + m_sName + ",fewer than two soldiers at their posts kept seeing the enemy: " + problem);
+			Finish();
+			return;
+		}
+
 		// 待つ間に、歩いている敵が茂みの陰に入り、待ち終わっても、だれにも見えない回がある (2026-12-25)。
-		// 見えない敵は、すぐには撃てない。場所を指定した制圧射撃は、見えなくても撃つ
-		if (!problem.IsEmpty() && m_sName != "ENGAGE_SUPPRESS" && (m_iSeenMs < 0 || m_iSeenMs - m_iEndMs > ATTACK_MS))
+		// 見えない敵は、すぐには撃てない。場所を指定した制圧射撃は、見えなくても撃つ。
+		// 撃つ位置から線が通っていたのに見つけなかった回は、位置や姿勢が悪いことがあるので、失敗にする
+		if (!problem.IsEmpty() && m_sName != "ENGAGE_SUPPRESS" && CountPostsWithSight() == 0 && (m_iSeenMs < 0 || m_iSeenMs - m_iEndMs > ATTACK_MS))
 		{
 			SKMT_Log.Line("UNTESTED," + m_sName + ",the enemy was out of sight when the wait was over: " + problem);
 			Finish();
@@ -712,6 +876,44 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		}
 
 		EndCase(problem);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 待ち方と、待つのをやめた理由の、よくない点。なければ空
+	protected string JudgeWait(notnull SKM_SquadEngage engage, SKM_EEngageEnd end, int waitMs)
+	{
+		bool soon = waitMs <= EVENT_AFTER_MS + TIMING_SLACK_MS;
+		if (m_sName == "ENGAGE_ORDER" && (end != SKM_EEngageEnd.ORDER || m_iShots > 0))
+			return "did not obey the order to hold fire";
+
+		if (m_sName == "ENGAGE_SHOT" && (end != SKM_EEngageEnd.SHOT_AT || !soon))
+			return "kept waiting after being shot at";
+
+		if (m_sName == "ENGAGE_PLAYER_FIRED" && (end != SKM_EEngageEnd.PLAYER_FIRED || !soon || m_iListened < 1))
+			return "kept waiting after the player fired, or did not listen";
+
+		if (m_sName == "ENGAGE_SUPPRESS" && (end != SKM_EEngageEnd.ORDER || !soon))
+			return "kept waiting after the order to suppress";
+
+		if (m_sName == "ENGAGE_LIMIT" && (end != SKM_EEngageEnd.TIME_UP || waitMs < SKM_AlertTuning.s_iPrepareMaxMs - TIMING_SLACK_MS))
+			return "did not wait until the limit";
+
+		if (m_sName == "ENGAGE_CUT_SHORT" && (end != SKM_EEngageEnd.TIME_UP || engage.m_iSKMT_AtPost != m_aStandBodies.Count() || StandsAny(engage.m_aSKMT_CutBodies)))
+			return "soldiers who had not arrived were told to stay";
+
+		if (m_sName != "ENGAGE_PREPARE")
+			return "";
+
+		if (end != SKM_EEngageEnd.READY || m_iMovers == 0 || engage.m_iSKMT_AtPost < 2 || !engage.m_aSKMT_CutBodies.IsEmpty())
+			return "did not take their posts";
+
+		if (m_aStandBodies.Count() != engage.m_iSKMT_AtPost)
+			return "not everyone at a post was told to stay";
+
+		if (StillStays())
+			return "was still held at the post";
+
+		return "";
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -741,14 +943,15 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 		if (m_sName != "ENGAGE_PREPARE")
 			return "";
 
-		if (m_aShooters.Count() < 2 || m_iSecondShooterMs - m_iEndMs > REACT_MS)
-			return "did not fire together";
-
 		if (m_iLeftPost > 0)
 			return "left their posts right after firing";
 
 		if (m_iFirstShotMs - m_iFoundMs > SKM_AlertTuning.s_iPrepareMaxMs + REACT_MS)
 			return "took too long from finding the enemy to firing";
+
+		// 確かめられなかった回に変わることがあるので、ほかの失敗を隠さないように、最後に見る
+		if (m_aShooters.Count() < 2 || m_iSecondShooterMs - m_iEndMs > REACT_MS)
+			return NOT_TOGETHER;
 
 		return "";
 	}

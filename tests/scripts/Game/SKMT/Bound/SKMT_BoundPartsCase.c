@@ -104,8 +104,19 @@ class SKMT_BoundPartsCase : SKMT_HideSiteCase
 		if (!Expect(IsDangerAt(state, "2 0 2"), "an old fight of friends was kept"))
 			return false;
 
+		vector firePos;
+		if (!Expect(!state.GetEnemyFirePos(firePos, 1000), "a fight of friends counts as enemy fire"))
+			return false;
+
 		state.SetDangerPos("3 0 3");
 		state.SetFriendlyFightPos("4 0 4");
+		if (!Expect(state.GetEnemyFirePos(firePos, 1000) && firePos == "3 0 3", "fresh enemy fire is not known"))
+			return false;
+
+		// 今と同じ時刻に聞いたものも、負の上限なら、古いものになる
+		if (!Expect(!state.GetEnemyFirePos(firePos, -1), "old enemy fire counts as fresh"))
+			return false;
+
 		return Expect(IsDangerAt(state, "3 0 3"), "a fight of friends replaced a gunshot");
 	}
 

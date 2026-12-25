@@ -54,10 +54,17 @@
 - AI が、ほかの AI の声や無線を、情報として受け取る仕組みは、スクリプトには、見つからなかった [確認]
 - `BaseTarget.IsEndangering()` は、こちらに気付いていない敵 (知覚の係数を 0 にした敵) が歩いてくるだけでも、真になる。「敵に気付かれた」の判断には使えない (2026-12-25、専用サーバーで実測)
 - 立った兵士が、130 m 先を歩く敵の兵士を見分けるまでに、見え始めてから約3秒で `DETECTED`、さらに約4秒で `ENEMY` になった (`ETargetCategory`。2026-12-25、専用サーバーで実測)
-- 撃ち方の指定は、2つに分かれている。命令は `m_eCombatModeExternal`、実際に使う値は `m_eCombatModeActual` で、`SCR_AIGroupUtilityComponent.EvaluateCombatMode()` が、前者から後者を決める。後者だけを変えれば、命令を書き換えずに、撃つのを待たせられる。待つのをやめるときは、`EvaluateCombatMode()` を呼ぶ [確認]
+- 撃ち方の指定は、2つに分かれている。命令は `m_eCombatModeExternal`、実際に使う値は `m_eCombatModeActual` で、`SCR_AIGroupUtilityComponent.EvaluateCombatMode()` が、前者から後者を決める。後者だけを変えれば、命令を書き換えずに、撃つのを待たせられる。待つのをやめるときは、`EvaluateCombatMode()` を呼ぶ [確認。2026-12-25]
+- 分隊が知っている敵の一覧 (`SCR_AIGroupPerception`) は、兵士が見た敵を取り込むときに、車両の中の敵と航空機を除く (`UpdateTargetsFromMembers`)。銃声で取り込むときは、航空機だけを除く (`AddOrUpdateGunshot`) [確認]。ただし、その敵が乗った車両だけを見ている分隊でも、一覧が空にならなかった (専用サーバーで実測。車両そのものが入っていた)。だれも乗っていない車両は、入らない。兵士の知覚のどの区分 (`ETargetCategory`) にも現れなかった (20 m と 35 m 先の UAZ469 と M151A2 で実測)。歩兵だけを相手にする処理は、兵士の狙う相手の種類 (`PerceivableComponent.GetUnitType` と `IsInCompartment`) を見る [2026-12-25]
+- 分隊が知っている敵の1つ (`SCR_AITargetInfo`) は、`UpdateFromBaseTarget` で更新されるとは限らない。見えている敵の銃声を、見た時刻より後に聞いていると、呼ばれない (`SCR_AIGroupPerception.AddOrUpdateTarget`) [確認。2026-12-25]
+- 走って着いた直後の AI の兵士に、姿勢の変更 (`SetStanceChange`) を1回だけ指示しても、変わらず、立ったまま待ち続けることがある (2026-12-25、専用サーバーで実測。理由は分かっていない)。待たせる間は、姿勢が違えば、指示し直す
+- プレイヤーが AI を率いるとき、プレイヤーは親の分隊 (master) に、AI は子の分隊 (slave) に入る。プレイヤーが倒れた通知は、AI の分隊には届かない (`SCR_AIGroup.SetSlave`、`GetSlave`) [確認。2026-12-25]
+- 自分の手当て (`SCR_AIHealBehavior`、優先度 65) は、脅威を強く感じている間は、評価が 0 になり、始まらない。気絶まで30秒を切ると、脅威によらず、高い優先度になる (`CustomEvaluate`) [確認。2026-12-25]
 - 撃ってよくなってから、撃つ行動の兵士が1発目を撃つまで、多くは 0.75〜2.5秒、長いときは 3〜5秒かかった (2026-12-25、専用サーバーで実測)
 - プレイヤーの命令のうち、撃ち方も一緒に変えるのは、撃ち方の命令の3つと、制圧射撃の命令 (`waypointSuppress`) だけ。移動、防御、捜索、乗り降り、追従、砲撃の命令は、変えない (`m_bSetCombatMode`。2026-12-25、専用サーバーで設定を読み出して確かめた)
 - 見えている敵を撃つ行動 (`SCR_AIAttackBehavior`) より先に、分隊の制圧射撃 (`SCR_AISuppressGroupClusterBehavior`) が選ばれることがある (2026-12-25、専用サーバーで実測)。撃ち始めを捉えるときは、両方を見る。制圧射撃は、分隊の実際の撃ち方が `HOLD_FIRE` になると、次の更新で失敗して終わる (`ShouldSuppressCluster`) [確認]。攻撃と制圧射撃は、撃つ間の移動を決めるクラスも別 (`SCR_AICombatMoveLogic_Attack`、`SCR_AICombatMoveLogic_Suppressive`)。どちらも、撃つ前に、別の遮蔽物へ動かすことがある [確認]
+- 分隊の実際の撃ち方を「撃つな」に変えても、すでに選ばれている制圧射撃は、兵士が次に行動を選び直すまで (LOD 0 で 0.55秒おき) 続き、弾が出る [実測。5発]。見えている敵を撃つ行動は、撃つ直前にも撃ち方を見る (`SCR_AIUpdateTargetAttackData`) が、制圧射撃の側 (`SCR_AIUpdateTargetSuppressionData.ResolveFireTree`) は見ない (2026-12-25)
+- 制圧射撃の的に、球 (`SCR_AISuppressionVolumeSphere`) を使うと、専用サーバーが `!BadFloat(val)` で止まることがある (2026-12-25 に1回)。縁を狙うときに、`GetYRange` が負の数の平方根を取る [確認]。箱 (`SCR_AISuppressionVolumeBox`) なら、この計算を通らない
 - 銃声だけで知った敵 (`DETECTED`) も、10秒で `LOST` になる。`LOST` を見ただけでは、姿を見てから見失った敵と、区別できない (`SCR_AIGroupPerception.MaintainTargets`) [確認。2026-12-25]
 - 分隊の `OnAgentRemoved` は、抜けた兵士の `m_OnAgentLifeStateChanged` の登録を外さない。抜けた兵士が倒れたことも、元の分隊に届く。使うときは、兵士の今の分隊を見る [確認。2026-12-25]
 - 本体のイベント `"OnProjectileShot"` は、専用サーバーの AI の兵士では、届かなかった (2026-12-25。弾倉の減り方と比べて確かめた)。プレイヤーの兵士で届くかは、確かめていない
@@ -114,7 +121,7 @@
 - 草も、AI の視界を遮る。スクリプトの線には、当たらない。公式の更新履歴では、1.8.0.10 (2026-08-13) で、草とカモネットが AI の視界を遮るようになった。線の通る位置で、互いに見えたのは、しゃがむと 19か所のうち10、立つと 55か所のうち43だった [実測。見えない原因が草かは、推測]。草の有無をスクリプトで調べる手段は、見つからなかった
 - 線の1本が通るだけでは、AI どうしは見えないことが多い。茂みの多い場所で、見えたのは 13か所のうち6。頭と胸の高さで、体の幅だけ開いている位置では、25か所のうち19 [実測]
 - 伏せさせた兵士は、体の幅 (左右 0.2 m) だけ隠れる物の陰では、のべ 8か所のうち4か所で見えた。陰から押し出されたか、伏せるのを断られて、しゃがんだままだった。左右 0.45 m まで隠れる陰では、のべ 7か所のどこでも見えなかった [実測]
-- 物のすぐ陰では、`SetStanceChange` で伏せさせても、立つかしゃがんだままのことがある。何秒待っても、変わらなかった [実測]。`CharacterControllerComponent.CanChangeStance` で先に分かるかは、試していない
+- 物のすぐ陰では、`SetStanceChange` で伏せさせても、立つかしゃがんだままのことがある。何秒待っても、変わらなかった [実測]。断られるときは、`CharacterControllerComponent.CanChangeStance` が偽になる。同じ所で、しゃがませることはできた (2026-12-25) [実測]
 - navmesh は、区画ごとに、要る所だけが読み込まれる。読み込まれていない所では、`GetClosestPositionOnNavmesh` が見つからずに終わる。`AIPathfindingComponent.GetNavmeshComponent()` の `IsTileLoaded(pos)` で確かめ、`LoadTileIn(pos)` で読み込みを頼める。1.7 km 離れた所でも、2.5秒後には使えた。兵士が立っているだけでは、周りの約 30 m 四方しか読み込まれず、その外の場所は、近くでも見つからない [実測]
 - 敵の車両の車体は、乗っている敵の目の高さから引いた線を遮る。8 m 先の開けた8か所は、除かないと、6か所が「見えない」と出た。敵の近く (5 m まで) の線を飛ばすと、0か所になった [実測]
 - `AIPathfindingComponent.GetClosestPositionOnNavmesh` が返す高さは、実際の床より 1.1 m 高いことがあった。本体の遮蔽物の検索 (`GetBestCover`) の位置も、0.5 m ほど高いことがあった。体の高さで線を調べる前に、`EPhysicsLayerDefs.Static | EPhysicsLayerDefs.Terrain` で下向きに線を引いて、床に合わせる [実測]

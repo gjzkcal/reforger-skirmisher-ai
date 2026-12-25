@@ -7,20 +7,6 @@ modded class SCR_AITargetInfo
 	float m_SKM_fSeenS = -1;
 
 	//------------------------------------------------------------------------------------------------
-	override void InitFromBaseTarget(BaseTarget tgt)
-	{
-		super.InitFromBaseTarget(tgt);
-		SKM_NoteSeen(tgt);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	override void UpdateFromBaseTarget(BaseTarget baseTarget)
-	{
-		super.UpdateFromBaseTarget(baseTarget);
-		SKM_NoteSeen(baseTarget);
-	}
-
-	//------------------------------------------------------------------------------------------------
 	override void CopyFrom(SCR_AITargetInfo other)
 	{
 		super.CopyFrom(other);
@@ -28,9 +14,10 @@ modded class SCR_AITargetInfo
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void SKM_NoteSeen(BaseTarget target)
+	void SKM_NoteSeen(notnull BaseTarget target)
 	{
+		// 分隊のほかの兵士が、もっと後に見ていることがある
 		if (target.GetTargetCategory() == ETargetCategory.ENEMY)
-			m_SKM_fSeenS = target.GetTimeLastSeen();
+			m_SKM_fSeenS = Math.Max(m_SKM_fSeenS, target.GetTimeLastSeen());
 	}
 }

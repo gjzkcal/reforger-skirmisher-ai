@@ -255,7 +255,7 @@ class SKM_SquadAlertSensors
 	//! 巡回の経路は、開いて入れる。本体は、巡回の経路を、周回のウェイポイント (AIWaypointCycle) 1つの中に持たせて、
 	//! 分隊には、その1つだけを渡すことがある (エディターの巡回、巡回の命令。1.9.0.37、2026-12-02 に、本体のスクリプトで確かめた)。
 	//! 周回のウェイポイントそのものの位置は、経路と関係がないので、入れない
-	protected void GetDestinations(notnull SCR_AIGroup group, notnull array<AIWaypoint> outWaypoints)
+	static void GetDestinations(notnull SCR_AIGroup group, notnull array<AIWaypoint> outWaypoints)
 	{
 		array<AIWaypoint> waypoints = {};
 		group.GetWaypoints(waypoints);

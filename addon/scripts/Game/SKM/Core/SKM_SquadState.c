@@ -234,10 +234,10 @@ class SKM_SquadState
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 覚えている危険のうち、敵が撃った所。味方が戦っている所しか覚えていなければ、false
-	bool GetEnemyFirePos(out vector pos)
+	//! 敵が撃った所。味方が戦っている所しか覚えていないか、maxAgeMs より前に聞いたものなら、false
+	bool GetEnemyFirePos(out vector pos, float maxAgeMs)
 	{
-		return GetDangerPos(pos) && !m_bDangerFromFriend;
+		return GetDangerPos(pos) && !m_bDangerFromFriend && GetGame().GetWorld().GetWorldTime() - m_fDangerMs <= maxAgeMs;
 	}
 
 	//------------------------------------------------------------------------------------------------

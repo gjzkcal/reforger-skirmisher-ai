@@ -62,6 +62,8 @@ class SKM_HidingSpotSearch
 	// 陰から横に出て撃つ位置。近いほうから試す
 	protected static const float PEEK_STEP_M = 0.8;
 	protected static const int PEEK_STEPS = 3;
+	protected static const float LOOK_STEP_M = 1.2;
+	protected static const int LOOK_STEPS = 4;
 	protected static const float PEEK_HEIGHT_MAX_M = 1;
 	// 横に出る道を遮る物を調べる高さ。またげる高さの物は、遮ると見ない
 	protected static const float STEP_OVER_M = 0.5;
@@ -526,6 +528,27 @@ class SKM_HidingSpotSearch
 				return true;
 		}
 
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 主な敵のほうを見通せる、いちばん近い位置。撃つ位置を取れなかった場所から、探しに出るときに使う。
+	//! その場所のすぐ横は、撃つ位置を探したときに調べてあるので、もっと離れた所を見る
+	bool FindLookPos(vector pos, out vector lookPos)
+	{
+		lookPos = pos;
+		if (CanFireFrom(pos))
+			return true;
+
+		vector side = SideOf(m_Threat.GetPos(), pos);
+		for (int i = 1; i <= LOOK_STEPS; i++)
+		{
+			float sideM = PEEK_STEP_M * PEEK_STEPS + LOOK_STEP_M * i;
+			if (CanPeekTo(pos, pos + side * sideM, lookPos) || CanPeekTo(pos, pos - side * sideM, lookPos))
+				return true;
+		}
+
+		lookPos = pos;
 		return false;
 	}
 

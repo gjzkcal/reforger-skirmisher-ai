@@ -20,6 +20,7 @@ enum SKM_EEngageEnd
 	PLAYER_FIRED,	//!< 分隊のプレイヤーが撃った
 	ENEMY_FOUND,	//!< 隠れて探していた敵を、見つけた
 	QUIET,		//!< 撃たれなくなって、交戦の段階が終わった
+	VEHICLE,	//!< 相手が、車両か、その中の敵か、航空機だった
 	NOT_ALLOWED	//!< 設定が切られた、だれも動けなくなった、など
 }
 
@@ -69,8 +70,14 @@ class SKM_SquadEngage
 	// 分隊が、敵の居場所を知っているとみなす、最後に見てからの時間
 	protected static const float SEEN_RECENT_S = 30;
 	protected static const float SEES_NOW_S = 2;
-	// 見つからない場所を探し直す回数。検索は、分隊ごとに2秒に1回まで
+	// 隠れる場所のない兵士に、続けて割り当て直す回数。その後は、間を空けて、探し続ける。歩ける場所のデータの読み込みや、
+	// ほかの分隊が場所を空けるのを待つため
 	protected static const int TAKE_TRIES = 8;
+	protected static const float TAKE_AGAIN_MS = 5000;
+	// 敵が撃った所を、今撃ってきた敵のいるほうとみなす時間。覚えている間 (3分) ずっと使うと、前に別の敵が撃ったほうから隠れる
+	protected static const float FRESH_FIRE_MS = 5000;
+	// これより近いウェイポイントは、進む向きを表さない。守る命令などで、分隊が、その上にいる
+	protected static const float WAYPOINT_AHEAD_M = 20;
 	// 隠れたままでは、敵を見つけられない。1人ずつ、順に、少しの間だけ見る。
 	// 130 m 先の、歩く兵士を見分けるのに、見え始めてから 3秒ほどかかった (1.9.0.37、2026-12-25 に、専用サーバーで測った)
 	protected static const float PEEK_EVERY_MS = 6000;
@@ -97,11 +104,13 @@ class SKM_SquadEngage
 	protected vector m_vCenter;
 	protected bool m_bAssigned;
 	protected int m_iTakeTries;
+	protected float m_fTakeAfterMs;
 	protected bool m_bSteppingOut;
 	// 着いていない兵士がいるまま、待つ上限が来た
 	protected bool m_bCutShort;
 	protected float m_fStepOutMs;
-	protected AIWaypoint m_Waypoint;
+	// 始めたときの、命令の一覧。着いて次へ進んだだけのときと、新しい命令が出たときを、見分ける
+	protected ref array<AIWaypoint> m_aWaypoints = {};
 	// プレイヤーが「自由に撃て」と命じた。既定の値と同じなので、命令されたことを、別に覚える
 	protected bool m_bFreeFireOrdered;
 	protected float m_fShotAtMs = -SHOT_DOWN_MS * 2;
@@ -146,6 +155,13 @@ class SKM_SquadEngage
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 撃ち始めた後、兵士を、その場に留まらせているか
+	bool KeepsPosts()
+	{
+		return !m_aStanding.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 見えない相手から、選んだ場所に隠れているか。身を出して見ている間は、数えない
 	bool IsHiding(notnull SCR_ChimeraAIAgent soldier)
 	{
@@ -182,20 +198,28 @@ class SKM_SquadEngage
 	//------------------------------------------------------------------------------------------------
 	//! 兵士が、敵を撃つ行動 (制圧射撃を含む) を選んだ。撃つ前に、撃てる位置に着かせるかを決める。
 	//! 分隊の知覚は、2秒おきにしか更新されない (1.9.0.37、2026-12-04 に読んで確かめた)。それを待つと、見つけた兵士が、先に撃ち始める
-	void OnAboutToFire(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
+	//! \param action 選ばれた行動
+	void OnAboutToFire(notnull SCR_AIGroupUtilityComponent utility, AIActionBase action, float nowMs)
 	{
 		if (!MayPrepare(utility, nowMs))
 			return;
 
+		// 航空機と、車両と、その中の敵は、隠れて待つ相手ではない
+		SCR_AIAttackBehavior attack = SCR_AIAttackBehavior.Cast(action);
+		if (attack && attack.m_Target && IsVehicle(attack.m_Target.m_Value))
+			return;
+
 		array<SCR_ChimeraAIAgent> soldiers = {};
 		GetSoldiers(utility, soldiers);
-		if (soldiers.IsEmpty() || HasMounted(utility) || !utility.m_Perception)
+		if (soldiers.IsEmpty() || HasMounted(utility) || !utility.m_Perception || SeesVehicle(soldiers))
 			return;
 
 		utility.m_Perception.Update();
+		if (KnowsVehicle(utility))
+			return;
+
 		vector center = FindMiddle(soldiers);
 		SKM_Threat threat = SKM_Threat.FromKnownEnemies(utility, center);
-		// 航空機と、車両の中の敵は、分隊の知っている敵に入らない。隠れて待つ相手ではない
 		if (!threat || GetNearestEnemyM(utility, soldiers) <= SKM_AlertTuning.s_fFireAtOnceM)
 			return;
 
@@ -225,27 +249,87 @@ class SKM_SquadEngage
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊の兵士が倒れた (意識を失ったか、死んだ)
-	void OnSoldierDown(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier, float nowMs)
-	{
-		// 意識を失った兵士が、後で死んでも、新しく撃たれて倒れたとは限らない。数えると、命令に従って動き出した分隊が、また隠れる
-		if (soldier && soldier.m_SKM_bDown)
-			return;
-
-		if (soldier)
-			soldier.m_SKM_bDown = true;
-
-		m_fDownMs = nowMs;
-		TryTakeCover(utility, nowMs);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! 生きている兵士が、分隊を抜けた。移った先の分隊の命令を、足した行動で妨げない
-	void OnSoldierLeft(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier)
+	void OnLifeStateChanged(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier, IEntity vehicle, ECharacterLifeState lifeState, float nowMs)
 	{
 		if (!soldier)
 			return;
 
+		// 乗り物の中で撃たれた分隊の動きは、車両の側で決める。印は付ける。車外に出された後に死んだときに、新しく倒れたと数えないため
+		if (lifeState == ECharacterLifeState.ALIVE)
+			soldier.m_SKM_bDown = false;
+		else if (vehicle)
+			soldier.m_SKM_bDown = true;
+		else
+			OnSoldierDown(utility, soldier, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士が、分隊から外れた。別の分隊へ移ったか、死んだ
+	void OnSoldierRemoved(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier, float nowMs)
+	{
+		if (!soldier || !soldier.GetControlledEntity())
+			return;
+
+		if (SCR_AIDamageHandling.IsAlive(soldier.GetControlledEntity()))
+			OnSoldierLeft(utility, soldier);
+		else if (!CompartmentAccessComponent.GetVehicleIn(soldier.GetControlledEntity()))
+			OnSoldierDown(utility, soldier, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊の兵士が倒れた (意識を失ったか、死んだ)
+	protected void OnSoldierDown(notnull SCR_AIGroupUtilityComponent utility, notnull SCR_ChimeraAIAgent soldier, float nowMs)
+	{
+		// 意識を失った兵士が、後で死んでも、新しく撃たれて倒れたとは限らない。数えると、命令に従って動き出した分隊が、また隠れる
+		if (soldier.m_SKM_bDown)
+			return;
+
+		soldier.m_SKM_bDown = true;
+		m_fDownMs = nowMs;
+		TryTakeCover(utility, nowMs);
+		// AI の分隊を率いているのは、プレイヤーの分隊だけ。死んだプレイヤーは、もう体を操作していないことがあるので、両方を見る
+		if (utility.m_Owner.GetSlave() || utility.SKM_GetMovement().IsPlayer(soldier.GetControlledEntity()))
+			OnPlayerDown(utility, soldier, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// プレイヤーは親の分隊に、率いる AI は子の分隊に入るので、AI の分隊には、倒れた通知が届かない (1.9.0.37、2026-12-25 に読んで確かめた)。
+	// 撃たれたことも、AI の兵士の近くに弾が来なければ、届かない。そのため、敵に撃たれて倒れたことを、両方まとめて伝える
+	protected void OnPlayerDown(notnull SCR_AIGroupUtilityComponent utility, notnull SCR_ChimeraAIAgent player, float nowMs)
+	{
+		SCR_AIGroupUtilityComponent squad = utility;
+		SCR_AIGroup slave = utility.m_Owner.GetSlave();
+		// 子の分隊が空で、AI が親の分隊に直接入っていることもある
+		if (slave && slave.GetAgentsCount() > 0)
+			squad = slave.GetGroupUtilityComponent();
+
+		vector squadPos;
+		if (!squad || !WasHitByEnemy(player) || !SKM_Exposure.GetPos(squad, squadPos))
+			return;
+
+		// 離れた所で倒れたプレイヤーのことは、AI の兵士には分からない
+		if (vector.DistanceXZ(squadPos, player.GetControlledEntity().GetOrigin()) > SKM_AlertTuning.s_fShoutRangeM)
+			return;
+
+		squad.SKM_GetEngage().m_fDownMs = nowMs;
+		squad.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool WasHitByEnemy(notnull SCR_ChimeraAIAgent soldier)
+	{
+		DamageManagerComponent damage = DamageManagerComponent.Cast(soldier.GetControlledEntity().FindComponent(DamageManagerComponent));
+		if (!damage)
+			return false;
+
+		IEntity shooter = damage.GetInstigator().GetInstigatorEntity();
+		return shooter && soldier.IsEnemy(shooter);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 生きている兵士が、分隊を抜けた。移った先の分隊の命令を、足した行動で妨げない
+	protected void OnSoldierLeft(notnull SCR_AIGroupUtilityComponent utility, notnull SCR_ChimeraAIAgent soldier)
+	{
 		foreach (SKM_EngagePost post : m_aPosts)
 		{
 			if (post.m_Soldier != soldier)
@@ -325,7 +409,7 @@ class SKM_SquadEngage
 
 		Begin(utility, SKM_EEngageMode.TAKE_COVER, threat, center, nowMs);
 		m_bGuessedThreat = guessed;
-		TakeHidingSpots(utility, soldiers);
+		TakeHidingSpots(utility, soldiers, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -337,6 +421,7 @@ class SKM_SquadEngage
 		m_vCenter = center;
 		m_bAssigned = false;
 		m_iTakeTries = 0;
+		m_fTakeAfterMs = 0;
 		m_bSteppingOut = false;
 		m_bCutShort = false;
 		m_bGuessedThreat = false;
@@ -345,7 +430,10 @@ class SKM_SquadEngage
 		m_bPeeking = false;
 		m_fPeekMs = nowMs;
 		m_bPlayerFired = false;
-		m_Waypoint = utility.m_Owner.GetCurrentWaypoint();
+		m_aWaypoints.Clear();
+		utility.m_Owner.GetWaypoints(m_aWaypoints);
+		// 今のウェイポイントとして返るのが、周回のウェイポイントか、その中の1つかは、確かめていないので、どちらも入れる
+		SKM_SquadAlertSensors.GetDestinations(utility.m_Owner, m_aWaypoints);
 		SKM_Log.Line(string.Format("ENGAGE,%1,squad=%2", typename.EnumToString(SKM_EEngageMode, mode), utility.m_Owner));
 	}
 
@@ -359,6 +447,7 @@ class SKM_SquadEngage
 			return;
 		}
 
+		HoldNewcomers(utility);
 		if (!m_bAssigned)
 		{
 			AssignFirePosts(utility, nowMs);
@@ -391,6 +480,19 @@ class SKM_SquadEngage
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 待っている途中で加わった兵士や、意識を取り戻した兵士も、歩き回らせない
+	protected void HoldNewcomers(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		array<SCR_ChimeraAIAgent> soldiers = {};
+		GetSoldiers(utility, soldiers);
+		foreach (SCR_ChimeraAIAgent soldier : soldiers)
+		{
+			if (!FindPost(soldier))
+				AddPost(soldier).HoldHere(ECharacterStance.CROUCH, m_Threat.GetEye());
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 待つのをやめる理由。なければ NONE。
 	//! 敵が銃を向けているか (BaseTarget.IsEndangering) は、見ない。こちらに気付いていない敵が、歩いてくるだけでも、
 	//! 真になった (1.9.0.37、2026-12-25 に、専用サーバーで確かめた)
@@ -407,6 +509,9 @@ class SKM_SquadEngage
 		if (m_bPlayerFired)
 			return SKM_EEngageEnd.PLAYER_FIRED;
 
+		if (SeesVehicle(soldiers) || KnowsVehicle(utility))
+			return SKM_EEngageEnd.VEHICLE;
+
 		float enemyM = GetNearestEnemyM(utility, soldiers);
 		if (enemyM == float.MAX)
 			return SKM_EEngageEnd.NO_ENEMY;
@@ -422,10 +527,17 @@ class SKM_SquadEngage
 	protected void AssignFirePosts(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
 	{
 		SCR_ChimeraAIAgent searcher;
+		int lacking, placed;
 		foreach (SKM_EngagePost candidate : m_aPosts)
 		{
-			if (CanUse(utility, candidate.m_Soldier))
-				searcher = candidate.m_Soldier;
+			if (!CanUse(utility, candidate.m_Soldier))
+				continue;
+
+			searcher = candidate.m_Soldier;
+			if (candidate.m_Spot)
+				placed++;
+			else
+				lacking++;
 		}
 
 		if (!searcher)
@@ -434,21 +546,14 @@ class SKM_SquadEngage
 		bool incomplete;
 		int found = utility.SKM_GetHidingSpots().Count(searcher, SKM_EHidePurpose.HIDE_AND_FIRE, m_Threat, m_vCenter, incomplete);
 		bool mayWait = nowMs - m_fModeMs < SEARCH_MAX_MS;
-		if (mayWait && (found < 0 || (incomplete && found < SKM_SquadBounds.SpotsNeeded(m_aPosts.Count()))))
+		if (mayWait && (found < 0 || (incomplete && found < SKM_SquadBounds.SpotsNeeded(m_aPosts.Count()) - placed)))
 			return;
 
-		if (found <= 0)
-		{
-			End(utility, SKM_EEngageEnd.NO_SPOT, nowMs);
-			return;
-		}
-
-		m_bAssigned = true;
 		int taken;
 		bool exposed;
 		foreach (SKM_EngagePost post : m_aPosts)
 		{
-			if (!CanUse(utility, post.m_Soldier))
+			if (found <= 0 || post.m_Spot || !CanUse(utility, post.m_Soldier))
 				continue;
 
 			SKM_HidingSpot spot = utility.SKM_GetHidingSpots().Take(post.m_Soldier, SKM_EHidePurpose.HIDE_AND_FIRE, m_Threat, m_vCenter);
@@ -463,13 +568,19 @@ class SKM_SquadEngage
 			taken++;
 		}
 
-		if (taken == 0)
+		// 場所があっても、ほかの分隊の検索や、場所の確かめと重なると、次の機会に回される (SKM_SquadHidingSpots.Take)
+		if (mayWait && taken < Math.Min(found, lacking))
+			return;
+
+		m_bAssigned = true;
+		placed += taken;
+		if (placed == 0)
 		{
 			End(utility, SKM_EEngageEnd.NO_SPOT, nowMs);
 			return;
 		}
 
-		SKM_Log.Line(string.Format("ENGAGE,POSTS,soldiers=%1,spots=%2,squad=%3", m_aPosts.Count(), taken, utility.m_Owner));
+		SKM_Log.Line(string.Format("ENGAGE,POSTS,soldiers=%1,spots=%2,squad=%3", m_aPosts.Count(), placed, utility.m_Owner));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -484,7 +595,7 @@ class SKM_SquadEngage
 		}
 
 		// 「撃つな」の分隊は、敵が見えても撃たない。隠れるのをやめると、撃たれながら、元の移動に戻ることになる
-		if (SeesEnemy(soldiers) && utility.GetCombatModeActual() != EAIGroupCombatMode.HOLD_FIRE)
+		if (SeesEnemy(soldiers, SEES_NOW_S) && utility.GetCombatModeActual() != EAIGroupCombatMode.HOLD_FIRE)
 		{
 			End(utility, SKM_EEngageEnd.ENEMY_FOUND, nowMs);
 			return false;
@@ -506,14 +617,19 @@ class SKM_SquadEngage
 		if (m_bGuessedThreat)
 			TurnToKnownDirection(utility, soldiers, nowMs);
 
-		// 途中で加わった兵士や、意識を取り戻した兵士は、探す回数を使い切った後でも、立たせておかない
-		if (m_iTakeTries < TAKE_TRIES || IsAnyoneUnplaced(soldiers))
-			TakeHidingSpots(utility, soldiers);
+		// 途中で加わった兵士や、意識を取り戻した兵士は、すぐに場所を決める
+		if (m_iTakeTries < TAKE_TRIES || nowMs >= m_fTakeAfterMs || IsAnyoneUnplaced(soldiers))
+			TakeHidingSpots(utility, soldiers, nowMs);
 
 		foreach (SKM_EngagePost post : m_aPosts)
 		{
-			if (CanUse(utility, post.m_Soldier))
-				post.LetSelfAid();
+			if (!CanUse(utility, post.m_Soldier))
+				continue;
+
+			if (!post.KeepGoing(m_Threat.GetEye(), nowMs))
+				utility.SKM_GetHidingSpots().Release(post.m_Soldier);
+
+			post.LetSelfAid();
 		}
 
 		UpdatePeek(utility, nowMs);
@@ -524,13 +640,17 @@ class SKM_SquadEngage
 	//! 隠れた後で、銃声などから敵の方向が分かったら、その方向から隠れ直す
 	protected void TurnToKnownDirection(notnull SCR_AIGroupUtilityComponent utility, notnull array<SCR_ChimeraAIAgent> soldiers, float nowMs)
 	{
+		vector firePos;
+		if (!utility.SKM_GetState().GetEnemyFirePos(firePos, FRESH_FIRE_MS))
+			return;
+
 		bool guessed;
 		SKM_Threat threat = FindThreat(utility, soldiers, m_vCenter, guessed);
 		if (!threat || guessed)
 			return;
 
 		m_bGuessedThreat = false;
-		bool same = IsToward(m_Threat.GetPos(), threat.GetPos(), SAME_DIRECTION_COS);
+		bool same = IsToward(m_vCenter, m_Threat.GetPos(), threat.GetPos(), SAME_DIRECTION_COS);
 		m_Threat = threat;
 		// 見込みが合っていれば、動かない。動くと、立って見ている兵士が、敵を見分ける前に隠れてしまう
 		if (same)
@@ -558,10 +678,10 @@ class SKM_SquadEngage
 	protected void TurnToShooter(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
 	{
 		vector firePos;
-		if (m_bGuessedThreat || nowMs < m_fTurnAfterMs || !utility.SKM_GetState().GetEnemyFirePos(firePos))
+		if (m_bGuessedThreat || nowMs < m_fTurnAfterMs || !utility.SKM_GetState().GetEnemyFirePos(firePos, FRESH_FIRE_MS))
 			return;
 
-		if (IsToward(m_Threat.GetPos(), firePos, FLANK_DIRECTION_COS))
+		if (IsToward(m_vCenter, m_Threat.GetPos(), firePos, FLANK_DIRECTION_COS))
 			return;
 
 		SKM_Threat threat = SKM_Threat.FromDirection(m_vCenter, firePos - m_vCenter);
@@ -574,11 +694,11 @@ class SKM_SquadEngage
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊から見て、2つの位置が、同じほうにあるか
-	protected bool IsToward(vector a, vector b, float minCos)
+	//! from から見て、2つの位置が、同じほうにあるか
+	protected static bool IsToward(vector from, vector a, vector b, float minCos)
 	{
-		vector toA = a - m_vCenter;
-		vector toB = b - m_vCenter;
+		vector toA = a - from;
+		vector toB = b - from;
 		toA[1] = 0;
 		toB[1] = 0;
 		return vector.Dot(toA.Normalized(), toB.Normalized()) >= minCos;
@@ -598,13 +718,13 @@ class SKM_SquadEngage
 
 	//------------------------------------------------------------------------------------------------
 	//! まだ場所のない兵士に、隠れる場所を割り当てる。見つかるまでは、その場で伏せる
-	protected void TakeHidingSpots(notnull SCR_AIGroupUtilityComponent utility, notnull array<SCR_ChimeraAIAgent> soldiers)
+	protected void TakeHidingSpots(notnull SCR_AIGroupUtilityComponent utility, notnull array<SCR_ChimeraAIAgent> soldiers, float nowMs)
 	{
 		bool missing;
 		foreach (SCR_ChimeraAIAgent soldier : soldiers)
 		{
 			SKM_EngagePost post = FindPost(soldier);
-			if (post && post.m_Spot)
+			if (post && (post.m_Spot || post.IsStuck()))
 				continue;
 
 			// 立って見られる場所を、先に配る。HIDE の場所は、立っても隠れたままのことがあり、だれも敵を見つけられない
@@ -627,6 +747,8 @@ class SKM_SquadEngage
 
 		if (missing)
 			m_iTakeTries++;
+
+		m_fTakeAfterMs = nowMs + TAKE_AGAIN_MS;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -640,7 +762,7 @@ class SKM_SquadEngage
 		{
 			// 身を出している間は、いちばん撃たれやすい
 			if (CanUse(utility, m_aPosts[m_iPeeker].m_Soldier))
-				m_aPosts[m_iPeeker].Peek(false);
+				m_aPosts[m_iPeeker].HideAgain();
 			else
 				// 意識を取り戻したときに、撃つ位置に立ったままにならないよう、場所を選び直させる
 				m_aPosts[m_iPeeker].LeaveSpot();
@@ -652,18 +774,52 @@ class SKM_SquadEngage
 			return;
 
 		m_fPeekMs = nowMs;
+		int next = FindNextPeeker(utility, true);
+		// 撃つ位置を持つ兵士が、1人もいない所でも、だれも見なければ、敵がどこに立っていても、見つけられない
+		if (next < 0)
+			next = FindNextPeeker(utility, false);
+
+		if (next < 0)
+			return;
+
+		m_iPeeker = next;
+		m_bPeeking = true;
+		m_aPosts[next].Peek(FindPeekPos(m_aPosts[next]));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 次に、身を出して見る兵士の番号。いなければ -1
+	protected int FindNextPeeker(notnull SCR_AIGroupUtilityComponent utility, bool atFirePost)
+	{
 		for (int i = 1; i <= m_aPosts.Count(); i++)
 		{
 			int index = (m_iPeeker + i) % m_aPosts.Count();
 			SKM_EngagePost post = m_aPosts[index];
-			if (!post.IsAtFirePost() || !CanUse(utility, post.m_Soldier) || post.IsTreatingSelf())
+			if (!CanUse(utility, post.m_Soldier) || post.IsTreatingSelf())
 				continue;
 
-			post.Peek(true);
-			m_iPeeker = index;
-			m_bPeeking = true;
-			return;
+			if (post.IsAtFirePost() || (!atFirePost && post.IsHidden()))
+				return index;
 		}
+
+		return -1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected vector FindPeekPos(notnull SKM_EngagePost post)
+	{
+		if (post.IsAtFirePost())
+			return post.m_Spot.m_vFirePos;
+
+		vector lookPos = post.GetHidePos();
+		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(post.m_Soldier.GetControlledEntity().FindComponent(AIPathfindingComponent));
+		if (pathfinding)
+		{
+			SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(SKM_EHidePurpose.HIDE_AND_FIRE, m_Threat, m_vCenter, pathfinding);
+			search.FindLookPos(post.GetHidePos(), lookPos);
+		}
+
+		return lookPos;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -783,9 +939,8 @@ class SKM_SquadEngage
 		if (HasForcedOrder(utility))
 			return true;
 
-
 		AIWaypoint current = utility.m_Owner.GetCurrentWaypoint();
-		return current && current != m_Waypoint && utility.SKM_IsPlayerSquad();
+		return current && !m_aWaypoints.Contains(current) && utility.SKM_IsPlayerSquad();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -834,15 +989,63 @@ class SKM_SquadEngage
 	//------------------------------------------------------------------------------------------------
 	protected bool CanUse(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier)
 	{
-		if (!soldier || !SKM_SquadAlertSensors.GetActiveAgent(soldier.m_InfoComponent) || IsMounted(soldier.m_InfoComponent))
+		if (!soldier || !utility.SKM_GetBounds().CanBound(utility, soldier) || IsMounted(soldier.m_InfoComponent))
 			return false;
 
-		if (soldier.GetParentGroup() != utility.m_Owner)
-			return false;
-
-		IEntity body = soldier.GetControlledEntity();
 		// 死んだことの通知の中では、兵士は、まだ分隊に残っている。もうすぐ消える AI に、行動を足さない
-		return body && SCR_AIDamageHandling.IsConscious(body) && !utility.SKM_GetMovement().IsPlayer(body);
+		return soldier.GetParentGroup() == utility.m_Owner && SCR_AIDamageHandling.IsConscious(soldier.GetControlledEntity());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 航空機か、車両か、それに乗っている敵か
+	protected static bool IsVehicle(BaseTarget target)
+	{
+		if (!target || !target.GetPerceivableComponent())
+			return false;
+
+		PerceivableComponent perceivable = target.GetPerceivableComponent();
+		return perceivable.IsInCompartment() || perceivable.GetUnitType() != EAIUnitType.UnitType_Infantry;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士のだれかが、今、車両か、その中の敵を狙っているか
+	protected static bool SeesVehicle(notnull array<SCR_ChimeraAIAgent> soldiers)
+	{
+		foreach (SCR_ChimeraAIAgent soldier : soldiers)
+		{
+			BaseTarget target = GetLiveTarget(soldier);
+			if (target && target.GetTimeSinceSeen() <= SEES_NOW_S && IsVehicle(target))
+				return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 分隊が、今いる敵として、車両を知っているか。見分ける前の車両は、敵の陣営のものだけを数える。敵のまとまりへの制圧射撃が先に選ばれると、
+	//! まだ、どの兵士も、車両を狙っていないことがある (1.9.0.37、2026-12-25 に、専用サーバーで確かめた)
+	protected static bool KnowsVehicle(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		if (!utility.m_Perception)
+			return false;
+
+		Faction faction = utility.m_Owner.GetFaction();
+		foreach (SCR_AIGroupTargetCluster cluster : utility.m_Perception.m_aTargetClusters)
+		{
+			if (!cluster)
+				continue;
+
+			foreach (SCR_AITargetInfo target : cluster.m_aTargets)
+			{
+				if (!SKM_Exposure.IsLiveEnemy(target) || target.m_eCategory == EAITargetInfoCategory.LOST || !Vehicle.Cast(target.m_Entity))
+					continue;
+
+				if (target.m_eCategory == EAITargetInfoCategory.IDENTIFIED || faction && target.m_Faction && faction.IsFactionEnemy(target.m_Faction))
+					return true;
+			}
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -903,12 +1106,13 @@ class SKM_SquadEngage
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected bool SeesEnemy(notnull array<SCR_ChimeraAIAgent> soldiers)
+	//! 兵士のだれかが、狙っている敵を、withinS 秒のうちに見たか
+	protected static bool SeesEnemy(notnull array<SCR_ChimeraAIAgent> soldiers, float withinS)
 	{
 		foreach (SCR_ChimeraAIAgent soldier : soldiers)
 		{
 			BaseTarget target = GetLiveTarget(soldier);
-			if (target && target.GetTimeSinceSeen() <= SEES_NOW_S)
+			if (target && target.GetTimeSinceSeen() <= withinS)
 				return true;
 		}
 
@@ -921,12 +1125,8 @@ class SKM_SquadEngage
 	{
 		array<SCR_ChimeraAIAgent> soldiers = {};
 		GetSoldiers(utility, soldiers);
-		foreach (SCR_ChimeraAIAgent soldier : soldiers)
-		{
-			BaseTarget target = GetLiveTarget(soldier);
-			if (target && target.GetTimeSinceSeen() <= SEEN_RECENT_S)
-				return true;
-		}
+		if (SeesEnemy(soldiers, SEEN_RECENT_S))
+			return true;
 
 		PerceptionManager manager = GetGame().GetPerceptionManager();
 		if (!utility.m_Perception || !manager)
@@ -951,26 +1151,38 @@ class SKM_SquadEngage
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! \param guessed 敵の方向の手がかりがなく、進む向きか、分隊の向いているほうで代えた
+	//! \param guessed 今撃ってきた敵の方向の手がかりがなく、前からの手がかりか、進む向きか、分隊の向いているほうで代えた
 	protected SKM_Threat FindThreat(notnull SCR_AIGroupUtilityComponent utility, notnull array<SCR_ChimeraAIAgent> soldiers, vector center, out bool guessed)
 	{
 		guessed = false;
-		SKM_Threat threat = SKM_Threat.FromKnownEnemies(utility, center);
-		if (threat)
-			return threat;
-
+		// 知っている敵は、多くは、前に見失ったか、音で気づいただけの敵で、撃った敵とは限らない
+		SKM_Threat known = SKM_Threat.FromKnownEnemies(utility, center);
+		SKM_Threat threat;
 		vector dangerPos;
+		if (utility.SKM_GetState().GetEnemyFirePos(dangerPos, FRESH_FIRE_MS))
+		{
+			// 同じほうにいる敵を知っていれば、距離の分かる、そちらを使う
+			if (known && IsToward(center, known.GetPos(), dangerPos, SAME_DIRECTION_COS))
+				return known;
+
+			threat = SKM_Threat.FromDirection(center, dangerPos - center);
+			if (threat)
+				return threat;
+		}
+
+		guessed = true;
+		if (known)
+			return known;
+
+		// 味方が戦っている位置も、手がかりに使う
 		if (utility.SKM_GetState().GetDangerPos(dangerPos))
 			threat = SKM_Threat.FromDirection(center, dangerPos - center);
 
-		// 味方が戦っている位置も、手がかりに使う。ただし、この分隊を撃った敵のいるほうとは限らない
-		vector firePos;
-		guessed = !threat || !utility.SKM_GetState().GetEnemyFirePos(firePos);
 		if (threat)
 			return threat;
 
 		AIWaypoint waypoint = utility.m_Owner.GetCurrentWaypoint();
-		if (waypoint)
+		if (waypoint && vector.DistanceXZ(waypoint.GetOrigin(), center) > WAYPOINT_AHEAD_M)
 			threat = SKM_Threat.FromDirection(center, waypoint.GetOrigin() - center);
 
 		if (!threat)

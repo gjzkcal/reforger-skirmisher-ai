@@ -1,29 +1,52 @@
 //! 交戦の始まりの動きの中を、ケースに見せる
 modded class SKM_SquadEngage
 {
+	// 着いたとみなす距離 (1 m) に、姿勢を変えたときのずれを足す
+	protected static const float SKMT_AT_HIDE_M = 1.5;
 	//! だれも着かないことにする
 	bool m_bSKMT_NeverArrive;
 	//! 待つのを終えたときに、撃つ位置に着いていた兵士の数
 	int m_iSKMT_AtPost;
 	//! 撃つ前に、待たせるかを決めた回数。待たなかったケースで、決める所まで届いたことを確かめる
 	int m_iSKMT_Asked;
-	//! 初めて決めたときの、知っている敵までの距離 (m)。決めていなければ、-1
+	//! 初めて決めたときの、いちばん近い敵の兵士までの、実際の距離 (m)。決めていなければ、-1
 	float m_fSKMT_FirstAskedM = -1;
 	protected ref array<ref SKM_HidingSpot> m_aSKMT_Unfit = {};
 	//! 待つ上限が近づいて、撃つ位置へ出させたときに、まだ移っていた兵士の体
 	ref array<IEntity> m_aSKMT_CutBodies = {};
+	//! 撃つ位置へ出る段階に入ったか
+	bool m_bSKMT_SteppedOut;
+	//! 待つのを終えたときに、着いていた兵士の、撃つ位置
+	ref array<vector> m_aSKMT_FirePos = {};
+	//! 待つのを終えたときに、留まらせるために残した行動
+	protected ref array<ref SKM_HoldSpotBehavior> m_aSKMT_Holds = {};
 
 	//------------------------------------------------------------------------------------------------
-	override void OnAboutToFire(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
+	bool SKMT_WasShotAt()
+	{
+		return m_fShotAtMs >= 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void OnAboutToFire(notnull SCR_AIGroupUtilityComponent utility, AIActionBase action, float nowMs)
 	{
 		m_iSKMT_Asked++;
-		super.OnAboutToFire(utility, nowMs);
+		super.OnAboutToFire(utility, action, nowMs);
 		if (m_iSKMT_Asked > 1)
 			return;
 
+		SKMT_Case current = SKMT_Runner.GetCurrentCase();
+		if (!current)
+			return;
+
+		// Mod の測り方 (GetNearestEnemyM) は使わない。それが壊れたときに、失敗を「近すぎた回」と取り違える
 		array<SCR_ChimeraAIAgent> soldiers = {};
 		GetSoldiers(utility, soldiers);
-		m_fSKMT_FirstAskedM = GetNearestEnemyM(utility, soldiers);
+		m_fSKMT_FirstAskedM = float.MAX;
+		foreach (SCR_ChimeraAIAgent soldier : soldiers)
+		{
+			m_fSKMT_FirstAskedM = Math.Min(m_fSKMT_FirstAskedM, current.NearestEnemySoldierM(soldier.GetControlledEntity().GetOrigin()));
+		}
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -38,8 +61,11 @@ modded class SKM_SquadEngage
 		}
 
 		super.UpdatePrepare(utility, nowMs);
-		if (!steppingOut && m_bSteppingOut)
-			m_aSKMT_CutBodies.Copy(moving);
+		if (steppingOut || !m_bSteppingOut)
+			return;
+
+		m_bSKMT_SteppedOut = true;
+		m_aSKMT_CutBodies.Copy(moving);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -52,13 +78,54 @@ modded class SKM_SquadEngage
 	override protected void End(notnull SCR_AIGroupUtilityComponent utility, SKM_EEngageEnd why, float nowMs)
 	{
 		m_iSKMT_AtPost = 0;
+		m_aSKMT_FirePos.Clear();
+		m_aSKMT_Holds.Clear();
 		foreach (SKM_EngagePost post : m_aPosts)
 		{
-			if (post.IsAtFirePost())
-				m_iSKMT_AtPost++;
+			if (!post.IsAtFirePost())
+				continue;
+
+			m_iSKMT_AtPost++;
+			m_aSKMT_FirePos.Insert(post.m_Spot.m_vFirePos);
 		}
 
 		super.End(utility, why, nowMs);
+		foreach (SKM_StandingShooter shooter : m_aStanding)
+		{
+			if (shooter.m_Hold)
+				m_aSKMT_Holds.Insert(shooter.m_Hold);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 留まらせるために残した行動のうち、まだ終わっていないものの数
+	int SKMT_CountHolds()
+	{
+		int left;
+		foreach (SKM_HoldSpotBehavior hold : m_aSKMT_Holds)
+		{
+			if (!hold.HasEnded())
+				left++;
+		}
+
+		return left;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 専用サーバーには、プレイヤーがいないので、兵士の1人を聞く。登録と、その解除を通す
+	override protected void ListenToPlayers(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		super.ListenToPlayers(utility);
+		array<SCR_ChimeraAIAgent> soldiers = {};
+		GetSoldiers(utility, soldiers);
+		if (utility.SKM_IsPlayerSquad() && !soldiers.IsEmpty())
+			ListenTo(soldiers[0].GetControlledEntity());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	int SKMT_CountListened()
+	{
+		return m_aListenedPlayers.Count();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -184,11 +251,13 @@ modded class SKM_SquadEngage
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 動ける兵士の数 (持ち場のない兵士も含む) と、そのうち、隠れている数。割り当てた場所のそばにいるか (交替で見るために出入りしている間も含む)、
-	//! 場所がなければ、伏せているか
-	void SKMT_CountHidden(notnull SCR_AIGroupUtilityComponent utility, out int alive, out int hidden)
+	//! 動ける兵士の数 (持ち場のない兵士も含む) と、そのうち、隠れている数。割り当てた場所に着いて、そこで隠れられる姿勢でいるか、
+	//! 場所がなければ、伏せているか。伏せるのを本体が断る所では、しゃがんでいればよい。順番で、身を出して見ている1人は、隠れている数に入れる
+	//! \param[out] placed 場所を割り当てられている数
+	void SKMT_CountHidden(notnull SCR_AIGroupUtilityComponent utility, out int alive, out int hidden, out int placed)
 	{
 		hidden = 0;
+		placed = 0;
 		array<SCR_ChimeraAIAgent> soldiers = {};
 		GetSoldiers(utility, soldiers);
 		alive = soldiers.Count();
@@ -199,10 +268,25 @@ modded class SKM_SquadEngage
 			if (!post || !body)
 				continue;
 
-			if (post.m_Spot && vector.DistanceXZ(body.GetOrigin(), post.m_Spot.m_vPos) <= 5)
+			if (post.m_Spot)
+				placed++;
+
+			if (soldier == SKMT_GetPeeker())
 				hidden++;
-			else if (!post.m_Spot && body.GetCharacterController().GetStance() == ECharacterStance.PRONE)
+			else if (post.m_Spot && post.HasArrived() && vector.DistanceXZ(body.GetOrigin(), post.GetHidePos()) <= SKMT_AT_HIDE_M && SKMT_IsPosed(body.GetCharacterController(), SKM_SquadBounds.HoldStance(post.m_Spot)))
+				hidden++;
+			else if (!post.m_Spot && SKMT_IsPosed(body.GetCharacterController(), ECharacterStance.PRONE))
 				hidden++;
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool SKMT_IsPosed(notnull CharacterControllerComponent controller, ECharacterStance wanted)
+	{
+		ECharacterStance stance = controller.GetStance();
+		if (stance == wanted)
+			return true;
+
+		return wanted == ECharacterStance.PRONE && stance == ECharacterStance.CROUCH && !controller.CanChangeStance(ECharacterStanceChange.STANCECHANGE_TOPRONE);
 	}
 }

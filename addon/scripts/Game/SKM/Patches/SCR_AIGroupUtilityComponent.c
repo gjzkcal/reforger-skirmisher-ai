@@ -148,18 +148,8 @@ modded class SCR_AIGroupUtilityComponent
 		if (!incapacitatedAgent || incapacitatedAgent.GetParentGroup() != m_Owner)
 			return;
 
-		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(incapacitatedAgent);
-		if (soldier && lifeState == ECharacterLifeState.ALIVE)
-			soldier.m_SKM_bDown = false;
-
-		if (lifeState == ECharacterLifeState.ALIVE || !Replication.IsServer())
-			return;
-
-		// 乗り物の中で撃たれた分隊の動きは、車両の側で決める。印は付ける。車外に出された後に死んだときに、新しく倒れたと数えないため
-		if (vehicle && soldier)
-			soldier.m_SKM_bDown = true;
-		else if (!vehicle)
-			SKM_GetEngage().OnSoldierDown(this, soldier, GetGame().GetWorld().GetWorldTime());
+		if (Replication.IsServer())
+			SKM_GetEngage().OnLifeStateChanged(this, SCR_ChimeraAIAgent.Cast(incapacitatedAgent), vehicle, lifeState, GetGame().GetWorld().GetWorldTime());
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -168,17 +158,8 @@ modded class SCR_AIGroupUtilityComponent
 		super.OnAgentRemoved(group, agent);
 		// 死んだときは、状態が変わった通知 (OnAgentLifeStateChanged) が、届かないことがある (1.9.0.37、2026-12-25 に、専用サーバーで
 		// 確かめた)。分隊から外れるほうは、届く
-		if (!agent || !Replication.IsServer())
-			return;
-
-		IEntity body = agent.GetControlledEntity();
-		if (!body)
-			return;
-
-		if (SCR_AIDamageHandling.IsAlive(body))
-			SKM_GetEngage().OnSoldierLeft(this, SCR_ChimeraAIAgent.Cast(agent));
-		else if (!CompartmentAccessComponent.GetVehicleIn(body))
-			SKM_GetEngage().OnSoldierDown(this, SCR_ChimeraAIAgent.Cast(agent), GetGame().GetWorld().GetWorldTime());
+		if (agent && Replication.IsServer())
+			SKM_GetEngage().OnSoldierRemoved(this, SCR_ChimeraAIAgent.Cast(agent), GetGame().GetWorld().GetWorldTime());
 	}
 
 	//------------------------------------------------------------------------------------------------

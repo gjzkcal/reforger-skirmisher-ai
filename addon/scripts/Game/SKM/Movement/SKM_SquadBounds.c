@@ -21,7 +21,13 @@ class SKM_BoundLeg : Managed
 		if (!m_Soldier || IsMoving() || !m_Soldier.GetControlledEntity())
 			return false;
 
-		return vector.DistanceXZ(m_Soldier.GetControlledEntity().GetOrigin(), m_vPos) <= ARRIVED_M;
+		return vector.DistanceXZ(m_Soldier.GetControlledEntity().GetOrigin(), m_vPos) <= GetArrivedM();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float GetArrivedM()
+	{
+		return ARRIVED_M;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -213,7 +219,8 @@ class SKM_SquadBounds
 		if (!move || move.GetActionState() != EAIActionState.RUNNING || !SKM_Settings.Get().m_bMovement)
 			return false;
 
-		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.CONTACT_NEAR || utility.SKM_GetEngage().IsActive())
+		// 撃ち始めた後、敵が見えないまま、撃つ位置で待っている兵士を、歩かせない。待つ行動は、区切った移動の行動に負ける
+		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.CONTACT_NEAR || utility.SKM_GetEngage().IsActive() || utility.SKM_GetEngage().KeepsPosts())
 			return false;
 
 		// プレイヤーの、強制の命令など。撃たれても足を止めずに進ませるものなので、本体のまま、まっすぐ行かせる
@@ -267,7 +274,7 @@ class SKM_SquadBounds
 
 	//------------------------------------------------------------------------------------------------
 	// 休止している兵士と、意識のない兵士は、行動を選び直さないので、足しても動かず、足した行動も終わらない
-	protected bool CanBound(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier)
+	bool CanBound(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier)
 	{
 		if (!soldier || !SKM_SquadAlertSensors.GetActiveAgent(soldier.m_InfoComponent))
 			return false;

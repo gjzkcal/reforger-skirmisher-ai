@@ -6,20 +6,32 @@ class SKM_EngagePost : SKM_BoundLeg
 	// 撃ってよい間の攻撃 (70 以上) には、負ける。敵を見つけた兵士は、隠れるのをやめて撃つ
 	protected static const float MOVE_PRIORITY = SCR_AIActionBase.PRIORITY_BEHAVIOR_ATTACK_NOT_SELECTED - 0.2;
 	protected static const float HOLD_PRIORITY = SCR_AIActionBase.PRIORITY_BEHAVIOR_ATTACK_NOT_SELECTED - 0.5;
-	// 自分の手当て (65) には譲り、敵のいそうな所を調べに行く動き (64) には譲らない
-	protected static const float SELF_AID_PRIORITY = SCR_AIActionBase.PRIORITY_BEHAVIOR_HEAL - 0.5;
+	// 隠れている間の、自分の手当て。待つ行動のほうを下げると、脅威を見る行動 (69) にも負けて、遮蔽物から出ることがあるので、
+	// 手当てのほうを上げる
+	protected static const float SELF_AID_PRIORITY = SCR_AIActionBase.PRIORITY_BEHAVIOR_ATTACK_NOT_SELECTED - 0.4;
 	// 撃ち始めた後、敵が見えていない兵士を、隊形の移動 (30) で歩き出させない。撃つ、制圧射撃をする、などには負ける
 	protected static const float LINGER_PRIORITY = SCR_AIActionBase.PRIORITY_BEHAVIOR_MOVE_INDIVIDUALLY - 1;
 	protected static const float SAME_PLACE_M = 0.3;
 	// 移る行動は、0.4 m 手前で着いたとする。それより短い距離を移らせても、動かない
 	protected static const float PEEK_STEP_M = 0.5;
+	// 区切った移動 (5 m) より、ずっと狭くする。隠れる位置と撃つ位置は、1 m ほどしか離れていないことがあり、数メートル手前は、開けた所や、塀の裏でありうる
+	protected static const float AT_POST_M = 1;
+	// 進めなくなった兵士を待つ上限。区切った移動と同じ
+	protected static const float MOVE_MAX_MS = 30000;
+	protected static const int MOVE_TRIES = 2;
 
 	// 分隊の割り当て (SKM_SquadHidingSpots) は、区切った移動の後始末でも手放される。使っている間は、ここでも持つ
 	ref SKM_HidingSpot m_Spot;
 	protected ECharacterStance m_eHoldStance = ECharacterStance.CROUCH;
-	protected vector m_vWatch;
-	// 場所が見つからず、その場で伏せて待っている
+	// 隠れている位置。伏せて待っているなら、伏せた位置。見に出た後、ここへ戻る
+	protected vector m_vHidePos;
+	// 場所が見つからないか、着けずに、その場で伏せて待っている
 	protected bool m_bLying;
+	protected bool m_bStuck;
+	protected int m_iMoves;
+	protected float m_fMoveMs;
+	// 手当てが終わると、本体は行動を手放す。後で優先度を戻すので、持っておく
+	protected ref SCR_AIHealBehavior m_Heal;
 
 	//------------------------------------------------------------------------------------------------
 	void SKM_EngagePost(notnull SCR_ChimeraAIAgent soldier)
@@ -33,6 +45,7 @@ class SKM_EngagePost : SKM_BoundLeg
 	void HoldHere(ECharacterStance stance, vector watch)
 	{
 		m_vPos = m_Soldier.GetControlledEntity().GetOrigin();
+		m_vHidePos = m_vPos;
 		AddHold(stance, watch);
 	}
 
@@ -41,7 +54,9 @@ class SKM_EngagePost : SKM_BoundLeg
 	void GoHide(notnull SKM_HidingSpot spot, vector watch, bool sprint)
 	{
 		m_Spot = spot;
+		m_vHidePos = spot.m_vPos;
 		m_bLying = false;
+		m_iMoves++;
 		if (sprint)
 			GoTo(spot.m_vPos, ECharacterStance.STAND, EMovementType.SPRINT);
 		else
@@ -56,6 +71,45 @@ class SKM_EngagePost : SKM_BoundLeg
 	{
 		m_Spot = null;
 		m_bLying = false;
+		m_bStuck = false;
+		m_iMoves = 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 着けないまま終わった兵士を、もう一度移らせる。それでも着けないか、進めずにいる兵士は、開けた所に立たせておかず、その場で伏せさせる
+	//! \return 場所を諦めたら、false
+	bool KeepGoing(vector watch, float nowMs)
+	{
+		if (!m_Soldier || !m_Spot)
+			return true;
+
+		if (HasArrived())
+		{
+			// 手りゅう弾から逃げるなどで、後で離れたときも、戻らせる
+			m_iMoves = 1;
+			return true;
+		}
+
+		if (IsMoving() && nowMs - m_fMoveMs < MOVE_MAX_MS)
+			return true;
+
+		if (!IsMoving() && m_iMoves < MOVE_TRIES)
+		{
+			GoHide(m_Spot, watch, true);
+			return true;
+		}
+
+		m_Spot = null;
+		m_bStuck = true;
+		LieDown(watch);
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 割り当てた場所に着けなかった。隠れる向きが変わるまでは、伏せたままにして、また走らせない
+	bool IsStuck()
+	{
+		return m_bStuck;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -116,24 +170,48 @@ class SKM_EngagePost : SKM_BoundLeg
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 隠れる場所から、少しの間だけ、撃つ位置へ出て立ち、敵のいるほうを見る
-	void Peek(bool up)
+	//! 隠れる位置に着いているか、その場で伏せている
+	bool IsHidden()
 	{
-		if (!m_Soldier || !m_Spot || !m_Hold || m_Hold.HasEnded())
+		return m_bLying || (m_Spot && HasArrived());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	vector GetHidePos()
+	{
+		return m_vHidePos;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 隠れている所から、少しの間だけ、pos へ出て立ち、敵のいるほうを見る
+	void Peek(vector pos)
+	{
+		ShiftTo(pos, ECharacterStance.STAND);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void HideAgain()
+	{
+		ShiftTo(m_vHidePos, m_eHoldStance);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ShiftTo(vector pos, ECharacterStance stance)
+	{
+		if (!m_Soldier || !m_Hold || m_Hold.HasEnded())
 			return;
 
-		vector pos = m_Spot.m_vPos;
-		ECharacterStance stance = m_eHoldStance;
-		if (up)
-		{
-			pos = m_Spot.m_vFirePos;
-			stance = ECharacterStance.STAND;
-		}
-
 		if (vector.DistanceXZ(m_Soldier.GetControlledEntity().GetOrigin(), pos) > PEEK_STEP_M)
+		{
 			GoTo(pos, stance, EMovementType.RUN);
-		else if (IsMoving())
-			m_Move.Fail();
+		}
+		else
+		{
+			if (IsMoving())
+				m_Move.Fail();
+
+			m_vPos = pos;
+		}
 
 		m_Hold.ChangeStance(stance);
 	}
@@ -154,17 +232,34 @@ class SKM_EngagePost : SKM_BoundLeg
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 負傷していても、手当てを始めるまでは下げない。下げた優先度は、脅威を見る行動 (69) にも負けるので、遮蔽物から出ることがある
+	// 本体の手当ては、脅威を強く感じている間は、始まらない (評価が 0。SCR_AIHealBehavior.CustomEvaluate)。その間は、待つ行動が勝ち、隠れたままになる
 	void LetSelfAid()
 	{
-		if (!m_Soldier || !m_Hold || m_Hold.HasEnded() || IsMoving())
+		if (!m_Soldier)
 			return;
 
-		float priority = HOLD_PRIORITY;
-		if (IsTreatingSelf())
-			priority = SELF_AID_PRIORITY;
+		SCR_AIHealBehavior heal = SCR_AIHealBehavior.Cast(m_Soldier.m_UtilityComponent.FindActionOfType(SCR_AIHealBehavior));
+		if (!heal || heal == m_Heal)
+			return;
 
-		m_Hold.SetPriority(priority);
+		m_Heal = heal;
+		m_Heal.SetPriority(SELF_AID_PRIORITY);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected float GetArrivedM()
+	{
+		return AT_POST_M;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void Clear()
+	{
+		if (m_Soldier && m_Heal)
+			m_Heal.SetPriority(SCR_AIActionBase.PRIORITY_BEHAVIOR_HEAL);
+
+		m_Heal = null;
+		super.Clear();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -175,6 +270,7 @@ class SKM_EngagePost : SKM_BoundLeg
 
 		pos[1] = Math.Max(pos[1], GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]));
 		m_vPos = pos;
+		m_fMoveMs = GetGame().GetWorld().GetWorldTime();
 		m_Move = new SKM_MoveToSpotBehavior(m_Soldier.m_UtilityComponent, null, pos, MOVE_PRIORITY, SCR_AIActionBase.PRIORITY_LEVEL_NORMAL, null, 0.4);
 		m_Move.SetPriority(MOVE_PRIORITY);
 		m_Move.SetPace(stance, speed);
@@ -188,7 +284,6 @@ class SKM_EngagePost : SKM_BoundLeg
 			m_Hold.Complete();
 
 		m_eHoldStance = stance;
-		m_vWatch = watch;
 		m_Hold = new SKM_HoldSpotBehavior(m_Soldier.m_UtilityComponent, null);
 		m_Hold.SetHold(stance, watch);
 		m_Hold.SetPriority(HOLD_PRIORITY);

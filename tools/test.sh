@@ -42,7 +42,7 @@ if [ "$MODE" = "parallel" ]; then
   [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
   # 既定の分け方は、組の時間がなるべくそろうもの。2026-12-22 に3台で流して、GUNNER が約33分、VEHICLE+VOICE が約31分、
   # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は約13分、HIDE は約15分 (2026-12-23)、BOUND は約15分、
-  # ENGAGE は約12分 (2026-12-25)。ENGAGE は、ROAD+HIDE に足すと45分に近くなるので、分ける
+  # ENGAGE は約24分 (2026-12-25)。ENGAGE は、ROAD+HIDE に足すと45分を超えるので、分ける
   SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND,ROAD+HIDE,ENGAGE}"
   LIMIT_MIN="${3:-45}"
   IFS=',' read -r -a PARTS <<< "$SPEC"
