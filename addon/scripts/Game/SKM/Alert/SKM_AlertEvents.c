@@ -51,12 +51,26 @@ class SKM_AlertEvents
 	static void OnAttackSelected(AIAgent agent, AIActionBase action)
 	{
 		SCR_AIGroupUtilityComponent utility = FindSquadOf(agent);
-		if (!utility || !SKM_SquadAlertSensors.MayFire(utility))
+		if (!utility)
+			return;
+
+		// 撃つのを待たせることになれば、撃ってよい分隊ではなくなり、撃ち始めた、とは見ない。先に決める。
+		// 見えている敵を撃つ行動より先に、制圧射撃が選ばれることもある (1.9.0.37、2026-12-25 に、専用サーバーで確かめた)
+		utility.SKM_GetEngage().OnAboutToFire(utility, action, GetGame().GetWorld().GetWorldTime());
+		if (!SKM_SquadAlertSensors.MayFire(utility))
 			return;
 
 		utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.FIRING);
 		if (utility.IsMilitary())
 			SKM_Exposure.OnFiring(utility, SCR_ChimeraAIAgent.Cast(agent), GetGame().GetWorld().GetWorldTime(), action);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 撃つのを待たせている分隊の兵士か
+	static bool IsHoldingFire(AIAgent agent)
+	{
+		SCR_AIGroupUtilityComponent utility = FindSquadOf(agent);
+		return utility && utility.SKM_GetEngage().HoldsFire();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -77,7 +91,10 @@ class SKM_AlertEvents
 
 		// 露呈は、味方に伝える処理の間引きとは、別に見る。撃たれたきっかけは、どれも、露呈の位置と時刻を新しくする
 		if (reason == SKM_EAlertReason.SHOT_AT)
+		{
 			SKM_Exposure.OnShotAt(utility, nowMs);
+			utility.SKM_GetEngage().OnShotAt(utility, nowMs);
+		}
 
 		if (stage != SKM_EAlertStage.ENGAGED)
 			return;

@@ -7,6 +7,7 @@ modded class SCR_AIGroupUtilityComponent
 	protected ref SKM_SquadMovement m_SKM_Movement;
 	protected ref SKM_SquadHidingSpots m_SKM_HidingSpots;
 	protected ref SKM_SquadBounds m_SKM_Bounds;
+	protected ref SKM_SquadEngage m_SKM_Engage;
 
 	//------------------------------------------------------------------------------------------------
 	//! この分隊の状態。最初に呼ばれたときに作る
@@ -63,6 +64,16 @@ modded class SCR_AIGroupUtilityComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! この分隊の、交戦の始まりの動き。最初に呼ばれたときに作る
+	SKM_SquadEngage SKM_GetEngage()
+	{
+		if (!m_SKM_Engage)
+			m_SKM_Engage = new SKM_SquadEngage();
+
+		return m_SKM_Engage;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! プレイヤーが入っている分隊か、プレイヤーが指揮する AI の分隊か
 	bool SKM_IsPlayerSquad()
 	{
@@ -99,6 +110,9 @@ modded class SCR_AIGroupUtilityComponent
 		float nowMs = GetGame().GetWorld().GetWorldTime();
 		m_SKM_Sensors.Tick(this, nowMs);
 
+		if (SKM_GetEngage().Update(this, activity, restartActivity, nowMs))
+			restartActivity = true;
+
 		// 本体も、移動の途中で隊員が加わると、同じ値を返して、今の行動を最初からやり直す
 		if (SKM_GetMovement().Update(this, activity, restartActivity, nowMs))
 			restartActivity = true;
@@ -107,6 +121,45 @@ modded class SCR_AIGroupUtilityComponent
 			restartActivity = true;
 
 		return activity;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 指定された撃ち方 (m_eCombatModeExternal) には触れない。命令と同じ所に入り、戻すときに、途中で出た命令を消しうる
+	override void EvaluateCombatMode()
+	{
+		super.EvaluateCombatMode();
+		if (m_eCombatModeExternal == EAIGroupCombatMode.FIRE_AT_WILL && SKM_GetEngage().HoldsFire())
+			m_eCombatModeActual = EAIGroupCombatMode.HOLD_FIRE;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void SetCombatMode(EAIGroupCombatMode combatMode)
+	{
+		super.SetCombatMode(combatMode);
+		if (Replication.IsServer())
+			SKM_GetEngage().OnCombatModeOrdered(this, combatMode, GetGame().GetWorld().GetWorldTime());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected void OnAgentLifeStateChanged(AIAgent incapacitatedAgent, SCR_AIInfoComponent infoIncap, IEntity vehicle, ECharacterLifeState lifeState)
+	{
+		super.OnAgentLifeStateChanged(incapacitatedAgent, infoIncap, vehicle, lifeState);
+		// 本体は、分隊を抜けた兵士の通知を、外さない。別の分隊の兵士になっていても届く (1.9.0.37、2026-12-25 に読んで確かめた)
+		if (!incapacitatedAgent || incapacitatedAgent.GetParentGroup() != m_Owner)
+			return;
+
+		if (Replication.IsServer())
+			SKM_GetEngage().OnLifeStateChanged(this, SCR_ChimeraAIAgent.Cast(incapacitatedAgent), vehicle, lifeState, GetGame().GetWorld().GetWorldTime());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected void OnAgentRemoved(SCR_AIGroup group, AIAgent agent)
+	{
+		super.OnAgentRemoved(group, agent);
+		// 死んだときは、状態が変わった通知 (OnAgentLifeStateChanged) が、届かないことがある (1.9.0.37、2026-12-25 に、専用サーバーで
+		// 確かめた)。分隊から外れるほうは、届く
+		if (agent && Replication.IsServer())
+			SKM_GetEngage().OnSoldierRemoved(this, SCR_ChimeraAIAgent.Cast(agent), GetGame().GetWorld().GetWorldTime());
 	}
 
 	//------------------------------------------------------------------------------------------------

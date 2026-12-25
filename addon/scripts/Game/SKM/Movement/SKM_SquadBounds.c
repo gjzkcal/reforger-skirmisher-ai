@@ -21,16 +21,24 @@ class SKM_BoundLeg : Managed
 		if (!m_Soldier || IsMoving() || !m_Soldier.GetControlledEntity())
 			return false;
 
-		return vector.DistanceXZ(m_Soldier.GetControlledEntity().GetOrigin(), m_vPos) <= ARRIVED_M;
+		return vector.DistanceXZ(m_Soldier.GetControlledEntity().GetOrigin(), m_vPos) <= GetArrivedM();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float GetArrivedM()
+	{
+		return ARRIVED_M;
 	}
 
 	//------------------------------------------------------------------------------------------------
 	void Clear()
 	{
-		if (m_Move && !m_Move.HasEnded())
+		// 死んだ兵士の AI は、エンティティごと消える。その後で、足した行動を終わらせると、エンジンが、消えたメモリに触れて落ちる
+		// (1.9.0.37、2026-12-25 に、専用サーバーで、ヒープの破損で落ちた)
+		if (m_Soldier && m_Move && !m_Move.HasEnded())
 			m_Move.Fail();
 
-		if (m_Hold && !m_Hold.HasEnded())
+		if (m_Soldier && m_Hold && !m_Hold.HasEnded())
 			m_Hold.Complete();
 	}
 }
@@ -211,7 +219,8 @@ class SKM_SquadBounds
 		if (!move || move.GetActionState() != EAIActionState.RUNNING || !SKM_Settings.Get().m_bMovement)
 			return false;
 
-		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.CONTACT_NEAR)
+		// 撃ち始めた後、敵が見えないまま、撃つ位置で待っている兵士を、歩かせない。待つ行動は、区切った移動の行動に負ける
+		if (utility.SKM_GetState().GetStage() != SKM_EAlertStage.CONTACT_NEAR || utility.SKM_GetEngage().IsActive() || utility.SKM_GetEngage().KeepsPosts())
 			return false;
 
 		// プレイヤーの、強制の命令など。撃たれても足を止めずに進ませるものなので、本体のまま、まっすぐ行かせる
@@ -265,7 +274,7 @@ class SKM_SquadBounds
 
 	//------------------------------------------------------------------------------------------------
 	// 休止している兵士と、意識のない兵士は、行動を選び直さないので、足しても動かず、足した行動も終わらない
-	protected bool CanBound(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier)
+	bool CanBound(notnull SCR_AIGroupUtilityComponent utility, SCR_ChimeraAIAgent soldier)
 	{
 		if (!soldier || !SKM_SquadAlertSensors.GetActiveAgent(soldier.m_InfoComponent))
 			return false;
@@ -677,7 +686,7 @@ class SKM_SquadBounds
 
 	//------------------------------------------------------------------------------------------------
 	// 立ったまま隠れられる所でも、敵を待つ間は、しゃがむ
-	protected ECharacterStance HoldStance(notnull SKM_HidingSpot spot)
+	static ECharacterStance HoldStance(notnull SKM_HidingSpot spot)
 	{
 		if (spot.m_eHideStance == ECharacterStance.STAND)
 			return ECharacterStance.CROUCH;
@@ -687,7 +696,7 @@ class SKM_SquadBounds
 
 	//------------------------------------------------------------------------------------------------
 	// 線を何本も引くので、兵士ごとには調べず、分隊の全員を、同じ速さで動かす
-	protected bool IsExposed(notnull SCR_ChimeraAIAgent soldier, vector from, vector target, notnull SKM_Threat threat)
+	static bool IsExposed(notnull SCR_ChimeraAIAgent soldier, vector from, vector target, notnull SKM_Threat threat)
 	{
 		AIPathfindingComponent pathfinding = AIPathfindingComponent.Cast(soldier.GetControlledEntity().FindComponent(AIPathfindingComponent));
 		if (!pathfinding)

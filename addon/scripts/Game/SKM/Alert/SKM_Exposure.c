@@ -58,12 +58,21 @@ class SKM_Exposure
 		// 本体は、相手が倒れても、狙う相手を選び直すまで、攻撃の行動を残す。その間に、2秒おきの見直しが、ここを通る。
 		// 味方に変わった相手も、数えない。見るものは、本体が、前の相手がどうなったかを見るときと、同じ
 		// (SCR_AITargetReaction.ReportPreviousTarget。1.9.0.37、2026-12-04 に読んで確かめた)
-		BaseTarget target = attack.m_Target.m_Value;
-		DamageManagerComponent damage = target.GetDamageManagerComponent();
-		if (!target.GetTargetEntity() || target.GetTargetCategory() == ETargetCategory.FRIENDLY || target.IsDisarmed() || (damage && damage.IsDestroyed()))
+		if (!SKM_Exposure.IsLiveTarget(attack.m_Target.m_Value))
 			return float.MAX;
 
-		return vector.Distance(from, target.GetLastSeenPosition());
+		return vector.Distance(from, attack.m_Target.m_Value.GetLastSeenPosition());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 兵士が知っている相手が、まだ脅威になる敵か
+	static bool IsLiveTarget(BaseTarget target)
+	{
+		if (!target || !target.GetTargetEntity() || target.GetTargetCategory() == ETargetCategory.FRIENDLY || target.IsDisarmed())
+			return false;
+
+		DamageManagerComponent damage = target.GetDamageManagerComponent();
+		return !damage || !damage.IsDestroyed();
 	}
 
 	//------------------------------------------------------------------------------------------------

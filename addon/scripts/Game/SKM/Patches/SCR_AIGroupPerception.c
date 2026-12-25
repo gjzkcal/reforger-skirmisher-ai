@@ -2,6 +2,18 @@
 modded class SCR_AIGroupPerception
 {
 	//------------------------------------------------------------------------------------------------
+	// 見た時刻を、情報を更新する側 (SCR_AITargetInfo.UpdateFromBaseTarget) では、拾わない。本体は、見えている敵の銃声を、
+	// 見た時刻より後に聞くと、更新しないため (1.9.0.37、2026-12-25 に読んで確かめた)
+	override SCR_AITargetInfo AddOrUpdateTarget(notnull BaseTarget target, out bool outNewTarget)
+	{
+		SCR_AITargetInfo info = super.AddOrUpdateTarget(target, outNewTarget);
+		if (info)
+			info.SKM_NoteSeen(target);
+
+		return info;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 本体が、分隊長の兵士が敵の銃声を聞くたびに呼ぶ。撃ち合いが続く間は、1秒に何度も呼ばれるので、ここに足す処理は、軽く、
 	// 何度呼ばれても結果が変わらないものにする。
 	// 銃声では、分隊長が倒れているか、聞こえる範囲の外にいる間は、ほかの兵士が聞いていても、呼ばれない。

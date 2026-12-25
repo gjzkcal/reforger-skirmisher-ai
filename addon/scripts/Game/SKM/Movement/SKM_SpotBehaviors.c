@@ -1,5 +1,6 @@
 //! 分隊の移動の途中で、兵士を、身を隠せる場所へ、1人ずつ動かす行動。隊形の移動より優先され、撃つ行動や、危険から逃げる行動には負ける。
-//! 分隊の移動の行動に結び付けて作る。移動が終わるか、命令で取り消されると、本体が、この行動も取り消す
+//! 区切った移動では、分隊の移動の行動に結び付けて作る。移動が終わるか、命令で取り消されると、本体が、この行動も取り消す。
+//! 交戦の始まりの動きでは、何にも結び付けずに作る。だれも取り消さないので、足した側 (SKM_SquadEngage) が、必ず終わらせる
 class SKM_MoveToSpotBehavior : SCR_AIMoveIndividuallyBehavior
 {
 	protected ECharacterStance m_eStance = ECharacterStance.CROUCH;
@@ -117,10 +118,56 @@ class SKM_HoldSpotBehavior : SCR_AIWaitBehavior
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 伏せられるかは、体の向きや、着いた後に少し動いたことで変わる。本体は、行動を選び直すたびに、これを呼ぶので、姿勢が違えば、変え直す
+	override float CustomEvaluate()
+	{
+		if (m_Utility && m_Utility.m_OwnerEntity && m_Utility.GetCurrentAction() == this)
+		{
+			CharacterControllerComponent controller = CharacterControllerComponent.Cast(m_Utility.m_OwnerEntity.FindComponent(CharacterControllerComponent));
+			if (controller)
+				TakeStance(controller);
+		}
+
+		return super.CustomEvaluate();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 物のすぐ陰では、本体が、伏せるのを断り、立ったままになる (CanChangeStance が偽。1.9.0.37、2026-12-25 に、専用サーバーで確かめた)。
+	// 断られるなら、せめて、しゃがませる
+	protected void TakeStance(notnull CharacterControllerComponent controller)
+	{
+		// 伏せている途中で、断られたとみなして、しゃがませない
+		if (controller.IsChangingStance())
+			return;
+
+		ECharacterStance stance = AllowedStance();
+		if (stance == ECharacterStance.PRONE && controller.GetStance() != stance && !controller.CanChangeStance(ECharacterStanceChange.STANCECHANGE_TOPRONE))
+			stance = ECharacterStance.CROUCH;
+
+		if (controller.GetStance() != stance)
+			SCR_AIStanceHandling.SetStance(controller, stance);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 待っている途中で、姿勢を変え、敵のいるほうを見直す
+	void ChangeStance(ECharacterStance stance)
+	{
+		m_eStance = stance;
+		if (m_Utility && m_Utility.GetCurrentAction() == this)
+			ApplyHold();
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 待つ行動の Behavior Tree (Wait.bt) は、姿勢も構えも決めない。途中で別の行動 (銃声のほうを見るなど) を挟んだ後も、ここで戻す
 	override void OnActionSelected()
 	{
 		super.OnActionSelected();
+		ApplyHold();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ApplyHold()
+	{
 		if (!m_Utility || !m_Utility.m_OwnerEntity)
 			return;
 
@@ -128,7 +175,7 @@ class SKM_HoldSpotBehavior : SCR_AIWaitBehavior
 		if (!controller)
 			return;
 
-		SCR_AIStanceHandling.SetStance(controller, AllowedStance());
+		TakeStance(controller);
 		controller.SetWeaponRaised(true);
 		// 平時に戻ったときに、SKM_SquadMovement が下ろすための印
 		SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(m_Utility.GetOwner());

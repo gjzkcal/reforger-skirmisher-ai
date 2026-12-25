@@ -1,5 +1,5 @@
 //! ケースの一覧。ケースを足すときは、ここの組 (Names) に名前を足し、Create でクラスを返す。
-//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND)、ALL を、+ でつないで書ける
+//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE)、ALL を、+ でつないで書ける
 class SKMT_Cases
 {
 	static const string ALL = "ALL";
@@ -9,7 +9,7 @@ class SKMT_Cases
 	//! 組の名前と ALL は、その中のケースに広げて cases に足す。それ以外は、ケースの名前として、そのまま足す
 	static void Expand(string token, notnull array<string> cases)
 	{
-		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD", "HIDE", "BOUND"};
+		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD", "HIDE", "BOUND", "ENGAGE"};
 		if (token == ALL)
 		{
 			foreach (string group : groups)
@@ -100,6 +100,9 @@ class SKMT_Cases
 		if (InGroup("BOUND", name))
 			return new SKMT_BoundCase();
 
+		if (InGroup("ENGAGE", name))
+			return CreateEngage(name);
+
 		if (name == "HIDE_SIDES")
 			return new SKMT_HideSidesCase();
 
@@ -133,6 +136,23 @@ class SKMT_Cases
 	}
 
 	//------------------------------------------------------------------------------------------------
+	protected static SKMT_Case CreateEngage(string name)
+	{
+		array<string> stops = {"ENGAGE_NO_SPOT", "ENGAGE_ENEMY_GONE", "ENGAGE_NEAR_LATER", "ENGAGE_SHOT_LATER", "ENGAGE_RETURN_FIRE", "ENGAGE_VEHICLE", "ENGAGE_BOARDED", "ENGAGE_JOINED", "ENGAGE_HELD_FIRE"};
+		if (stops.Contains(name))
+			return new SKMT_EngageStopCase();
+
+		array<string> events = {"ENGAGE_SNIPED_PLAYER", "ENGAGE_SNIPED_PLAYER_FAR", "ENGAGE_SNIPED_STUCK", "ENGAGE_SNIPED_LATE_SPOT", "ENGAGE_SNIPED_NEXT", "ENGAGE_SNIPED_HEAL", "ENGAGE_SNIPED_SEATED"};
+		if (events.Contains(name))
+			return new SKMT_EngageCoverEventCase();
+
+		if (name.StartsWith("ENGAGE_SNIPED") || name.StartsWith("ENGAGE_SEARCH"))
+			return new SKMT_EngageCoverCase();
+
+		return new SKMT_EngageCase();
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected static bool InGroup(string group, string name)
 	{
 		array<string> names = {};
@@ -160,6 +180,8 @@ class SKMT_Cases
 			list = {"HIDE_GROVE", "HIDE_SIDES", "HIDE_TOWN", "HIDE_BUSH", "HIDE_FIRE_TOWN", "HIDE_FIRE_BUSH", "HIDE_SHARE", "HIDE_PURPOSE", "HIDE_REUSE", "HIDE_PARTS", "HIDE_KNOWN"};
 		else if (group == "BOUND")
 			list = {"BOUND_AHEAD", "BOUND_OPEN", "BOUND_STOP", "BOUND_FORCED", "BOUND_ENGAGED", "BOUND_WARY", "BOUND_DOWN", "BOUND_PLAYER", "BOUND_TOWN", "BOUND_FAR", "BOUND_PARTS", "BOUND_MOVED", "BOUND_STUCK", "BOUND_SEAT", "BOUND_FLANK"};
+		else if (group == "ENGAGE")
+			list = {"ENGAGE_PREPARE", "ENGAGE_OFF", "ENGAGE_SHOT", "ENGAGE_CLOSE", "ENGAGE_LIMIT", "ENGAGE_CUT_SHORT", "ENGAGE_ORDER", "ENGAGE_FREE", "ENGAGE_PLAYER_FIRED", "ENGAGE_SUPPRESS", "ENGAGE_NO_SPOT", "ENGAGE_ENEMY_GONE", "ENGAGE_NEAR_LATER", "ENGAGE_SHOT_LATER", "ENGAGE_RETURN_FIRE", "ENGAGE_VEHICLE", "ENGAGE_BOARDED", "ENGAGE_JOINED", "ENGAGE_HELD_FIRE", "ENGAGE_SNIPED", "ENGAGE_SNIPED_AGAIN", "ENGAGE_SNIPED_FLANK", "ENGAGE_SNIPED_GUESSED", "ENGAGE_SNIPED_STALE", "ENGAGE_SNIPED_PLAYER", "ENGAGE_SNIPED_PLAYER_FAR", "ENGAGE_SNIPED_STUCK", "ENGAGE_SNIPED_LATE_SPOT", "ENGAGE_SNIPED_NEXT", "ENGAGE_SNIPED_HEAL", "ENGAGE_SNIPED_SEATED", "ENGAGE_SNIPED_LEFT", "ENGAGE_SNIPED_REORDERED", "ENGAGE_SNIPED_ORDER_SOON", "ENGAGE_SNIPED_REVIVED", "ENGAGE_SNIPED_HEARD", "ENGAGE_SNIPED_KNOWN", "ENGAGE_SNIPED_FORCED", "ENGAGE_SNIPED_SUPPRESS", "ENGAGE_SNIPED_OFF", "ENGAGE_SEARCH", "ENGAGE_SEARCH_HOLD"};
 		else if (group == "GUNNER")
 			list = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
 

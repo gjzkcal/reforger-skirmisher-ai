@@ -67,6 +67,12 @@ class SKM_AlertTuning
 	static int s_iUnexposeCoverMs = 30000;
 
 	//------------------------------------------------------------------------------------------------
+	//! 敵が、これより近ければ、撃てる位置を探さずに、その場で撃つ
+	static float s_fFireAtOnceM = 50;
+	//! 敵を見つけてから、全員が撃てる位置に着くのを待つ上限。撃つ位置へ出る動きも含む
+	static int s_iPrepareMaxMs = 15000;
+
+	//------------------------------------------------------------------------------------------------
 	static int GetHoldMs(SKM_EAlertStage stage)
 	{
 		if (stage == SKM_EAlertStage.ENGAGED)
@@ -225,6 +231,13 @@ class SKM_SquadState
 	{
 		pos = m_vDangerPos;
 		return pos != vector.Zero && GetGame().GetWorld().GetWorldTime() - m_fDangerMs <= SKM_AlertTuning.s_iContactNearHoldMs;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵が撃った所。味方が戦っている所しか覚えていないか、maxAgeMs より前に聞いたものなら、false
+	bool GetEnemyFirePos(out vector pos, float maxAgeMs)
+	{
+		return GetDangerPos(pos) && !m_bDangerFromFriend && GetGame().GetWorld().GetWorldTime() - m_fDangerMs <= maxAgeMs;
 	}
 
 	//------------------------------------------------------------------------------------------------
