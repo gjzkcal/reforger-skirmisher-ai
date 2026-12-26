@@ -28,6 +28,31 @@ Later releases are planned to add role-based behaviour (fire and movement, machi
 - **Accuracy is unchanged.** The mod does not tune overall aim or reaction time. AI will still be harder to fight, because it behaves more carefully.
 - **Features can be switched off.** Each group of features can be disabled from the server config (`missionHeader`).
 
+### Server configuration
+
+Every feature is on by default. To switch one off, add it to `missionHeader` in the server's `config.json`, inside the `game` and `gameProperties` sections that are already there. Leave out the ones you want to keep. This example switches off `m_bSKM_Voice` only. If a scenario switches a feature off, write `1` to switch it back on. This is only certain for the scenario the server starts with: if the server later changes to another scenario that switches features off, that scenario's settings may be used instead.
+
+```json
+{
+  "game": {
+    "gameProperties": {
+      "missionHeader": {
+        "m_bSKM_Voice": 0
+      }
+    }
+  }
+}
+```
+
+| Setting | What it controls |
+|---|---|
+| `m_bSKM_Vehicle` | Vehicle crews stay in their vehicles |
+| `m_bSKM_Voice` | Soldiers stay quiet before contact |
+| `m_bSKM_Movement` | Squads avoid roads and move from cover to cover |
+| `m_bSKM_Engagement` | Squads take cover before opening fire, and hide when sniped |
+
+The server does not report misspelled names. To see the values in use, look for the line starting with `SKM,START` in the server log (`console.log`): `1` is on, `0` is off.
+
 ### Compatibility
 
 - Intended to be the only AI behaviour mod on a server. Running it together with other AI overhaul mods is not supported.
@@ -56,6 +81,31 @@ Later releases are planned to add role-based behaviour (fire and movement, machi
 - **AI は、知っている情報だけを使う。** 判断には、分隊が見たもの、聞いたもの、伝えられたものだけを使います。敵の位置を、ゲームの内部の情報から読むことはしません。
 - **射撃の精度は変えない。** 全体の精度や、反応の速さは調整しません。それでも、用心深く動くぶん、AI は手強くなります。
 - **機能を切れる。** 機能のまとまりごとに、サーバーの設定 (`missionHeader`) で無効にできます。
+
+### サーバーの設定
+
+機能は、初めはすべて有効です。切りたい機能だけを、サーバーの `config.json` に今ある `game` の `gameProperties` の中の、`missionHeader` に書きます。書かなかった機能は、有効のままです。次の例は、`m_bSKM_Voice` だけを切ります。シナリオが機能を切っている場合は、`1` と書くと、有効に戻せます。ただし、確実なのは、サーバーが最初に開くシナリオだけです。後で、機能を切っている別のシナリオに切り替えると、そのシナリオの設定が使われることがあります。
+
+```json
+{
+  "game": {
+    "gameProperties": {
+      "missionHeader": {
+        "m_bSKM_Voice": 0
+      }
+    }
+  }
+}
+```
+
+| 項目 | 切り替わるもの |
+|---|---|
+| `m_bSKM_Vehicle` | 車両の乗組員が、車両に留まる |
+| `m_bSKM_Voice` | 接敵の前に、叫ばない |
+| `m_bSKM_Movement` | 道路を避け、身を隠せる場所の間を移動する |
+| `m_bSKM_Engagement` | 隠れてから撃つ。狙撃されたら、隠れて探す |
+
+項目の名前を間違えても、サーバーはエラーを出しません。使われている値は、サーバーのログ (`console.log`) の、`SKM,START` で始まる行で確かめられます。`1` が有効、`0` が無効です。
 
 ### 他の Mod との関係
 

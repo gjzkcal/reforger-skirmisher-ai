@@ -33,6 +33,7 @@
 ## 設定とログ
 
 - 機能のまとまりごとに、`SKM_Settings` の切り替えを見る。無効のときは、本体の動きのままにする
+- 設定の項目は、`SCR_MissionHeader` に直接足す。1つのオブジェクトにまとめると、サーバーの設定ファイルで書かなかった項目が、無効になる。足したら、`SKM_IsAnyDisabled`、`SKM_Settings` (値、`TryApplyHeader`、`ToLogString`)、`bench/Configs/SKMB/Header_AllOff.conf`、`tools/config-check.sh` の `CASES` と `other`、`README.md` と `docs/development.md` の表にも足して、`tools/config-check.sh` を流す
 - ログは、`SKM_Log.Line` を通す。行の先頭が `SKM,` にそろい、テストが機械的に拾える
 
 ## コメント

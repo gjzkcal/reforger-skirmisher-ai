@@ -1,51 +1,30 @@
-//! サーバーの管理者が切り替える設定。ミッションヘッダー (サーバーの設定ファイルの missionHeader) に書く
-[BaseContainerProps()]
+//! 有効にする機能。サーバーの管理者が、ミッションヘッダー (サーバーの設定ファイルの missionHeader) の m_bSKM_ で始まる項目で切り替える
 class SKM_Settings
 {
-	// WARNING: フィールドに初期値 (= true) を書かない。設定から読んだ値が、初期値で上書きされる
-	// (m_bVoice 0 と書いたヘッダーを読んでも、1 のままだった)。new で作るときの既定値は CreateDefault で入れる
-	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Vehicle crews stay in their vehicles unless they can no longer fight.")]
-	bool m_bVehicle;
-
-	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Soldiers stay quiet until the enemy knows where they are.")]
-	bool m_bVoice;
-
-	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads that expect contact avoid roads, move in a staggered column, keep their weapons raised and, once the enemy is thought to be near, move from cover to cover.")]
-	bool m_bMovement;
-
-	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads take cover before opening fire, and hide when hit by an unseen shooter.")]
-	bool m_bEngagement;
+	bool m_bVehicle = true;
+	bool m_bVoice = true;
+	bool m_bMovement = true;
+	bool m_bEngagement = true;
 
 	protected static ref SKM_Settings s_Instance;
 	protected static bool s_bHeaderApplied;
-	protected static bool s_bCLIHeaderRead;
+	protected static ref array<ResourceName> s_aAllEnabledHeaders = {};
 
 	//------------------------------------------------------------------------------------------------
-	//! 今の設定を返す。ミッションヘッダーに設定がなければ、すべて有効の既定値
+	//! 今の設定を返す。ミッションヘッダーで無効にしていなければ、すべて有効
 	static SKM_Settings Get()
 	{
-		if (!s_bHeaderApplied)
-			TryApplyHeader(GetGame().GetMissionHeader());
+		// 後から渡されるヘッダーは、OnMissionSet で取り込む。ここは頻繁に呼ばれるので、読むのは最初だけにする
+		if (s_Instance)
+			return s_Instance;
 
-		if (!s_bHeaderApplied)
+		if (!TryApplyHeader(GetGame().GetMissionHeader()))
 			TryApplyCLIHeader();
 
 		if (!s_Instance)
-			s_Instance = CreateDefault();
+			s_Instance = new SKM_Settings();
 
 		return s_Instance;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	// 設定を書いていないサーバー用。new では Attribute の defvalue が入らないので、ここで入れる
-	protected static SKM_Settings CreateDefault()
-	{
-		SKM_Settings settings = new SKM_Settings();
-		settings.m_bVehicle = true;
-		settings.m_bVoice = true;
-		settings.m_bMovement = true;
-		settings.m_bEngagement = true;
-		return settings;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -58,10 +37,27 @@ class SKM_Settings
 			return true;
 
 		SCR_MissionHeader scripted = SCR_MissionHeader.Cast(header);
-		if (!scripted || !scripted.m_SKM_Settings)
+		if (!scripted)
 			return false;
 
-		s_Instance = scripted.m_SKM_Settings;
+		// 何も無効にしていないヘッダーは、設定を書いていないものと見分けられない。取り込んだことにすると、別のシナリオの設定を読まなくなる
+		if (!scripted.SKM_IsAnyDisabled())
+		{
+			if (!s_aAllEnabledHeaders.Contains(scripted.GetHeaderResourceName()))
+				s_aAllEnabledHeaders.Insert(scripted.GetHeaderResourceName());
+
+			return false;
+		}
+
+		// シナリオが無効にした機能を、管理者が設定ファイルで有効に戻していると、同じシナリオの2回目のヘッダーでは、無効に見える
+		if (s_aAllEnabledHeaders.Contains(scripted.GetHeaderResourceName()))
+			return false;
+
+		s_Instance = new SKM_Settings();
+		s_Instance.m_bVehicle = scripted.m_bSKM_Vehicle;
+		s_Instance.m_bVoice = scripted.m_bSKM_Voice;
+		s_Instance.m_bMovement = scripted.m_bSKM_Movement;
+		s_Instance.m_bEngagement = scripted.m_bSKM_Engagement;
 		s_bHeaderApplied = true;
 		SKM_Log.Line("SETTINGS,source=header," + s_Instance.ToLogString());
 		return true;
@@ -72,10 +68,6 @@ class SKM_Settings
 	// 起動パラメータ -MissionHeader で渡されたヘッダーを、自分で読む (WCS Armaments が同じ扱いをしている)
 	protected static void TryApplyCLIHeader()
 	{
-		if (s_bCLIHeaderRead)
-			return;
-
-		s_bCLIHeaderRead = true;
 		string path;
 		if (!System.GetCLIParam("MissionHeader", path) || path.IsEmpty())
 			return;
