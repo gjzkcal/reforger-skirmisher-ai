@@ -1,6 +1,7 @@
 //! 見えない相手から隠れている間の、ほかの出来事。
 //! ENGAGE_SNIPED_PLAYER: 率いるプレイヤーが倒されたら、隠れる。ENGAGE_SNIPED_PLAYER_FAR: 離れた所で倒されたら、隠れない。ENGAGE_SNIPED_STUCK: 場所に着けない兵士は、その場で伏せ、そこからも交替で見る。
 //! ENGAGE_SNIPED_LATE_SPOT: 場所が見つからない兵士は伏せて待ち、後で空いたら、移る。ENGAGE_SNIPED_NEXT: 前からの命令の、次のウェイポイントに進んでも、隠れ続ける。
+//! ENGAGE_SNIPED_SLOW_SEARCH: 検索が、ほかの分隊の順番を長く待つ間は、しゃがみ続けずに伏せ、見つかったら、すぐ移る。
 //! ENGAGE_SNIPED_HEAL: 傷を負った兵士は、隠れたまま、自分の手当てをする。ENGAGE_SNIPED_SEATED: だれかが車両に乗ったら、隠れるのをやめる
 class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 {
@@ -10,6 +11,8 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 	protected static const float PLAYER_FAR_M = 150;
 	// 場所のない兵士が探し直す間隔 (5秒) より長くする
 	protected static const int LATE_SPOT_MS = 7000;
+	// 検索が終わってから、場所を受け取るまで。間を空けて探し直す間隔 (5秒) より、短くする
+	protected static const int SOON_MS = 3000;
 	protected static const float HEAL_PLACE_M = 2;
 
 	protected SCR_ChimeraAIAgent m_Patient;
@@ -38,6 +41,8 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 
 		if (m_sName == "ENGAGE_SNIPED_STUCK")
 			SKM_EngagePost.s_bSKMT_NeverArrive = true;
+		else if (m_sName == "ENGAGE_SNIPED_SLOW_SEARCH")
+			PauseSearch();
 		else if (m_sName == "ENGAGE_SNIPED_LATE_SPOT")
 			utility.SKM_GetHidingSpots().m_iSKMT_RefuseTakes = int.MAX;
 		else if (m_sName == "ENGAGE_SNIPED_HEAL")
@@ -77,6 +82,8 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 			FollowStuck(engage);
 		else if (m_sName == "ENGAGE_SNIPED_LATE_SPOT")
 			FollowLateSpot(utility, engage);
+		else if (m_sName == "ENGAGE_SNIPED_SLOW_SEARCH")
+			FollowSlowSearch(utility, engage);
 		else if (m_sName == "ENGAGE_SNIPED_NEXT")
 			FollowNext(engage);
 		else if (m_sName == "ENGAGE_SNIPED_HEAL")
@@ -146,6 +153,28 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 			End("");
 		else if (m_iClock - m_iSecondMs > LATE_SPOT_MS)
 			End("stopped looking for a spot");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ここに来る前に、場所のない全員が伏せているのを、確かめ終えている (WasHidden)
+	protected void FollowSlowSearch(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage)
+	{
+		if (m_iSecondMs < 0)
+		{
+			m_iSecondMs = m_iClock;
+			if (m_iPlaced > 0 || !utility.SKM_GetHidingSpots().IsSearching())
+				End("the search did not wait for its turn");
+
+			ResumeSearch();
+			return;
+		}
+
+		int alive, hidden, placed;
+		engage.SKMT_CountHidden(utility, alive, hidden, placed);
+		if (placed > 0)
+			End("");
+		else if (m_iClock - m_iSecondMs > SOON_MS)
+			End("did not take the spots right after they were found");
 	}
 
 	//------------------------------------------------------------------------------------------------

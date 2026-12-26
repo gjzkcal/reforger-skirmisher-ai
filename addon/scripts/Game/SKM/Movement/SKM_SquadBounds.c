@@ -67,6 +67,8 @@ enum SKM_EBoundPlan
 class SKM_SquadBounds
 {
 	protected static const float UPDATE_INTERVAL_MS = 500;
+	// 検索が終わるのを待つ間は、早めに見に来る。検索は、ふつう数フレームで終わる
+	static const float SEARCHING_INTERVAL_MS = 100;
 	// 隠れる場所に着いた後、周りを見る時間
 	protected static const float WATCH_MS = 4000;
 	// 進めなくなった兵士を、待つ上限
@@ -185,6 +187,12 @@ class SKM_SquadBounds
 		if (!FindRoute(utility, soldiers, destination))
 			return false;
 
+		if (utility.SKM_GetHidingSpots().IsSearching())
+		{
+			m_fNextUpdateMs = nowMs + SEARCHING_INTERVAL_MS;
+			return false;
+		}
+
 		bool mayStart = m_ePhase != SKM_EBoundPhase.MOVE;
 		if (m_ePhase == SKM_EBoundPhase.WATCH && !m_bDashing && nowMs - m_fPhaseMs < WATCH_MS)
 			mayStart = false;
@@ -194,6 +202,9 @@ class SKM_SquadBounds
 
 		if (m_ePlan == SKM_EBoundPlan.NONE)
 			Plan(utility, soldiers, squadPos, nowMs);
+
+		if (utility.SKM_GetHidingSpots().IsSearching())
+			m_fNextUpdateMs = nowMs + SEARCHING_INTERVAL_MS;
 
 		if (!mayStart || m_ePlan == SKM_EBoundPlan.NONE)
 			return false;

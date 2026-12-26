@@ -4,6 +4,7 @@
 //! ENGAGE_RETURN_FIRE: 「撃たれたら撃ち返せ」の分隊は、待たせず、撃ち方の命令も変えない。ENGAGE_VEHICLE: 車両の中の敵は、待たずに撃つ。
 //! ENGAGE_BOARDED: 待つ間に敵が車両に乗ったら、待つのをやめる。ENGAGE_JOINED: 待つ間に加わった兵士も、歩き回らせず、撃たせない。
 //! ENGAGE_HELD_FIRE: 待つ間に、制圧射撃の行動が続いていても、撃たせない。
+//! ENGAGE_SLOW_SEARCH: 場所の検索が、ほかの分隊の順番を長く待っても、場所がないとはみなさず、見つかったら移って撃つ。
 class SKMT_EngageStopCase : SKMT_EngageCase
 {
 	protected static const ResourceName VEHICLE = "{259EE7B78C51B624}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469.et";
@@ -11,6 +12,8 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 	protected static const int SQUAD_AT_MS = 9000;
 	protected static const int RETURN_FIRE_WATCH_MS = 15000;
 	protected static const int SEARCH_MAX_MS = 4000;
+	// 場所のデータを待つ上限 (4秒) と、結果を使い回す時間 (5秒) より長くする
+	protected static const int SLOW_SEARCH_MS = 6000;
 	// 分隊の知っている敵は、2秒おきにしか更新されない
 	protected static const int PERCEPTION_MS = 2000;
 	protected static const float SUPPRESS_S = 5;
@@ -122,6 +125,9 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 		if (utility && m_sName == "ENGAGE_RETURN_FIRE")
 			utility.SetCombatMode(EAIGroupCombatMode.RETURN_FIRE);
 
+		if (m_sName == "ENGAGE_SLOW_SEARCH")
+			PauseSearch();
+
 		if (m_sName == "ENGAGE_JOINED")
 			m_NewGroup = SpawnHoldingFire(GROUP_USSR, OnGround(m_vSite - m_vDir * SIDE_M));
 
@@ -218,6 +224,9 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 			}
 		}
 
+		if (m_sName == "ENGAGE_SLOW_SEARCH" && m_iBeginMs >= 0 && m_iClock - m_iBeginMs == SLOW_SEARCH_MS)
+			ResumeSearch();
+
 		if (m_Newcomer && engage.IsActive() && m_iClock - m_iEventMs == TIMING_SLACK_MS)
 		{
 			SKM_HoldSpotBehavior hold = SKM_HoldSpotBehavior.Cast(m_Newcomer.m_UtilityComponent.FindActionOfType(SKM_HoldSpotBehavior));
@@ -247,6 +256,10 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 		bool soon = waitMs <= EVENT_AFTER_MS + TIMING_SLACK_MS;
 		if (m_sName == "ENGAGE_NO_SPOT" && (end != SKM_EEngageEnd.NO_SPOT || waitMs > SEARCH_MAX_MS + TIMING_SLACK_MS))
 			return "kept waiting without any spot";
+
+		// 場所を割り当てる前に、撃たれるなどで終わった回は、何も確かめていない
+		if (m_sName == "ENGAGE_SLOW_SEARCH" && (waitMs <= SLOW_SEARCH_MS || engage.m_iSKMT_AtPost == 0))
+			return "did not wait for the search, or did not take the posts it found";
 
 		if (m_sName == "ENGAGE_ENEMY_GONE" && (end != SKM_EEngageEnd.NO_ENEMY || waitMs > EVENT_AFTER_MS + PERCEPTION_MS + TIMING_SLACK_MS))
 			return "kept waiting for an enemy who is gone";

@@ -65,11 +65,11 @@ modded class SKM_SquadHidingSpots
 	}
 
 	//------------------------------------------------------------------------------------------------
-	override protected SKM_HidingSearchResult GetResult(notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis)
+	override protected SKM_HidingSearchResult GetResult(notnull SCR_ChimeraAIAgent soldier, notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis)
 	{
 		m_aSKMT_Waiting.Clear();
 		RememberWaiting();
-		return super.GetResult(pathfinding, basis);
+		return super.GetResult(soldier, pathfinding, basis);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -83,7 +83,7 @@ modded class SKM_SquadHidingSpots
 	}
 
 	//------------------------------------------------------------------------------------------------
-	override protected SKM_HidingSearchResult Search(notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis, float nowMs)
+	override protected SKM_HidingSearchResult Search(notnull SCR_ChimeraAIAgent soldier, notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis, float nowMs)
 	{
 		m_iSKMT_Waited = m_aSKMT_Waiting.Count();
 		m_iSKMT_Stuck = 0;
@@ -93,6 +93,6 @@ modded class SKM_SquadHidingSpots
 				m_iSKMT_Stuck++;
 		}
 
-		return super.Search(pathfinding, basis, nowMs);
+		return super.Search(soldier, pathfinding, basis, nowMs);
 	}
 }

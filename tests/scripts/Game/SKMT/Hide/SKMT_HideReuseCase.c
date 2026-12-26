@@ -14,6 +14,7 @@ class SKMT_HideReuseCase : SKMT_HideSiteCase
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
 	{
+		SearchAtOnce();
 		if (!FindSite("GROVE", m_vSite))
 		{
 			Fail("no site");

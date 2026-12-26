@@ -16,6 +16,7 @@ class SKMT_HidePurposeCase : SKMT_HideSiteCase
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
 	{
+		SearchAtOnce();
 		if (!FindSite("BUSH", m_vSite))
 		{
 			Fail("no site");

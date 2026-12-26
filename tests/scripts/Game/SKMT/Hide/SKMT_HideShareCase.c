@@ -31,6 +31,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
 	{
+		SearchAtOnce();
 		if (!FindSite("FOREST", m_vSite))
 		{
 			Fail("no site");
@@ -177,12 +178,6 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 		agents.Resize(3);
 		if (!TakeAll(m_Group, agents))
 			return;
-
-		if (TakeFor(m_ThirdGroup, others[0]))
-		{
-			Fail("two squads searched in one frame");
-			return;
-		}
 
 		m_Queue.CallLater(TakeForOthers, 100);
 	}

@@ -32,6 +32,7 @@ class SKMT_Case
 	protected SCR_AIGroup m_ThirdGroup;
 	protected int m_iWatchedS;
 	protected ref array<int> m_aSavedHoldMs = {};
+	protected int m_iSavedLinesPerFrame;
 	// 届いてはいけないきっかけの記録 (RememberReceived)。段階のケースと、声と露呈のケースが使う
 	protected ref array<SKM_EAlertReason> m_aStageReceived = {};
 
@@ -123,7 +124,7 @@ class SKMT_Case
 		DeleteSoldiers(m_EnemyGroup);
 		DeleteSoldiers(m_ThirdGroup);
 		RestoreHoldTimes();
-
+		ResumeSearch();
 		foreach (IEntity e : m_aSpawned)
 		{
 			if (e)
@@ -390,6 +391,32 @@ class SKMT_Case
 		}
 
 		return nearest;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 隠れる場所の検索を、呼んだその場で終わらせる。結果の使い回しや割り当てだけを見るケースで使う。
+	//! 数フレームに分けて進む検索は、HIDE_SPLIT と、分隊を動かすケースで見る
+	protected void SearchAtOnce()
+	{
+		m_iSavedLinesPerFrame = SKM_HidingSpotSearch.s_iLinesPerFrame;
+		SKM_HidingSpotSearch.s_iLinesPerFrame = int.MAX;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 隠れる場所の検索を、進ませない。多くの分隊が同時に探し、順番を長く待つのと、同じ形にする
+	protected void PauseSearch()
+	{
+		m_iSavedLinesPerFrame = SKM_HidingSpotSearch.s_iLinesPerFrame;
+		SKM_HidingSpotSearch.s_iLinesPerFrame = 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ResumeSearch()
+	{
+		if (m_iSavedLinesPerFrame > 0)
+			SKM_HidingSpotSearch.s_iLinesPerFrame = m_iSavedLinesPerFrame;
+
+		m_iSavedLinesPerFrame = 0;
 	}
 
 	//------------------------------------------------------------------------------------------------

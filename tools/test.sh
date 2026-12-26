@@ -65,7 +65,7 @@ if [ "$MODE" = "parallel" ]; then
   LOCK="$REPO/tests/profile/parallel.lock"
   # 残ったロックを、自動では引き継がない。親だけが強制終了されると、サーバーが動いたまま残りうるのに、親の PID では分からないため
   if ! mkdir "$LOCK" 2> /dev/null; then
-    echo "ほかの parallel が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、test.sh と ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
+    echo "ほかの parallel か、負荷の測定 (bench.sh) が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、test.sh と bench.sh と ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
     exit 1
   fi
   echo $$ > "$LOCK/pid"
