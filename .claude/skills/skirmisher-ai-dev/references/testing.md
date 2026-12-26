@@ -70,5 +70,6 @@
 - `SCRIPT    (E)` は、スクリプトのエラー。`Virtual Machine Exception` (大文字だけで出ることもあるので、大文字と小文字を区別せずに探す) は、実行時の例外で、その下に、呼び出しの経路が出る
 - 起動のたびに出る、次のエラーは、この Mod と関係がない
   - `Wrong GUID/name for resource ... Rally_...` (DLC のリソース)
+  - `Wrong GUID/name for resource ... AreaCosts_...` は、この Mod の設定ファイルについて出るが、中身は読めている。出た回でも、`ROAD_WARY` は道路を避けた (2026-12-25、専用サーバー)
   - 終了時の `Cannot find editor component` と `needs a entity catalog manager`
 - ゲームが落ちると、`console.log` に `Application crashed` が出て、同じフォルダの `crash.log` に理由 (`Reason:`) が残る。ケースがすべて合格した後、閉じるときに落ちることもあるので、`tools/test.sh` は、これも失敗にする。メモリの壊れは、壊した所より後で見つかるので、落ちた場所の呼び出しの経路は、当てにしない。機能を切る、死者を出さない、のように、条件を1つずつ外して流し、落ちる条件を絞る (2026-12-25)

@@ -32,6 +32,7 @@ class SKMT_Case
 	protected SCR_AIGroup m_ThirdGroup;
 	protected int m_iWatchedS;
 	protected ref array<int> m_aSavedHoldMs = {};
+	protected int m_iSavedLinesPerFrame;
 	// 届いてはいけないきっかけの記録 (RememberReceived)。段階のケースと、声と露呈のケースが使う
 	protected ref array<SKM_EAlertReason> m_aStageReceived = {};
 
@@ -116,6 +117,12 @@ class SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! フックが、区切った移動で、断られた場所の割り当てを、呼び直す前に呼ぶ
+	void OnTakingAgain(notnull SCR_AIGroup group)
+	{
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 次のケースに移る前に、ランナーが呼ぶ。ケースのクラスで書き換えるときは、super を呼ぶ
 	void Cleanup()
 	{
@@ -123,7 +130,7 @@ class SKMT_Case
 		DeleteSoldiers(m_EnemyGroup);
 		DeleteSoldiers(m_ThirdGroup);
 		RestoreHoldTimes();
-
+		ResumeSearch();
 		foreach (IEntity e : m_aSpawned)
 		{
 			if (e)
@@ -390,6 +397,41 @@ class SKMT_Case
 		}
 
 		return nearest;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 隠れる場所の検索を、呼んだその場で終わらせる。結果の使い回しや割り当てだけを見るケースで使う。
+	//! 数フレームに分けて進む検索は、HIDE_SPLIT と、分隊を動かすケースで見る
+	protected void SearchAtOnce()
+	{
+		LimitSearch(int.MAX);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 隠れる場所の検索を、進ませない。多くの分隊が同時に探し、順番を長く待つのと、同じ形にする
+	void PauseSearch()
+	{
+		LimitSearch(0);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 隠れる場所の検索で、1フレームに引く線の上限を変える。元に戻すのは ResumeSearch
+	protected void LimitSearch(int lines)
+	{
+		// 続けて変えたときに、変えた後の値を、元の値として控えない
+		if (m_iSavedLinesPerFrame == 0)
+			m_iSavedLinesPerFrame = SKM_HidingSpotSearch.s_iLinesPerFrame;
+
+		SKM_HidingSpotSearch.s_iLinesPerFrame = lines;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ResumeSearch()
+	{
+		if (m_iSavedLinesPerFrame > 0)
+			SKM_HidingSpotSearch.s_iLinesPerFrame = m_iSavedLinesPerFrame;
+
+		m_iSavedLinesPerFrame = 0;
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -33,6 +33,14 @@ class SKM_HidingSpotSearch
 	protected static const int MAX_LINES = 3000;
 	// 歩ける位置を1回探す時間を、線の本数に直した値
 	protected static const int WALKABLE_LINES = 5;
+	// 候補を集める時間を、線の本数に直した値
+	protected static const int GATHER_LINES = 200;
+	// 1フレームに引く線の、おおよその上限。すべての分隊を合わせて数える。検索を1フレームで終わらせると、多くの分隊が戦う所では、
+	// 1回に 30 ms を超え、サーバーのフレームが、目に見えて長くなった (1.9.0.42、2026-12-26 に、120人で測った)
+	static int s_iLinesPerFrame = 400;
+	// 見つけた場所の確かめを、次の機会に回す線の数。検索と合わせて数える。検索の上限に達したフレームでも、少しは確かめられるように、
+	// それより大きくする
+	protected static const int CHECK_LINES_PER_FRAME = 800;
 
 	// 候補の絞り込みに使う、植物の大きさ。背の低い草花 (イラクサなど) は、しゃがんでも隠れない
 	protected static const float PLANT_MIN_HEIGHT_M = 1.2;
@@ -96,6 +104,12 @@ class SKM_HidingSpotSearch
 	protected bool m_bIncomplete;
 	protected bool m_bCut;
 	protected int m_iLines;
+	// 検索を続けるときの、残りの候補。始めるまでは null
+	protected ref array<ref SKM_HidingCandidate> m_aCandidates;
+	protected int m_iNext;
+
+	protected static float s_fFrameMs = -1;
+	protected static int s_iFrameLines;
 
 	//------------------------------------------------------------------------------------------------
 	//! \param pathfinding 移動する分隊の、兵士の1人の経路探索。歩ける場所かを、これで調べる
@@ -107,11 +121,63 @@ class SKM_HidingSpotSearch
 		m_Pathfinding = pathfinding;
 		m_Trace.LayerMask = BLOCKING_LAYERS;
 		m_Trace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+		NoteFrame();
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 見つけた場所を、center に近い順に、outSpots に入れる
-	void Run(int maxSpots, notnull array<ref SKM_HidingSpot> outSpots)
+	//! 見つけた場所を、center に近い順に、outSpots に足す。このフレームで引ける線の分だけ進めるので、終わるまで、フレームごとに、
+	//! 同じ引数で呼ぶ
+	//! \return 検索が終わったか
+	bool Continue(int maxSpots, notnull array<ref SKM_HidingSpot> outSpots)
+	{
+		if (!HasLinesLeft())
+			return false;
+
+		if (!m_aCandidates)
+		{
+			Gather();
+			s_iFrameLines += GATHER_LINES;
+		}
+
+		return CheckCandidates(maxSpots, outSpots);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! このフレームで、検索を進めてよいか
+	static bool HasLinesLeft()
+	{
+		NoteFrame();
+		return s_iFrameLines < s_iLinesPerFrame;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! このフレームで、見つけた場所を確かめてよいか
+	static bool MayCheckSpot()
+	{
+		NoteFrame();
+		return s_iFrameLines < CHECK_LINES_PER_FRAME || s_iFrameLines < s_iLinesPerFrame;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static void NoteFrame()
+	{
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		if (nowMs == s_fFrameMs)
+			return;
+
+		s_fFrameMs = nowMs;
+		s_iFrameLines = 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void CountLines(int count)
+	{
+		m_iLines += count;
+		s_iFrameLines += count;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Gather()
 	{
 		// 本体の遮蔽物は、読み込まれていない区画からは返らないと見ている。木も建物もない所でも、読み込みを頼むため、先に見る。
 		// 区画の境目では、範囲が、隣の区画にもかかる
@@ -123,24 +189,35 @@ class SKM_HidingSpotSearch
 			}
 		}
 
-		array<ref SKM_HidingCandidate> candidates = {};
-		AddCovers(candidates);
+		m_iNext = 0;
+		m_aCandidates = {};
+		AddCovers(m_aCandidates);
 		GetGame().GetWorld().QueryEntitiesBySphere(m_vCenter, RADIUS_M, OnEntity);
-		AddPlants(candidates);
-		AddBuildings(candidates);
+		AddPlants(m_aCandidates);
+		AddBuildings(m_aCandidates);
+		// 次のフレームまで持つと、その間に消えた物を指すことがある
+		m_aPlants.Clear();
+		m_aBuildings.Clear();
+		m_aCandidates.Sort();
+	}
 
-		candidates.Sort();
-		foreach (SKM_HidingCandidate candidate : candidates)
+	//------------------------------------------------------------------------------------------------
+	//! \return 最後まで調べたか。このフレームで引ける線を使い切ったら、途中で返る
+	protected bool CheckCandidates(int maxSpots, notnull array<ref SKM_HidingSpot> outSpots)
+	{
+		while (m_iNext < m_aCandidates.Count() && outSpots.Count() < maxSpots)
 		{
-			if (outSpots.Count() >= maxSpots)
-				return;
-
 			if (m_iLines >= MAX_LINES)
 			{
 				m_bCut = true;
-				return;
+				return true;
 			}
 
+			if (s_iFrameLines >= s_iLinesPerFrame)
+				return false;
+
+			SKM_HidingCandidate candidate = m_aCandidates[m_iNext];
+			m_iNext++;
 			if (!SKM_HidingSpot.IsFree(candidate.m_vPos) || !IsNavmeshReady(candidate.m_vPos))
 				continue;
 
@@ -148,6 +225,8 @@ class SKM_HidingSpotSearch
 			if (spot)
 				outSpots.Insert(spot);
 		}
+
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -162,6 +241,13 @@ class SKM_HidingSpotSearch
 	bool IsCut()
 	{
 		return m_bCut;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! この検索で引いた線の数
+	int GetLineCount()
+	{
+		return m_iLines;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -389,7 +475,7 @@ class SKM_HidingSpotSearch
 	//! pos のすぐそばの、立てる所。床に合わせる。navmesh の外と、水の中では偽
 	bool FindWalkable(vector pos, out vector walkable)
 	{
-		m_iLines += WALKABLE_LINES;
+		CountLines(WALKABLE_LINES);
 		return m_Pathfinding.GetClosestPositionOnNavmesh(pos, "0.5 2 0.5", walkable) && SnapToFloor(walkable, walkable);
 	}
 
@@ -401,7 +487,7 @@ class SKM_HidingSpotSearch
 		m_Trace.Start = pos + Vector(0, FLOOR_ABOVE_M, 0);
 		m_Trace.End = pos - Vector(0, FLOOR_BELOW_M, 0);
 		m_Trace.LayerMask = EPhysicsLayerDefs.Static | EPhysicsLayerDefs.Terrain;
-		float share = ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), m_Trace);
+		float share = TraceLine(m_Trace);
 		m_Trace.LayerMask = BLOCKING_LAYERS;
 		if (share >= 1)
 			return false;
@@ -638,8 +724,8 @@ class SKM_HidingSpotSearch
 				if (i < steps)
 					trace.End = trace.End + side * (line - 1);
 
-				m_iLines++;
-				if (ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), trace) < 1 && !IsBuilding(trace.TraceEnt))
+				CountLines(1);
+				if (TraceLine(trace) < 1 && !IsBuilding(trace.TraceEnt))
 					blockedAt[line] = i;
 			}
 
@@ -702,9 +788,17 @@ class SKM_HidingSpotSearch
 	//------------------------------------------------------------------------------------------------
 	protected bool IsLineClear(vector from, vector to)
 	{
-		m_iLines++;
+		CountLines(1);
 		m_Trace.Start = from;
 		m_Trace.End = to;
-		return ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), m_Trace) >= 1;
+		return TraceLine(m_Trace) >= 1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 線は、すべてここで引く。CountLines で数え忘れた線があっても、テストが、引いた数を見て気付けるようにするため
+	//! \return 何かに当たるまでの割合 (0〜1)。当たらなければ 1
+	protected float TraceLine(notnull TraceParam trace)
+	{
+		return ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), trace);
 	}
 }

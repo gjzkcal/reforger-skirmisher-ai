@@ -59,8 +59,11 @@ class SKM_SquadEngage
 	protected static const float UPDATE_INTERVAL_MS = 500;
 	// 撃つ位置へ出る動きの上限。待つ時間の上限の中に含める
 	protected static const float STEP_OUT_MS = 3000;
-	// 歩ける場所のデータの読み込みと、検索の順番を待つ上限
+	// 歩ける場所のデータの読み込みと、場所の確かめの順番を待つ上限。最初の検索が終わってから数える。最初の検索そのものは、
+	// 多くの分隊が同時に探すと、順番を待つので、ここでは限らない (撃つのを待つ上限で終わる)
 	protected static const float SEARCH_MAX_MS = 4000;
+	// 撃たれた所で、しゃがんだまま、検索を待つ上限。ふつうは、数フレームで終わる
+	protected static const float CROUCH_MAX_MS = 1000;
 	// 一度待った分隊は、敵を見失って、また見つけても、すぐには待たない。茂みの向こうの敵が見え隠れするたびに待つと、いつまでも撃たない
 	protected static const float PREPARE_AGAIN_MS = 60000;
 	// 撃ち始めた後、撃つ位置に留まらせる時間。本体の攻撃は、撃つ前に、別の遮蔽物へ走ることから始まる (1.9.0.37、2026-12-25)
@@ -105,6 +108,12 @@ class SKM_SquadEngage
 	protected bool m_bAssigned;
 	protected int m_iTakeTries;
 	protected float m_fTakeAfterMs;
+	protected float m_fCrouchUntilMs;
+	protected float m_fWaitFromMs;
+	// 撃つ位置の検索の結果が、一度は出たか
+	protected bool m_bFirePostsKnown;
+	// 立って見られる場所が残っていないので、隠れるだけの場所を配っている
+	protected bool m_bHideOnly;
 	protected bool m_bSteppingOut;
 	// 着いていない兵士がいるまま、待つ上限が来た
 	protected bool m_bCutShort;
@@ -187,12 +196,21 @@ class SKM_SquadEngage
 		if (!m_aStanding.IsEmpty() && (nowMs >= m_fStandUntilMs || IsReordered(utility)))
 			ReleaseStanding(utility);
 
+		bool restart;
 		if (m_eMode == SKM_EEngageMode.PREPARE)
 			UpdatePrepare(utility, nowMs);
 		else if (m_eMode == SKM_EEngageMode.TAKE_COVER)
-			return UpdateCover(utility, activity, starting, nowMs);
+			restart = UpdateCover(utility, activity, starting, nowMs);
 
-		return false;
+		HurryWhileSearching(utility, nowMs);
+		return restart;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void HurryWhileSearching(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
+	{
+		if (m_eMode != SKM_EEngageMode.NONE && utility.SKM_GetHidingSpots().IsSearching())
+			m_fNextUpdateMs = Math.Min(m_fNextUpdateMs, nowMs + SKM_SquadBounds.SEARCHING_INTERVAL_MS);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -232,6 +250,7 @@ class SKM_SquadEngage
 		utility.EvaluateCombatMode();
 		ListenToPlayers(utility);
 		AssignFirePosts(utility, nowMs);
+		HurryWhileSearching(utility, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -410,6 +429,7 @@ class SKM_SquadEngage
 		Begin(utility, SKM_EEngageMode.TAKE_COVER, threat, center, nowMs);
 		m_bGuessedThreat = guessed;
 		TakeHidingSpots(utility, soldiers, nowMs);
+		HurryWhileSearching(utility, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -422,6 +442,10 @@ class SKM_SquadEngage
 		m_bAssigned = false;
 		m_iTakeTries = 0;
 		m_fTakeAfterMs = 0;
+		m_fCrouchUntilMs = nowMs + CROUCH_MAX_MS;
+		m_fWaitFromMs = nowMs;
+		m_bFirePostsKnown = false;
+		m_bHideOnly = false;
 		m_bSteppingOut = false;
 		m_bCutShort = false;
 		m_bGuessedThreat = false;
@@ -448,14 +472,15 @@ class SKM_SquadEngage
 		}
 
 		HoldNewcomers(utility);
-		if (!m_bAssigned)
+		// 撃つ位置へ出ている間に割り当てると、出た兵士が、また移る
+		if (!m_bAssigned && !m_bSteppingOut)
 		{
 			AssignFirePosts(utility, nowMs);
 			if (m_eMode != SKM_EEngageMode.PREPARE)
 				return;
 		}
 
-		bool moving = !m_bAssigned || IsAnyMoving(utility);
+		bool moving = IsAnyMoving(utility) || (!m_bAssigned && !m_bSteppingOut);
 		if (m_bSteppingOut)
 		{
 			if (!moving && !m_bCutShort)
@@ -469,6 +494,12 @@ class SKM_SquadEngage
 		if (moving && nowMs - m_fModeMs < SKM_AlertTuning.s_iPrepareMaxMs - STEP_OUT_MS)
 			return;
 
+		if (!HasAnySpot(utility))
+		{
+			End(utility, SKM_EEngageEnd.NO_SPOT, nowMs);
+			return;
+		}
+
 		m_bSteppingOut = true;
 		m_bCutShort = moving;
 		m_fStepOutMs = nowMs;
@@ -477,6 +508,19 @@ class SKM_SquadEngage
 			if (CanUse(utility, post.m_Soldier))
 				post.StepOut(m_Threat.GetEye());
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 動ける兵士のだれかが、撃つ位置を持っているか
+	protected bool HasAnySpot(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		foreach (SKM_EngagePost post : m_aPosts)
+		{
+			if (post.m_Spot && CanUse(utility, post.m_Soldier))
+				return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -545,7 +589,13 @@ class SKM_SquadEngage
 
 		bool incomplete;
 		int found = utility.SKM_GetHidingSpots().Count(searcher, SKM_EHidePurpose.HIDE_AND_FIRE, m_Threat, m_vCenter, incomplete);
-		bool mayWait = nowMs - m_fModeMs < SEARCH_MAX_MS;
+		if (IsSearchingFirePosts(utility, nowMs))
+			return;
+
+		if (found >= 0)
+			m_bFirePostsKnown = true;
+
+		bool mayWait = nowMs - m_fWaitFromMs < SEARCH_MAX_MS;
 		if (mayWait && (found < 0 || (incomplete && found < SKM_SquadBounds.SpotsNeeded(m_aPosts.Count()) - placed)))
 			return;
 
@@ -568,6 +618,10 @@ class SKM_SquadEngage
 			taken++;
 		}
 
+		// 確かめた場所が、もう合わなければ、上の割り当ての中で、探し直しが始まる
+		if (IsSearchingFirePosts(utility, nowMs))
+			return;
+
 		// 場所があっても、ほかの分隊の検索や、場所の確かめと重なると、次の機会に回される (SKM_SquadHidingSpots.Take)
 		if (mayWait && taken < Math.Min(found, lacking))
 			return;
@@ -581,6 +635,19 @@ class SKM_SquadEngage
 		}
 
 		SKM_Log.Line(string.Format("ENGAGE,POSTS,soldiers=%1,spots=%2,squad=%3", m_aPosts.Count(), placed, utility.m_Owner));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsSearchingFirePosts(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
+	{
+		if (!utility.SKM_GetHidingSpots().IsSearchingFor(SKM_EHidePurpose.HIDE_AND_FIRE))
+			return false;
+
+		// 探し直すたびに延ばすと、データの読み込みが終わらない所で、見つかっている分も配らないまま、待つ上限が来る
+		if (!m_bFirePostsKnown)
+			m_fWaitFromMs = nowMs;
+
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -657,7 +724,7 @@ class SKM_SquadEngage
 			return;
 
 		m_fTurnAfterMs = nowMs + TURN_AGAIN_MS;
-		LeaveSpots();
+		LeaveSpots(utility, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -690,7 +757,7 @@ class SKM_SquadEngage
 
 		m_Threat = threat;
 		m_fTurnAfterMs = nowMs + TURN_AGAIN_MS;
-		LeaveSpots();
+		LeaveSpots(utility, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -706,9 +773,15 @@ class SKM_SquadEngage
 
 	//------------------------------------------------------------------------------------------------
 	//! 次の更新で、場所を選び直させる
-	protected void LeaveSpots()
+	protected void LeaveSpots(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
 	{
 		m_iTakeTries = 0;
+		m_bHideOnly = false;
+		m_fCrouchUntilMs = nowMs + CROUCH_MAX_MS;
+		// 次の場所の検索が長引くと、身を出して見ていた兵士は、その間、立ったままになる
+		if (m_bPeeking && CanUse(utility, m_aPosts[m_iPeeker].m_Soldier))
+			m_aPosts[m_iPeeker].CrouchHere(m_Threat.GetEye());
+
 		m_bPeeking = false;
 		foreach (SKM_EngagePost post : m_aPosts)
 		{
@@ -720,7 +793,7 @@ class SKM_SquadEngage
 	//! まだ場所のない兵士に、隠れる場所を割り当てる。見つかるまでは、その場で伏せる
 	protected void TakeHidingSpots(notnull SCR_AIGroupUtilityComponent utility, notnull array<SCR_ChimeraAIAgent> soldiers, float nowMs)
 	{
-		bool missing;
+		bool missing, waiting;
 		foreach (SCR_ChimeraAIAgent soldier : soldiers)
 		{
 			SKM_EngagePost post = FindPost(soldier);
@@ -728,9 +801,28 @@ class SKM_SquadEngage
 				continue;
 
 			// 立って見られる場所を、先に配る。HIDE の場所は、立っても隠れたままのことがあり、だれも敵を見つけられない
-			SKM_HidingSpot spot = utility.SKM_GetHidingSpots().Take(soldier, SKM_EHidePurpose.HIDE_AND_FIRE, m_Threat, m_vCenter);
-			if (!spot)
-				spot = utility.SKM_GetHidingSpots().Take(soldier, SKM_EHidePurpose.HIDE, m_Threat, m_vCenter);
+			SKM_HidingSpot spot = null;
+			bool later = false;
+			bool none = false;
+			if (!m_bHideOnly)
+			{
+				spot = TakeSpot(utility, soldier, SKM_EHidePurpose.HIDE_AND_FIRE, later, none);
+				// 隠れるだけの場所の検索が、順番を長く待つ間に、立って見られる場所を探し直すと、互いの結果が、使う前に古くなり続ける
+				m_bHideOnly = none;
+			}
+
+			if (!spot && !later)
+				spot = TakeSpot(utility, soldier, SKM_EHidePurpose.HIDE, later, none);
+
+			// ふつうは、数フレームで場所が決まる。その間に伏せさせると、起き上がる分だけ、走り出すのが遅れる
+			if (!spot && later && nowMs < m_fCrouchUntilMs)
+			{
+				waiting = true;
+				if (!post)
+					AddPost(soldier).HoldHere(ECharacterStance.CROUCH, m_Threat.GetEye());
+
+				continue;
+			}
 
 			if (!post)
 				post = AddPost(soldier);
@@ -741,14 +833,42 @@ class SKM_SquadEngage
 				continue;
 			}
 
-			missing = true;
 			post.LieDown(m_Threat.GetEye());
+			if (later)
+				waiting = true;
+			else
+				missing = true;
 		}
 
 		if (missing)
 			m_iTakeTries++;
 
+		// 場所を受け取れるのを待っている間は、間を空けない。空けると、見つかった場所が、使われる前に古くなる
+		if (waiting)
+			return;
+
+		m_bHideOnly = false;
 		m_fTakeAfterMs = nowMs + TAKE_AGAIN_MS;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \param[out] later 今は受け取れないだけで、少し後に呼び直せば、受け取れる見込みがあるか
+	//! \param[out] none 目的に合う場所が、1つも残っていないか
+	protected SKM_HidingSpot TakeSpot(notnull SCR_AIGroupUtilityComponent utility, notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, out bool later, out bool none)
+	{
+		later = false;
+		none = false;
+		SKM_SquadHidingSpots spots = utility.SKM_GetHidingSpots();
+		SKM_HidingSpot spot = spots.Take(soldier, purpose, m_Threat, m_vCenter);
+		if (spot)
+			return spot;
+
+		// 残っているのに受け取れないのは、配る前の確かめが、次の機会に回されたとき (SKM_SquadHidingSpots.Take)
+		bool incomplete;
+		int left = spots.Count(soldier, purpose, m_Threat, m_vCenter, incomplete);
+		later = left > 0 || spots.IsSearchingFor(purpose);
+		none = left == 0;
+		return null;
 	}
 
 	//------------------------------------------------------------------------------------------------

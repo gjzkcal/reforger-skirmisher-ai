@@ -41,8 +41,8 @@ DOCS="$USERPROFILE/OneDrive/Documents/My Games"
 if [ "$MODE" = "parallel" ]; then
   [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
   # 既定の分け方は、組の時間がなるべくそろうもの。2026-12-22 に3台で流して、GUNNER が約33分、VEHICLE+VOICE が約31分、
-  # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は約13分、HIDE は約15分 (2026-12-23)、BOUND は約15分、
-  # ENGAGE は約24分 (2026-12-25)。ENGAGE は、ROAD+HIDE に足すと45分を超えるので、分ける
+  # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は約13分、HIDE は約15分 (2026-12-23)、BOUND は約16分、
+  # ENGAGE は約31分 (2026-12-26)。ENGAGE は、ROAD+HIDE に足すと45分を超えるので、分ける
   SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND,ROAD+HIDE,ENGAGE}"
   LIMIT_MIN="${3:-45}"
   IFS=',' read -r -a PARTS <<< "$SPEC"
@@ -65,7 +65,7 @@ if [ "$MODE" = "parallel" ]; then
   LOCK="$REPO/tests/profile/parallel.lock"
   # 残ったロックを、自動では引き継がない。親だけが強制終了されると、サーバーが動いたまま残りうるのに、親の PID では分からないため
   if ! mkdir "$LOCK" 2> /dev/null; then
-    echo "ほかの parallel が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、test.sh と ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
+    echo "ほかの parallel か、負荷の測定 (bench.sh) が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、test.sh と bench.sh と ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
     exit 1
   fi
   echo $$ > "$LOCK/pid"

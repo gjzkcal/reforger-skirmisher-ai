@@ -48,16 +48,33 @@ class SKM_TakenSpot : Managed
 class SKM_HidingSearchResult : Managed
 {
 	ref SKM_HidingBasis m_Basis;
+	// 始めた時刻。敵の位置は、このときのもの
 	float m_fMs;
+	// 終わった時刻と、そこから使い回す時間。順番を待つと、始めてから何秒もかかる。始めた時刻から数えると、使われないまま捨てられる
+	float m_fEndMs;
 	float m_fKeepMs;
 	bool m_bIncomplete;
 	ref array<ref SKM_HidingSpot> m_aSpots = {};
 }
 
+//! 途中の検索。1フレームで終わらない分は、次のフレームに続ける
+class SKM_HidingSearchJob : Managed
+{
+	ref SKM_HidingSpotSearch m_Search;
+	ref SKM_HidingSearchResult m_Result;
+	SKM_SquadHidingSpots m_Owner;
+	// 経路探索を借りている兵士。待つ間に消えることも、別の体に移ることもあるので、続ける前に、毎回確かめる
+	SCR_ChimeraAIAgent m_Soldier;
+	AIPathfindingComponent m_Pathfinding;
+	int m_iMaxSpots;
+	int m_iFrames;
+	bool m_bDone;
+}
+
 //! 分隊の兵士に、身を隠せる場所を割り当てる。分隊ごとに1つ持つ。
 //! 検索は、兵士ごとではなく、分隊でまとめて行い、結果を数秒間使い回す。見つけた場所は、配るまでの間も押さえておくので、
 //! ほかの分隊には取られない。本体の兵士に取られないのは、本体の遮蔽物だけ。木、茂み、建物の陰は、本体に占有の仕組みがない
-class SKM_SquadHidingSpots
+class SKM_SquadHidingSpots : Managed
 {
 	protected static const float KEEP_RESULT_MS = 5000;
 	// 敵か分隊が大きく動いたら、結果が古くなる前でも、検索し直す。ただし、車両の敵などで、毎回検索しないように、間を空ける
@@ -68,20 +85,26 @@ class SKM_SquadHidingSpots
 	protected static const int SPARE_SPOTS = 2;
 	static const int MAX_SPOTS = 12;
 
-	// 最後に検索した時刻。すべての分隊で共有する
-	protected static float s_fLastSearchMs = -1;
 	// 割り当てた場所の調べ直し。場所が1人ずつ違うので、検索と違って、分隊でまとめられない。1回は、多いと 200本ほどの線を引く。
 	// 分隊の全員が同時に呼びうるので、1フレームの数を限る。1つの分隊が、同じフレームに全員分を呼んでも、足りる数にする。
 	// 足りないと、いつも後に呼ばれる兵士の場所が、調べ直されない。使い回す結果から配る前の確かめも、同じ数に入れる。その分で
-	// 足りなくなった兵士は、次に呼ばれたときに調べる。先に調べた兵士は、2秒の間、数を使わない
+	// 足りなくなった兵士は、次に呼ばれたときに調べる。先に調べた兵士は、2秒の間、数を使わない。
+	// 線を多く引いたフレームでは、この数より少なくする (SKM_HidingSpotSearch.MayCheckSpot)
 	protected static const int CHECKS_PER_FRAME = 12;
 	protected static float s_fLastCheckMs = -1;
 	protected static int s_iChecksInFrame;
+	// すべての分隊の、途中の検索。始めた順に、1つずつ終わらせる。分隊ごとに進めると、先に動く分隊が毎フレーム線を使い切り、
+	// ほかの分隊が進まない。また、途中の検索は、本体の遮蔽物を押さえたままなので、同時に進む数を増やさない。
+	// 持ち主は、それぞれの分隊。分隊が消えれば、ここでは null になる
+	protected static ref array<SKM_HidingSearchJob> s_aQueue;
 
 	protected SCR_AIGroupUtilityComponent m_Utility;
 	protected ref array<ref SKM_HidingSearchResult> m_aResults = {};
 	protected ref map<AIAgent, ref SKM_TakenSpot> m_mTaken = new map<AIAgent, ref SKM_TakenSpot>();
+	// 目的ごとに、1つまで
+	protected ref array<ref SKM_HidingSearchJob> m_aJobs = {};
 	protected bool m_bPruneScheduled;
+	protected bool m_bContinueScheduled;
 	protected int m_iSearches;
 
 	//------------------------------------------------------------------------------------------------
@@ -93,8 +116,14 @@ class SKM_SquadHidingSpots
 	//------------------------------------------------------------------------------------------------
 	void ~SKM_SquadHidingSpots()
 	{
-		if (m_bPruneScheduled && GetGame() && GetGame().GetCallqueue())
+		if (!GetGame() || !GetGame().GetCallqueue())
+			return;
+
+		if (m_bPruneScheduled)
 			GetGame().GetCallqueue().Remove(Prune);
+
+		if (m_bContinueScheduled)
+			GetGame().GetCallqueue().Remove(ContinueJobs);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -102,7 +131,8 @@ class SKM_SquadHidingSpots
 	//! (隠れられる。HIDE_AND_FIRE では、撃つ位置から撃てることも)、同じ場所を返す。呼ぶたびに、場所の間を行き来させないため。
 	//! 合うかは、1人につき2秒に1回、調べ直す。その間は、前の判断のままにする。
 	//! 前に割り当てた場所は、新しい場所が見つかったときに、手放す。
-	//! 場所が見つからないときと、検索か、配る前の確かめを、次の機会に回したときは null。そのときは、前に割り当てた場所を、そのまま持つ。
+	//! 場所が見つからないときと、検索の途中 (IsSearching) と、配る前の確かめを、次の機会に回したときは null。そのときは、前に割り当てた場所を、
+	//! そのまま持つ。
 	//! 平時の分隊と、休止している兵士も null。その場所は、数秒のうちに手放す
 	//! \param center この周りを探す。分隊でまとめて検索するので、兵士ごとの位置ではなく、分隊の位置や、次の移動先を渡す
 	SKM_HidingSpot Take(notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center)
@@ -118,7 +148,7 @@ class SKM_SquadHidingSpots
 		if (current && KeepsSpot(current, basis, pathfinding))
 			return current.m_Spot;
 
-		SKM_HidingSearchResult result = GetResult(pathfinding, basis);
+		SKM_HidingSearchResult result = GetResult(soldier, pathfinding, basis);
 		if (!result)
 			return null;
 
@@ -144,10 +174,10 @@ class SKM_SquadHidingSpots
 			else
 			{
 				// 残りの場所も、同じく見えている見込みが高い。1つずつ調べずに、探し直す
-				result.m_fKeepMs = MIN_INTERVAL_MS;
+				result.m_fKeepMs = 0;
 				// 変数が前の結果を持ったままだと、押さえていた場所が、次の検索の間も空かない
 				result = null;
-				result = GetResult(pathfinding, basis);
+				result = GetResult(soldier, pathfinding, basis);
 				if (!result)
 					return null;
 
@@ -172,7 +202,7 @@ class SKM_SquadHidingSpots
 
 	//------------------------------------------------------------------------------------------------
 	//! その条件で見つかる場所の数。割り当てはしないので、行き先を選ぶのに使う。続けて Take を呼べば、同じ結果から割り当てる。
-	//! 検索を次の機会に回したときと、平時の分隊、休止している兵士では、負の値
+	//! 検索の途中 (IsSearching) と、検索を次の機会に回したとき、平時の分隊、休止している兵士では、負の値
 	//! \param incomplete 歩ける場所のデータを読み込んでいる途中で、少し後に探し直すと、増えるかもしれない
 	int Count(notnull SCR_ChimeraAIAgent soldier, SKM_EHidePurpose purpose, notnull SKM_Threat threat, vector center, out bool incomplete)
 	{
@@ -181,12 +211,37 @@ class SKM_SquadHidingSpots
 		if (!pathfinding)
 			return -1;
 
-		SKM_HidingSearchResult result = GetResult(pathfinding, new SKM_HidingBasis(purpose, threat, center));
+		SKM_HidingSearchResult result = GetResult(soldier, pathfinding, new SKM_HidingBasis(purpose, threat, center));
 		if (!result)
 			return -1;
 
 		incomplete = result.m_bIncomplete;
 		return result.m_aSpots.Count();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 検索が、まだ終わっていないか。終わっていなければ、少し後に呼び直すと、結果が出る。場所がないとは、まだ言えない
+	bool IsSearching()
+	{
+		return !m_aJobs.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool IsSearchingFor(SKM_EHidePurpose purpose)
+	{
+		return FindJob(purpose) != null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SKM_HidingSearchJob FindJob(SKM_EHidePurpose purpose)
+	{
+		foreach (SKM_HidingSearchJob job : m_aJobs)
+		{
+			if (job.m_Result.m_Basis.m_ePurpose == purpose)
+				return job;
+		}
+
+		return null;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -257,7 +312,7 @@ class SKM_SquadHidingSpots
 		if (nowMs != s_fLastCheckMs)
 			s_iChecksInFrame = 0;
 
-		if (s_iChecksInFrame >= CHECKS_PER_FRAME)
+		if (s_iChecksInFrame >= CHECKS_PER_FRAME || !SKM_HidingSpotSearch.MayCheckSpot())
 			return false;
 
 		s_fLastCheckMs = nowMs;
@@ -304,58 +359,153 @@ class SKM_SquadHidingSpots
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 使い回せる結果か、新しく検索した結果。今は検索できないときは null
-	protected SKM_HidingSearchResult GetResult(notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis)
+	//! 使い回せる結果か、新しく検索した結果。今は検索できないときと、検索の途中では null
+	protected SKM_HidingSearchResult GetResult(notnull SCR_ChimeraAIAgent soldier, notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis)
 	{
 		float nowMs = GetGame().GetWorld().GetWorldTime();
+		SKM_HidingSearchJob job = FindJob(basis.m_ePurpose);
+		if (job)
+		{
+			// 調べ始めた検索は、条件が変わっても、終わるまで待つ。動き続ける敵では、始め直すたびに条件が変わり、いつまでも終わらない。
+			// まだ順番を待っているだけなら、前の条件で調べても、結果が捨てられるだけなので、今の条件に替える。順番は変えない
+			if (job.m_iFrames == 0 && !job.m_Result.m_Basis.IsSame(basis, MOVED_M))
+			{
+				// 前に頼んだ兵士は、このフレームで消えて、経路探索も失っていることがある
+				job.m_Soldier = soldier;
+				job.m_Pathfinding = pathfinding;
+				SetBasis(job, basis, nowMs);
+			}
+
+			return null;
+		}
+
 		for (int i = m_aResults.Count() - 1; i >= 0; i--)
 		{
 			SKM_HidingSearchResult known = m_aResults[i];
 			if (known.m_Basis.m_ePurpose != basis.m_ePurpose)
 				continue;
 
-			float ageMs = nowMs - known.m_fMs;
+			float ageMs = nowMs - known.m_fEndMs;
 			if (ageMs < known.m_fKeepMs && known.m_Basis.IsSame(basis, MOVED_M))
 				return known;
 
-			if (ageMs < MIN_INTERVAL_MS)
+			// 続けて検索しないための間隔は、始めた時刻から数える。順番を長く待った結果が、もう合わないときは、すぐに探し直す
+			if (nowMs - known.m_fMs < MIN_INTERVAL_MS)
 				return null;
 
-			if (nowMs == s_fLastSearchMs)
-				return null;
-
-			// 前の結果で押さえていた場所も、次の検索で、また見つかるように、先に手放す。このフレームで検索できないときは、
-			// 手放さない。ほかの分隊に、先に取られる
+			// 前の結果で押さえていた場所も、次の検索で、また見つかるように、先に手放す
 			m_aResults.Remove(i);
 		}
 
-		// 1回に数ミリ秒かかる。戦闘が始まると、いくつもの分隊が同時に探し始めるので、1フレームに1回だけにする
-		if (nowMs == s_fLastSearchMs)
-			return null;
-
-		s_fLastSearchMs = nowMs;
-		return Search(pathfinding, basis, nowMs);
+		return Search(soldier, pathfinding, basis, nowMs);
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected SKM_HidingSearchResult Search(notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis, float nowMs)
+	//! 検索を始める。このフレームで終われば、その結果。終わらなければ、残りを次のフレームに回して null
+	protected SKM_HidingSearchResult Search(notnull SCR_ChimeraAIAgent soldier, notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis, float nowMs)
 	{
-		SKM_HidingSearchResult result = new SKM_HidingSearchResult();
-		result.m_Basis = basis;
-		result.m_fMs = nowMs;
-		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(basis.m_ePurpose, basis.m_Threat, basis.m_vCenter, pathfinding);
-		search.Run(Math.Min(m_Utility.m_Owner.GetAgentsCount() + SPARE_SPOTS, MAX_SPOTS), result.m_aSpots);
-		result.m_bIncomplete = search.IsIncomplete();
+		SKM_HidingSearchJob job = new SKM_HidingSearchJob();
+		job.m_Owner = this;
+		job.m_Soldier = soldier;
+		job.m_Pathfinding = pathfinding;
+		job.m_iMaxSpots = Math.Min(m_Utility.m_Owner.GetAgentsCount() + SPARE_SPOTS, MAX_SPOTS);
+		SetBasis(job, basis, nowMs);
+		m_iSearches++;
+		m_aJobs.Insert(job);
+		if (!s_aQueue)
+			s_aQueue = {};
+
+		s_aQueue.Insert(job);
+		ContinueQueue();
+		if (job.m_bDone)
+			return job.m_Result;
+
+		if (!m_bContinueScheduled)
+		{
+			// 分隊の行動の更新は、1秒に数回だけ。それに乗せると、数フレームで済む検索に、何秒もかかる
+			m_bContinueScheduled = true;
+			GetGame().GetCallqueue().CallLater(ContinueJobs, 0, true);
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void SetBasis(notnull SKM_HidingSearchJob job, notnull SKM_HidingBasis basis, float nowMs)
+	{
+		job.m_Search = new SKM_HidingSpotSearch(basis.m_ePurpose, basis.m_Threat, basis.m_vCenter, job.m_Pathfinding);
+		job.m_Result = new SKM_HidingSearchResult();
+		job.m_Result.m_Basis = basis;
+		job.m_Result.m_fMs = nowMs;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ContinueJobs()
+	{
+		// 順番が来る前でも、続けられなくなった検索は、すぐやめる。残すと、使う側が、始め直せない
+		for (int i = m_aJobs.Count() - 1; i >= 0; i--)
+		{
+			if (!MayContinue(m_aJobs[i]))
+				m_aJobs.Remove(i);
+		}
+
+		ContinueQueue();
+		if (!m_aJobs.IsEmpty())
+			return;
+
+		m_bContinueScheduled = false;
+		GetGame().GetCallqueue().Remove(ContinueJobs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! このフレームで引ける線の分だけ、検索を、始めた順に進める。途中の検索がある、どの分隊から呼ばれても、同じ
+	protected static void ContinueQueue()
+	{
+		while (!s_aQueue.IsEmpty() && SKM_HidingSpotSearch.HasLinesLeft())
+		{
+			SKM_HidingSearchJob job = s_aQueue[0];
+			if (job && job.m_Owner && !job.m_Owner.ContinueJob(job))
+				return;
+
+			s_aQueue.RemoveOrdered(0);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 倒れた兵士や、休止した兵士の経路探索では、続けない。使う側が、別の兵士で始め直す
+	protected bool MayContinue(notnull SKM_HidingSearchJob job)
+	{
+		return IsInUse(job.m_Soldier) && FindPathfinding(job.m_Soldier) == job.m_Pathfinding;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return 検索が終わったか、続けられなくなったか
+	protected bool ContinueJob(notnull SKM_HidingSearchJob job)
+	{
+		if (!MayContinue(job))
+		{
+			m_aJobs.RemoveItem(job);
+			return true;
+		}
+
+		job.m_iFrames++;
+		SKM_HidingSearchResult result = job.m_Result;
+		if (!job.m_Search.Continue(job.m_iMaxSpots, result.m_aSpots))
+			return false;
+
+		m_aJobs.RemoveItem(job);
+		job.m_bDone = true;
+		result.m_fEndMs = GetGame().GetWorld().GetWorldTime();
+		result.m_bIncomplete = job.m_Search.IsIncomplete();
 		// 歩ける場所のデータの読み込みを待っている間は、早めに探し直す
 		result.m_fKeepMs = KEEP_RESULT_MS;
-		if (search.IsIncomplete())
+		if (result.m_bIncomplete)
 			result.m_fKeepMs = MIN_INTERVAL_MS;
 
 		m_aResults.Insert(result);
-		m_iSearches++;
 		SchedulePrune();
-		SKM_Log.Line(string.Format("HIDING,SEARCH,%1,found=%2,cut=%3,squad=%4", typename.EnumToString(SKM_EHidePurpose, basis.m_ePurpose), result.m_aSpots.Count(), search.IsCut(), m_Utility.m_Owner));
-		return result;
+		SKM_Log.Line(string.Format("HIDING,SEARCH,%1,found=%2,cut=%3,frames=%4,lines=%5,ms=%6,squad=%7", typename.EnumToString(SKM_EHidePurpose, result.m_Basis.m_ePurpose), result.m_aSpots.Count(), job.m_Search.IsCut(), job.m_iFrames, job.m_Search.GetLineCount(), result.m_fEndMs - result.m_fMs, m_Utility.m_Owner));
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -377,7 +527,7 @@ class SKM_SquadHidingSpots
 		float nowMs = GetGame().GetWorld().GetWorldTime();
 		for (int i = m_aResults.Count() - 1; i >= 0; i--)
 		{
-			if (nowMs - m_aResults[i].m_fMs >= m_aResults[i].m_fKeepMs)
+			if (nowMs - m_aResults[i].m_fEndMs >= m_aResults[i].m_fKeepMs)
 				m_aResults.Remove(i);
 		}
 

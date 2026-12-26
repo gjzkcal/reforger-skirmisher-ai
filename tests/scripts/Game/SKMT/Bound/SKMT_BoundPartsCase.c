@@ -25,6 +25,7 @@ class SKMT_BoundPartsCase : SKMT_HideSiteCase
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
 	{
+		SearchAtOnce();
 		if (!CheckRoute() || !CheckNeeded() || !CheckDanger())
 			return;
 
@@ -281,7 +282,7 @@ class SKMT_BoundPartsCase : SKMT_HideSiteCase
 	protected int CountBeyond()
 	{
 		array<ref SKM_HidingSpot> spots = {};
-		NewSearch(m_vForest).Run(200, spots);
+		NewSearch(m_vForest).SKMT_Run(200, spots);
 		int beyond;
 		foreach (SKM_HidingSpot spot : spots)
 		{

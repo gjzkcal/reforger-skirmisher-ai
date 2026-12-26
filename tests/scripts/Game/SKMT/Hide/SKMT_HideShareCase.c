@@ -31,6 +31,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
 	{
+		SearchAtOnce();
 		if (!FindSite("FOREST", m_vSite))
 		{
 			Fail("no site");
@@ -170,19 +171,11 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	protected void TakeForEveryone()
 	{
 		array<AIAgent> agents = {};
-		array<AIAgent> others = {};
 		m_Group.GetAgents(agents);
-		m_ThirdGroup.GetAgents(others);
 		// 最後の1人は、次のフレームに回す。検索の結果を、フレームをまたいで使い回すかを見るため
 		agents.Resize(3);
 		if (!TakeAll(m_Group, agents))
 			return;
-
-		if (TakeFor(m_ThirdGroup, others[0]))
-		{
-			Fail("two squads searched in one frame");
-			return;
-		}
 
 		m_Queue.CallLater(TakeForOthers, 100);
 	}
@@ -290,7 +283,7 @@ class SKMT_HideShareCase : SKMT_HideSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 分隊が離れても、前の検索から2秒は空ける。同じフレームでは、1フレームに1回の決まりだけでも断られるので、後のフレームで見る
+	//! 分隊が離れても、前の検索から2秒は空ける
 	protected void CheckTooSoon()
 	{
 		if (TakeFrom(m_Threat, m_vSite + Vector(MOVED_M, 0, 0)) || GetSpots().GetSearchCount() != 2)
