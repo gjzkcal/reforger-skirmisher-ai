@@ -14,10 +14,4 @@ modded class SCR_MissionHeader
 
 	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads take cover before opening fire, and hide when hit by an unseen shooter.", category: "Skirmisher AI")]
 	bool m_bSKM_Engagement;
-
-	//------------------------------------------------------------------------------------------------
-	bool SKM_IsAnyDisabled()
-	{
-		return !m_bSKM_Vehicle || !m_bSKM_Voice || !m_bSKM_Movement || !m_bSKM_Engagement;
-	}
 }

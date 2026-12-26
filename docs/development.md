@@ -239,12 +239,12 @@ SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/test.sh parallel
 
 ```
 SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/test.sh server VEHICLE_SMOKE
-SKMT_HEADER='{6B2E8D41A7C35FA1}Configs/SKMT/Header_VehicleOff.conf' SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/test.sh server VEHICLE_SMOKE
-SKMT_HEADER='{6B2E8D41A7C35FA0}Configs/SKMT/Header_VoiceOff.conf' SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/test.sh server VOICE_CHECK+VOICE_COUNT+EXPOSE_FIRING
+SKMT_HEADER='{6B2E8D41A7C35FA1}Configs/SKMT/Header_VehicleOff.conf' SKM_SERVER_DIR='<専用サーバーのフォルダ>' SKMT_EXPECT='SKMT,SETTINGS,vehicle=0,voice=1,movement=1,engagement=1' bash tools/test.sh server SETTINGS+VEHICLE_SMOKE
+SKMT_HEADER='{6B2E8D41A7C35FA0}Configs/SKMT/Header_VoiceOff.conf' SKM_SERVER_DIR='<専用サーバーのフォルダ>' SKMT_EXPECT='SKMT,SETTINGS,vehicle=1,voice=0,movement=1,engagement=1' bash tools/test.sh server SETTINGS+VOICE_CHECK+VOICE_COUNT+EXPOSE_FIRING
 SKMT_HEADER='{6B2E8D41A7C35FA2}Configs/SKMT/Header_MovementOff.conf' SKM_SERVER_DIR='<専用サーバーのフォルダ>' SKMT_EXPECT='SKMT,SETTINGS,vehicle=1,voice=1,movement=0,engagement=1' bash tools/test.sh server SETTINGS+ROAD 20
 ```
 
-`ROAD` のケースは、期待する動きを、読み込んだ設定から決める。ヘッダーの名前を誤ると、有効のままの動きを見て合格するので、`SETTINGS` をつないで、`SKMT_EXPECT` で設定の値を確かめる。
+車両、声、`ROAD` のケースは、期待する動きを、読み込んだ設定から決める。ヘッダーの名前を誤ると、有効のままの動きを見て合格するので、`SETTINGS` をつないで、`SKMT_EXPECT` で設定の値を確かめる。
 
 ### テストの作り
 
@@ -290,7 +290,7 @@ SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/bench.sh FIGHT 3
 - 使用率 (`main`) を見るのは、FPS の上限 (60) に届いている間は、平均の FPS に差が出ないため
 - 33 ms を超えたフレームは、`SKMB,SLOW` の行で、時刻と長さがログに残る。`on` だけに出たか、同じ時刻に、ほかのサーバーでも出たかを見る。ほかのサーバーでも出ていれば、PC の側の揺れとみなす
 - 1巡だけでは、起動ごとのばらつき (数ポイント) と見分けられない。`MARCH` のほかは、3巡以上で比べる
-- 自動テスト (`parallel`) とは、同時に流せない。CPU を取り合い、値が比べられなくなるため
+- 自動テスト (`parallel`) や `tools/config-check.sh` とは、同時に流せない。CPU を取り合い、値が比べられなくなるため
 
 ### 測った値
 
@@ -351,10 +351,10 @@ AI の動きに反映されているのは、`m_bSKM_Vehicle` と `m_bSKM_Moveme
 SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/config-check.sh
 ```
 
-- 7通りで、読んだ値が、書いたとおりになるかを見る。何も書かない、4つの項目を1つずつ無効にする (そのうち1つは `false` で書き、1つは Conflict のシナリオで見る)、シナリオの側で無効にしている、それを設定ファイルで `1` に戻す (2026-12-26、1.9.0.42 で、すべて、書いたとおりになった)
-- どの場合も、同じシナリオと、別のシナリオの、設定ファイルの上書きが載っていないヘッダーを、続けて渡して、初めの値が保たれることを見る。サーバーの再起動や、シナリオの切り替えの後に起こりうるため。スクリプトで起こしていて、本物の再起動と切り替えは、確かめていない
-- 初めのシナリオで何も無効にしていなければ、後から来た別のシナリオが無効にした項目を取り込むことも見る。一度取り込んだ設定は、サーバーを終わらせるまで変わらない
-- このため、設定ファイルに `1` と書いても、後から来た別のシナリオが無効にしていれば、そちらを取り込む。`1` と書いたことは、書かなかった場合と見分けられない
+- 7通りで、読んだ値が、書いたとおりになるかを見る。何も書かない、4つの項目を1つずつ無効にする (そのうち1つは `false` で書き、1つは Conflict のシナリオで見る)、シナリオの側で無効にしている、それを設定ファイルで `1` に戻す (2026-12-27、1.9.0.42 で、すべて、書いたとおりになった)
+- どの場合も、設定ファイルの上書きが載っていないヘッダーを、続けて渡す (同じシナリオ、すべて有効のシナリオ、同じシナリオ、すべて無効のシナリオ)。設定ファイルで変えた項目は、その値が保たれ、ほかの項目は、シナリオごとの値に従うことを見る。サーバーの再起動や、シナリオの切り替えの後に起こりうるため。このスクリプトでは、ヘッダーを渡すことだけを起こしている。本物の再起動と切り替えは、設定ファイルを使わない起動で試し、シナリオごとの値になった (2026-12-27、1.9.0.42)。設定ファイルを使った起動での、本物の再起動と切り替えは、確かめていない
+- 設定ファイルで変えた項目かどうかは、渡されたヘッダーを、シナリオのファイルから読み直したものと比べて決める。シナリオと同じ値を書いた項目 (初めから有効の機能に `1` と書いた場合など) は、書かなかったものと見分けられず、後のシナリオの値に従う
+- 自動テストの `parallel` や、負荷の測定 (`tools/bench.sh`) とは、同時に流せない
 - 起動パラメータ `-MissionHeader` で渡すヘッダーは、このスクリプトでは見ない。`tools/test.sh` に `SKMT_HEADER` と `SKMT_EXPECT` を渡して見る
 - 設定ファイルでの起動は、Workshop に上がっている Mod のほかは、手元の Mod を外してしまう。外されないのは、公式の追加データ (`addons/rally`) だけなので、スクリプトは、この Mod のコピーを、その代わりに読み込ませる。外のサービスにはつながない
 - サーバーは、ワールドを読み込んだ所で終わる。見ているのは、読んだ設定の値までで、Workshop から入れた Mod での動きは、まだ確かめていない

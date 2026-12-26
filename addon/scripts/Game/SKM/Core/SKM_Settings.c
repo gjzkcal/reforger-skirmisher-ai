@@ -7,8 +7,9 @@ class SKM_Settings
 	bool m_bEngagement = true;
 
 	protected static ref SKM_Settings s_Instance;
-	protected static bool s_bHeaderApplied;
-	protected static ref array<ResourceName> s_aAllEnabledHeaders = {};
+	// サーバーの設定ファイルで上書きされたヘッダーの値と、そのシナリオの、上書きのない値
+	protected static ref SKM_Settings s_Overridden;
+	protected static ref SKM_Settings s_BeforeOverride;
 
 	//------------------------------------------------------------------------------------------------
 	//! 今の設定を返す。ミッションヘッダーで無効にしていなければ、すべて有効
@@ -29,38 +30,65 @@ class SKM_Settings
 
 	//------------------------------------------------------------------------------------------------
 	//! ミッションヘッダーの設定を取り込む。取り込めたら true
-	// 取り込むのは最初の1回だけ。サーバーの設定ファイルの上書きは、最初のミッションヘッダーにしか載らない
-	// (ACE Core が同じ扱いをしている。https://feedback.bistudio.com/T172515)
+	// サーバーの設定ファイルの上書きは、最初のミッションヘッダーにしか載らない (https://feedback.bistudio.com/T172515)。
+	// 上書きされた項目は覚えておき、後のヘッダーでも、その値を使う。ほかの項目は、シナリオごとの値に従う
 	static bool TryApplyHeader(MissionHeader header)
 	{
-		if (s_bHeaderApplied)
-			return true;
-
 		SCR_MissionHeader scripted = SCR_MissionHeader.Cast(header);
 		if (!scripted)
 			return false;
 
-		// 何も無効にしていないヘッダーは、設定を書いていないものと見分けられない。取り込んだことにすると、別のシナリオの設定を読まなくなる
-		if (!scripted.SKM_IsAnyDisabled())
-		{
-			if (!s_aAllEnabledHeaders.Contains(scripted.GetHeaderResourceName()))
-				s_aAllEnabledHeaders.Insert(scripted.GetHeaderResourceName());
+		SKM_Settings settings = FromHeader(scripted);
 
-			return false;
+		// 上書きされたかは、渡されたヘッダーだけでは分からないので、シナリオのファイルから読み直したものと比べる
+		SCR_MissionHeader original = SCR_MissionHeader.Cast(MissionHeader.ReadMissionHeader(scripted.GetHeaderResourceName()));
+		if (original)
+		{
+			SKM_Settings before = FromHeader(original);
+			if (settings.ToLogString() != before.ToLogString())
+			{
+				s_Overridden = settings;
+				s_BeforeOverride = before;
+			}
 		}
 
-		// シナリオが無効にした機能を、管理者が設定ファイルで有効に戻していると、同じシナリオの2回目のヘッダーでは、無効に見える
-		if (s_aAllEnabledHeaders.Contains(scripted.GetHeaderResourceName()))
-			return false;
+		if (s_Overridden)
+			settings = settings.WithOverrides();
 
-		s_Instance = new SKM_Settings();
-		s_Instance.m_bVehicle = scripted.m_bSKM_Vehicle;
-		s_Instance.m_bVoice = scripted.m_bSKM_Voice;
-		s_Instance.m_bMovement = scripted.m_bSKM_Movement;
-		s_Instance.m_bEngagement = scripted.m_bSKM_Engagement;
-		s_bHeaderApplied = true;
+		s_Instance = settings;
 		SKM_Log.Line("SETTINGS,source=header," + s_Instance.ToLogString());
 		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static SKM_Settings FromHeader(SCR_MissionHeader header)
+	{
+		SKM_Settings settings = new SKM_Settings();
+		settings.m_bVehicle = header.m_bSKM_Vehicle;
+		settings.m_bVoice = header.m_bSKM_Voice;
+		settings.m_bMovement = header.m_bSKM_Movement;
+		settings.m_bEngagement = header.m_bSKM_Engagement;
+		return settings;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SKM_Settings WithOverrides()
+	{
+		SKM_Settings settings = new SKM_Settings();
+		settings.m_bVehicle = OverriddenOr(m_bVehicle, s_Overridden.m_bVehicle, s_BeforeOverride.m_bVehicle);
+		settings.m_bVoice = OverriddenOr(m_bVoice, s_Overridden.m_bVoice, s_BeforeOverride.m_bVoice);
+		settings.m_bMovement = OverriddenOr(m_bMovement, s_Overridden.m_bMovement, s_BeforeOverride.m_bMovement);
+		settings.m_bEngagement = OverriddenOr(m_bEngagement, s_Overridden.m_bEngagement, s_BeforeOverride.m_bEngagement);
+		return settings;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static bool OverriddenOr(bool value, bool overridden, bool beforeOverride)
+	{
+		if (overridden != beforeOverride)
+			return overridden;
+
+		return value;
 	}
 
 	//------------------------------------------------------------------------------------------------

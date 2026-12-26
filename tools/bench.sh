@@ -98,7 +98,10 @@ run_one() {
     return 1
   fi
   # ヘッダーを読めないと、有効のままの値を、無効の値として記録してしまう
-  if [ "$variant" = off ] && ! grep -q "SKM,SETTINGS,source=header,vehicle=0,voice=0,movement=0,engagement=0" "$log"; then
+  # 項目を並べて比べると、後から足した項目が有効のままでも、気づけない
+  local settings
+  settings=$(grep "SKM,SETTINGS,source=header," "$log" | tail -1)
+  if [ "$variant" = off ] && { [ -z "$settings" ] || [[ "$settings" == *=1* ]]; }; then
     echo "off: 機能を無効にする設定が、読まれていない。元のログ: $log"
     return 1
   fi
@@ -117,7 +120,7 @@ run_one() {
 mkdir -p "$REPO/tests/profile" "$REPO/tests/data"
 LOCK="$REPO/tests/profile/parallel.lock"
 if ! mkdir "$LOCK" 2> /dev/null; then
-  echo "ほかの測定か parallel が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
+  echo "ほかの測定か、parallel か、config-check が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
   exit 1
 fi
 echo $$ > "$LOCK/pid"

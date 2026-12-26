@@ -8,6 +8,8 @@
 #       起動パラメータ -MissionHeader で渡すヘッダーは、見ていない (tools/test.sh の SKMT_HEADER と SKMT_EXPECT で見る)
 set -u
 [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
+# 起動の前に作業フォルダを移すので、相対パスのままでは見つからなくなる
+SKM_SERVER_DIR="$(cd "$SKM_SERVER_DIR" && pwd)" || exit 1
 EXE="$SKM_SERVER_DIR/ArmaReforgerServerDiag.exe"
 [ -f "$EXE" ] || { echo "実行ファイルが見つからない: $EXE"; exit 1; }
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,13 +20,17 @@ ARLAND="{2BBBE828037C6F4B}Missions/22_GM_Arland.conf"
 CONFLICT="{C41618FD18E9D714}Missions/23_Campaign_Arland.conf"
 ALL_ON="{ECC61978EDCC2B5A}Missions/23_Campaign.conf"
 VOICE_OFF="{6B2E8D41A7C35FE0}Missions/SKMC_VoiceOff.conf"
-MOVEMENT_OFF="{6B2E8D41A7C35FE1}Missions/SKMC_MovementOff.conf"
+ALL_OFF="{6B2E8D41A7C35FE1}Missions/SKMC_AllOff.conf"
 
-if ! mkdir -p "$WORK" || ! mkdir "$WORK/lock" 2> /dev/null; then
-  echo "ほかの config-check が動いている。強制終了で残ったものなら、ArmaReforgerServerDiag が動いていないことを確かめてから、$WORK/lock を消す"
+# 負荷の測定 (bench.sh) と同時に流すと、CPU を取り合い、測った値がゆがむので、ロックを共有する
+mkdir -p "$WORK" || exit 1
+LOCK="$REPO/tests/profile/parallel.lock"
+if ! mkdir "$LOCK" 2> /dev/null; then
+  echo "ほかの config-check か、parallel か、負荷の測定 (bench.sh) が動いている (PID $(cat "$LOCK/pid" 2> /dev/null))。強制終了などで残ったものなら、ArmaReforgerServerDiag が動いていないことを確かめてから、$LOCK を消す"
   exit 1
 fi
-trap 'kill $(jobs -pr) 2> /dev/null; wait; rmdir "$WORK/lock"' EXIT
+echo $$ > "$LOCK/pid"
+trap 'kill $(jobs -pr) 2> /dev/null; wait; rm -rf "$LOCK"' EXIT
 # 後始末の間に、もう一度止められると、ロックが残るので、2回目からは受けない
 trap 'trap "" INT TERM HUP; exit 130' INT TERM HUP
 
@@ -46,44 +52,52 @@ EOF
 cat > "$WORK/addons/rally/scripts/Game/SKM/SKMC_ConfigProbe.c" << EOF
 modded class ArmaReforgerScripted
 {
+	protected bool m_bSKMC_Started;
+
 	override protected void OnMissionSet(MissionHeader mission)
 	{
 		super.OnMissionSet(mission);
 		SCR_MissionHeader header = SCR_MissionHeader.Cast(mission);
-		if (!header)
+		if (!header || m_bSKMC_Started)
 			return;
 
+		m_bSKMC_Started = true;
+
 		// 再起動や、シナリオの切り替えの後など、設定ファイルの上書きが載っていないヘッダーが、後から渡される場合を起こす
-		string later = SKMC_ApplyLater(header.GetHeaderResourceName());
-		later += SKMC_ApplyLater("$ALL_ON");
-		later += SKMC_ApplyLater(header.GetHeaderResourceName());
-		string kept = SKM_Settings.Get().ToLogString();
-		later += SKMC_ApplyLater("$MOVEMENT_OFF");
-		Print(string.Format("SKMC,players=%1,later=%2,", header.m_iPlayerCount, later) + kept + ",other," + SKM_Settings.Get().ToLogString());
+		string values = SKMC_Values();
+		values += SKMC_ApplyLater(header.GetHeaderResourceName());
+		values += SKMC_ApplyLater("$ALL_ON");
+		values += SKMC_ApplyLater(header.GetHeaderResourceName());
+		values += SKMC_ApplyLater("$ALL_OFF");
+		Print(string.Format("SKMC,players=%1", header.m_iPlayerCount) + values);
 	}
 
-	// 読めなかったヘッダーは、取り込まれないだけで、値は合ってしまう。読めたことと、中身を、結果に出す
 	protected string SKMC_ApplyLater(ResourceName path)
 	{
+		// 読めなかったヘッダーは、取り込まれないだけで、値は合ってしまうことがある
 		SCR_MissionHeader header = SCR_MissionHeader.Cast(MissionHeader.ReadMissionHeader(path));
 		if (!header)
-			return "-";
+			return ",unread";
 
-		SKM_Settings.TryApplyHeader(header);
-		if (header.SKM_IsAnyDisabled())
-			return "1";
+		// SKM_Settings に直接渡すと、Mod が OnMissionSet で取り込まなくなっても、気づけない
+		OnMissionSet(header);
+		return SKMC_Values();
+	}
 
-		return "0";
+	protected string SKMC_Values()
+	{
+		SKM_Settings settings = SKM_Settings.Get();
+		return string.Format(",%1%2%3%4", settings.m_bVehicle, settings.m_bVoice, settings.m_bMovement, settings.m_bEngagement);
 	}
 }
 EOF
-# 機能を無効にしているシナリオを作る
+# シナリオが無効にした項目が読まれることと、それを設定ファイルで有効に戻せることを見る。本体には、そういうシナリオがない
 scenario() {
-  local name=$1 setting=$2 file="$WORK/addons/rally/${1#*\}}"
+  local name=$1 settings=$2 file="$WORK/addons/rally/${1#*\}}"
   mkdir -p "$(dirname "$file")"
   cat > "$file" << EOF
 SCR_MissionHeader : "$ARLAND" {
- $setting 0
+$settings
 }
 EOF
   cat > "$file.meta" << EOF
@@ -98,27 +112,27 @@ MetaFileClass {
 }
 EOF
 }
-scenario "$VOICE_OFF" m_bSKM_Voice
-scenario "$MOVEMENT_OFF" m_bSKM_Movement
+scenario "$VOICE_OFF" " m_bSKM_Voice 0"
+scenario "$ALL_OFF" " m_bSKM_Vehicle 0
+ m_bSKM_Voice 0
+ m_bSKM_Movement 0
+ m_bSKM_Engagement 0"
 
-# 名前、シナリオ、missionHeader の中身、期待する値。1つだけ無効にする場合を、項目ごとに見る (SKM_IsAnyDisabled に足し忘れると、読まれない)。
-# m_iPlayerCount は本体の項目で、設定ファイルが読まれたことの目印にする
+# 名前、シナリオ、missionHeader の中身、期待する値。1つだけ書く場合を、項目ごとに見る (SKM_Settings のどこかに足し忘れると、合わなくなる)。
+# 値は、車両、声、移動、交戦の順。設定ファイルのヘッダーの後と、続けて渡す4つ (同じシナリオ、すべて有効のシナリオ、同じシナリオ、
+# すべて無効のシナリオ) の後の、合わせて5つ。m_iPlayerCount は本体の項目で、設定ファイルが読まれたことの目印にする
 CASES=(
-  "nothing|$ARLAND|\"m_iPlayerCount\": 91|vehicle=1,voice=1,movement=1,engagement=1"
-  "vehicle-false|$ARLAND|\"m_iPlayerCount\": 92, \"m_bSKM_Vehicle\": false|vehicle=0,voice=1,movement=1,engagement=1"
-  "voice-0|$ARLAND|\"m_iPlayerCount\": 93, \"m_bSKM_Voice\": 0|vehicle=1,voice=0,movement=1,engagement=1"
-  "movement-0|$ARLAND|\"m_iPlayerCount\": 94, \"m_bSKM_Movement\": 0|vehicle=1,voice=1,movement=0,engagement=1"
-  "engagement-0-conflict|$CONFLICT|\"m_iPlayerCount\": 95, \"m_bSKM_Engagement\": 0|vehicle=1,voice=1,movement=1,engagement=0"
-  "scenario-off|$VOICE_OFF|\"m_iPlayerCount\": 96|vehicle=1,voice=0,movement=1,engagement=1"
-  "scenario-off-back-on|$VOICE_OFF|\"m_iPlayerCount\": 97, \"m_bSKM_Voice\": 1|vehicle=1,voice=1,movement=1,engagement=1"
+  "nothing|$ARLAND|\"m_iPlayerCount\": 91|1111,1111,1111,1111,0000"
+  "vehicle-false|$ARLAND|\"m_iPlayerCount\": 92, \"m_bSKM_Vehicle\": false|0111,0111,0111,0111,0000"
+  "voice-0|$ARLAND|\"m_iPlayerCount\": 93, \"m_bSKM_Voice\": 0|1011,1011,1011,1011,0000"
+  "movement-0|$ARLAND|\"m_iPlayerCount\": 94, \"m_bSKM_Movement\": 0|1101,1101,1101,1101,0000"
+  "engagement-0-conflict|$CONFLICT|\"m_iPlayerCount\": 95, \"m_bSKM_Engagement\": 0|1110,1110,1110,1110,0000"
+  "scenario-off|$VOICE_OFF|\"m_iPlayerCount\": 96|1011,1011,1111,1011,0000"
+  "scenario-off-back-on|$VOICE_OFF|\"m_iPlayerCount\": 97, \"m_bSKM_Voice\": 1|1111,1111,1111,1111,0100"
 )
 
 run_case() {
-  local slot=$1 name=$2 scenario=$3 header=$4 expected=$5 dir="$WORK/$2" port=$((2230 + $1)) players pid="" stopped="" id log line i other=$5 later=0001 want
-  # 何も無効にしていなければ、後から来た別のシナリオの設定を取り込む
-  [[ "$expected" == *=0* ]] || other="vehicle=1,voice=1,movement=0,engagement=1"
-  # 後から渡すヘッダー4つ (同じシナリオ、別のシナリオ、同じシナリオ、移動を無効にしたシナリオ) が、何かを無効にしているか
-  [ "$scenario" = "$VOICE_OFF" ] && later=1011
+  local slot=$1 name=$2 scenario=$3 header=$4 expected=$5 dir="$WORK/$2" port=$((2230 + $1)) players pid="" stopped="" id log line i want
   # 前のログが残ると、前の結果を読んでしまう
   if ! rm -rf "$dir" || ! mkdir -p "$dir/run"; then
     echo "FAIL $name: 作業フォルダを用意できない: $dir"
@@ -154,7 +168,7 @@ EOF
   [ -n "$stopped" ] && { stop; exit 130; }
   for ((i = 0; i < LIMIT_S; i++)); do
     sleep 1
-    grep -qs "SKMC,\|Can't compile\|ENGINE *(E)" "$dir"/logs/*/console.log && break
+    grep -qs "SKMC,\|Can't compile" "$dir"/logs/*/console.log && break
     kill -0 "$pid" 2> /dev/null || break
   done
   stop
@@ -162,7 +176,7 @@ EOF
   log=$(ls "$dir"/logs/*/console.log 2> /dev/null | head -1)
   line=$(grep -hs "SKMC," "$log" | head -1 | sed 's/^.*SKMC,/SKMC,/' | tr -d '\r')
   players=$(sed -n 's/.*"m_iPlayerCount": \([0-9]*\).*/\1/p' "$dir/config.json")
-  want="SKMC,players=$players,later=$later,$expected,other,$other"
+  want="SKMC,players=$players,$expected"
   if [ "$line" = "$want" ]; then
     echo "OK   $name: $expected"
     return 0

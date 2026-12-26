@@ -30,7 +30,7 @@ Later releases are planned to add role-based behaviour (fire and movement, machi
 
 ### Server configuration
 
-Every feature is on by default. To switch one off, add it to `missionHeader` in the server's `config.json`, inside the `game` and `gameProperties` sections that are already there. Leave out the ones you want to keep. This example switches off `m_bSKM_Voice` only. If a scenario switches a feature off, write `1` to switch it back on. This is only certain for the scenario the server starts with: if the server later changes to another scenario that switches features off, that scenario's settings may be used instead.
+Every feature is on by default. To switch one off, add it to `missionHeader` in the server's `config.json`, inside the `game` and `gameProperties` sections that are already there. Leave out the ones you want to keep. This example switches off `m_bSKM_Voice` only. If a scenario switches a feature off, write `1` to switch it back on. Features you do not list follow each scenario. A value that matches the scenario the server starts with, whether `0` or `1`, is treated as not listed.
 
 ```json
 {
@@ -84,7 +84,7 @@ The server does not report misspelled names. To see the values in use, look for 
 
 ### サーバーの設定
 
-機能は、初めはすべて有効です。切りたい機能だけを、サーバーの `config.json` に今ある `game` の `gameProperties` の中の、`missionHeader` に書きます。書かなかった機能は、有効のままです。次の例は、`m_bSKM_Voice` だけを切ります。シナリオが機能を切っている場合は、`1` と書くと、有効に戻せます。ただし、確実なのは、サーバーが最初に開くシナリオだけです。後で、機能を切っている別のシナリオに切り替えると、そのシナリオの設定が使われることがあります。
+機能は、初めはすべて有効です。切りたい機能だけを、サーバーの `config.json` に今ある `game` の `gameProperties` の中の、`missionHeader` に書きます。書かなかった機能は、有効のままです。次の例は、`m_bSKM_Voice` だけを切ります。シナリオが機能を切っている場合は、`1` と書くと、有効に戻せます。書かなかった機能は、シナリオごとの設定に従います。書いた値が、サーバーが最初に開くシナリオの値と同じなら、`0` でも `1` でも、書かなかったものとして扱います。
 
 ```json
 {
