@@ -302,7 +302,7 @@ class SKMT_EngageCoverCase : SKMT_EngageCase
 			utility.SKM_GetState().SetDangerPos(m_vSite + AwayFromSniper() * 300);
 
 		// 撃たれた方向が分かっている分隊にする。分からない間は、見込みの方向から隠れ、分かった時点で隠れ直す
-		if (m_sName == "ENGAGE_SNIPED_FLANK")
+		if (m_sName == "ENGAGE_SNIPED_FLANK" || m_sName == "ENGAGE_SNIPED_PEEK_FLANK")
 			utility.SKM_GetState().SetDangerPos(m_vSite + m_vDir * 300);
 
 		if (m_sName == "ENGAGE_SNIPED_SUPPRESS")

@@ -20,6 +20,66 @@ modded class SKM_SquadEngage
 	ref array<vector> m_aSKMT_FirePos = {};
 	//! 待つのを終えたときに、留まらせるために残した行動
 	protected ref array<ref SKM_HoldSpotBehavior> m_aSKMT_Holds = {};
+	//! 検索を待っている間の更新の回数と、そのうち、次の更新を早めなかった回数
+	int m_iSKMT_SearchingUpdates;
+	int m_iSKMT_SlowUpdates;
+	//! 待ち始めてから、撃つ位置を割り当て終えるまでの時間。割り当て終えていなければ、-1
+	float m_fSKMT_AssignedAfterMs = -1;
+
+	//------------------------------------------------------------------------------------------------
+	override bool Update(notnull SCR_AIGroupUtilityComponent utility, SCR_AIActionBase activity, bool starting, float nowMs)
+	{
+		bool restart = super.Update(utility, activity, starting, nowMs);
+		if (!IsActive() || !utility.SKM_GetHidingSpots().IsSearching())
+			return restart;
+
+		m_iSKMT_SearchingUpdates++;
+		// 時刻の丸めの分
+		if (m_fNextUpdateMs > nowMs + SKM_SquadBounds.SEARCHING_INTERVAL_MS + 1)
+			m_iSKMT_SlowUpdates++;
+
+		return restart;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected void AssignFirePosts(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
+	{
+		super.AssignFirePosts(utility, nowMs);
+		if (m_bAssigned && m_fSKMT_AssignedAfterMs < 0)
+			m_fSKMT_AssignedAfterMs = nowMs - m_fModeMs;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 割り当てた場所を持つ兵士
+	void SKMT_GetPlaced(notnull array<SCR_ChimeraAIAgent> soldiers)
+	{
+		foreach (SKM_EngagePost post : m_aPosts)
+		{
+			if (post.m_Spot && post.m_Soldier)
+				soldiers.Insert(post.m_Soldier);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 場所がなく、その場で伏せることにした兵士の数
+	int SKMT_CountLying()
+	{
+		int lying;
+		foreach (SKM_EngagePost post : m_aPosts)
+		{
+			if (post.m_Soldier && !post.m_Spot && post.IsPlaced())
+				lying++;
+		}
+
+		return lying;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 続けて割り当て直すのをやめ、間を空けて探しているか
+	bool SKMT_TakesSlowly()
+	{
+		return m_iTakeTries >= TAKE_TRIES;
+	}
 
 	//------------------------------------------------------------------------------------------------
 	bool SKMT_WasShotAt()

@@ -187,11 +187,8 @@ class SKM_SquadBounds
 		if (!FindRoute(utility, soldiers, destination))
 			return false;
 
-		if (utility.SKM_GetHidingSpots().IsSearching())
-		{
-			m_fNextUpdateMs = nowMs + SEARCHING_INTERVAL_MS;
+		if (HurryWhileSearching(utility, nowMs))
 			return false;
-		}
 
 		bool mayStart = m_ePhase != SKM_EBoundPhase.MOVE;
 		if (m_ePhase == SKM_EBoundPhase.WATCH && !m_bDashing && nowMs - m_fPhaseMs < WATCH_MS)
@@ -203,9 +200,7 @@ class SKM_SquadBounds
 		if (m_ePlan == SKM_EBoundPlan.NONE)
 			Plan(utility, soldiers, squadPos, nowMs);
 
-		if (utility.SKM_GetHidingSpots().IsSearching())
-			m_fNextUpdateMs = nowMs + SEARCHING_INTERVAL_MS;
-
+		HurryWhileSearching(utility, nowMs);
 		if (!mayStart || m_ePlan == SKM_EBoundPlan.NONE)
 			return false;
 
@@ -221,7 +216,21 @@ class SKM_SquadBounds
 		else
 			MoveToSpots(utility, soldiers, threat, squadPos, nowMs);
 
+		// 計画のときの結果が古くなっていると、動き出すときに、探し直す
+		HurryWhileSearching(utility, nowMs);
 		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 検索の途中なら、終わったらすぐ進めるように、次の更新を早める
+	//! \return 検索の途中か
+	protected bool HurryWhileSearching(notnull SCR_AIGroupUtilityComponent utility, float nowMs)
+	{
+		if (!utility.SKM_GetHidingSpots().IsSearching())
+			return false;
+
+		m_fNextUpdateMs = nowMs + SEARCHING_INTERVAL_MS;
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------

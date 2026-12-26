@@ -141,15 +141,24 @@ class SKM_EngagePost : SKM_BoundLeg
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 移るのも、立って見るのもやめて、その場でしゃがむ
+	void CrouchHere(vector watch)
+	{
+		if (IsMoving())
+			m_Move.Fail();
+
+		HoldHere(ECharacterStance.CROUCH, watch);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 撃つ位置へ出て、立って待つ。隠れる位置に着けなかった兵士は、今いる所から撃つ
 	void StepOut(vector watch)
 	{
 		if (IsMoving())
 		{
-			m_Move.Fail();
 			// 場所を持ったままだと、途中の開けた所を、着いた場所とみなして、そこに立たせてしまう
 			LeaveSpot();
-			HoldHere(ECharacterStance.CROUCH, watch);
+			CrouchHere(watch);
 			return;
 		}
 

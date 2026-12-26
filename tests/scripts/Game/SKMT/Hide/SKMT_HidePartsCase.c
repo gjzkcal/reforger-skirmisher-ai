@@ -356,7 +356,7 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 		SKMT_HidingSpotSearch search = NewSearch(SKM_EHidePurpose.HIDE, threat, m_vForest);
 		search.m_iRejected = REJECTED;
 		array<ref SKM_HidingSpot> spots = {};
-		search.Run(12, spots);
+		search.SKMT_Run(12, spots);
 		int found = spots.Count();
 		spots.Clear();
 
@@ -367,7 +367,7 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 		{
 			worst = NewSearch(SKM_EHidePurpose.HIDE, threats, m_vForest);
 			worst.m_bRejectAll = true;
-			worst.Run(12, spots);
+			worst.SKMT_Run(12, spots);
 		}
 
 		int elapsedMs = System.GetTickCount() - startMs;
@@ -377,7 +377,7 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 		{
 			cheap = NewSearch(SKM_EHidePurpose.HIDE, threats, m_vForest);
 			cheap.m_iRejected = 10000;
-			cheap.Run(12, spots);
+			cheap.SKMT_Run(12, spots);
 		}
 
 		int cheapMs = System.GetTickCount() - startMs;
@@ -397,7 +397,7 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 		{
 			SKM_Threat threat = SKMT_Threat.At(Around(m_vForest, angle, 60));
 			array<ref SKM_HidingSpot> spots = {};
-			NewSearch(SKM_EHidePurpose.HIDE, threat, m_vForest).Run(12, spots);
+			NewSearch(SKM_EHidePurpose.HIDE, threat, m_vForest).SKMT_Run(12, spots);
 			foreach (SKM_HidingSpot spot : spots)
 			{
 				if (spot.m_eHideStance != ECharacterStance.STAND)
@@ -508,7 +508,7 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 		{
 			SKM_Threat threat = SKMT_Threat.At(Around(m_vTown, angle, 60));
 			array<ref SKM_HidingSpot> spots = {};
-			NewSearch(SKM_EHidePurpose.HIDE, threat, m_vTown).Run(12, spots);
+			NewSearch(SKM_EHidePurpose.HIDE, threat, m_vTown).SKMT_Run(12, spots);
 			vector pos;
 			if (!FindCover(spots, pos))
 				continue;
@@ -537,7 +537,7 @@ class SKMT_HidePartsCase : SKMT_HideSiteCase
 		for (int angle = 0; angle < 360; angle += 5)
 		{
 			array<ref SKM_HidingSpot> spots = {};
-			NewSearch(SKM_EHidePurpose.HIDE_AND_FIRE, SKMT_Threat.At(Around(m_vTown, angle, 50)), m_vTown).Run(12, spots);
+			NewSearch(SKM_EHidePurpose.HIDE_AND_FIRE, SKMT_Threat.At(Around(m_vTown, angle, 50)), m_vTown).SKMT_Run(12, spots);
 			foreach (SKM_HidingSpot spot : spots)
 			{
 				if (spot.m_vFirePos == spot.m_vPos)

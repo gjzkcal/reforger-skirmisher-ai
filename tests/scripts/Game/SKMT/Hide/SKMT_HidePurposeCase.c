@@ -77,7 +77,7 @@ class SKMT_HidePurposeCase : SKMT_HideSiteCase
 			m_Threat = ThreatAround(m_vSite, angle, ENEMY_M);
 			SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(SKM_EHidePurpose.HIDE_AND_FIRE, m_Threat, m_vSite, GetPathfinding());
 			array<ref SKM_HidingSpot> spots = {};
-			search.Run(12, spots);
+			search.SKMT_Run(12, spots);
 			if (spots.Count() < 8)
 				continue;
 

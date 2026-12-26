@@ -111,7 +111,7 @@ class SKMT_HideSidesCase : SKMT_HideSiteCase
 		vector second = EnemyAt(site, angle + 90);
 		array<ref SKM_HidingSpot> spots = {};
 		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(SKM_EHidePurpose.HIDE, SKMT_Threat.AtAll({first, second}), site, pathfinding);
-		search.Run(12, spots);
+		search.SKMT_Run(12, spots);
 		foreach (SKM_HidingSpot spot : spots)
 		{
 			m_iChecked++;

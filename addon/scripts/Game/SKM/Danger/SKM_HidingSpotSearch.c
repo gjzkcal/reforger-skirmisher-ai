@@ -125,15 +125,8 @@ class SKM_HidingSpotSearch
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 見つけた場所を、center に近い順に、outSpots に入れる。1フレームで終わらせるので、重い
-	void Run(int maxSpots, notnull array<ref SKM_HidingSpot> outSpots)
-	{
-		Gather();
-		CheckCandidates(maxSpots, outSpots, false);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! Run と同じ検索を、このフレームで引ける線の分だけ進める。終わるまで、フレームごとに、同じ引数で呼ぶ
+	//! 見つけた場所を、center に近い順に、outSpots に足す。このフレームで引ける線の分だけ進めるので、終わるまで、フレームごとに、
+	//! 同じ引数で呼ぶ
 	//! \return 検索が終わったか
 	bool Continue(int maxSpots, notnull array<ref SKM_HidingSpot> outSpots)
 	{
@@ -146,7 +139,7 @@ class SKM_HidingSpotSearch
 			s_iFrameLines += GATHER_LINES;
 		}
 
-		return CheckCandidates(maxSpots, outSpots, true);
+		return CheckCandidates(maxSpots, outSpots);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -209,9 +202,8 @@ class SKM_HidingSpotSearch
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! \param split このフレームで引ける線を使い切ったら、途中で返るか
-	//! \return 最後まで調べたか
-	protected bool CheckCandidates(int maxSpots, notnull array<ref SKM_HidingSpot> outSpots, bool split)
+	//! \return 最後まで調べたか。このフレームで引ける線を使い切ったら、途中で返る
+	protected bool CheckCandidates(int maxSpots, notnull array<ref SKM_HidingSpot> outSpots)
 	{
 		while (m_iNext < m_aCandidates.Count() && outSpots.Count() < maxSpots)
 		{
@@ -221,7 +213,7 @@ class SKM_HidingSpotSearch
 				return true;
 			}
 
-			if (split && s_iFrameLines >= s_iLinesPerFrame)
+			if (s_iFrameLines >= s_iLinesPerFrame)
 				return false;
 
 			SKM_HidingCandidate candidate = m_aCandidates[m_iNext];
@@ -495,7 +487,7 @@ class SKM_HidingSpotSearch
 		m_Trace.Start = pos + Vector(0, FLOOR_ABOVE_M, 0);
 		m_Trace.End = pos - Vector(0, FLOOR_BELOW_M, 0);
 		m_Trace.LayerMask = EPhysicsLayerDefs.Static | EPhysicsLayerDefs.Terrain;
-		float share = ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), m_Trace);
+		float share = TraceLine(m_Trace);
 		m_Trace.LayerMask = BLOCKING_LAYERS;
 		if (share >= 1)
 			return false;
@@ -733,7 +725,7 @@ class SKM_HidingSpotSearch
 					trace.End = trace.End + side * (line - 1);
 
 				CountLines(1);
-				if (ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), trace) < 1 && !IsBuilding(trace.TraceEnt))
+				if (TraceLine(trace) < 1 && !IsBuilding(trace.TraceEnt))
 					blockedAt[line] = i;
 			}
 
@@ -799,6 +791,14 @@ class SKM_HidingSpotSearch
 		CountLines(1);
 		m_Trace.Start = from;
 		m_Trace.End = to;
-		return ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), m_Trace) >= 1;
+		return TraceLine(m_Trace) >= 1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 線は、すべてここで引く。CountLines で数え忘れた線があっても、テストが、引いた数を見て気付けるようにするため
+	//! \return 何かに当たるまでの割合 (0〜1)。当たらなければ 1
+	protected float TraceLine(notnull TraceParam trace)
+	{
+		return ChimeraCharacter.TraceMoveWithoutCharacters(GetGame().GetWorld(), trace);
 	}
 }

@@ -122,7 +122,7 @@ class SKMT_HideSiteCase : SKMT_Case
 	{
 		array<ref SKM_HidingSpot> spots = {};
 		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(SKM_EHidePurpose.HIDE, SKMT_Threat.At(center + "0 0 60"), center, AIPathfindingComponent.Cast(body.FindComponent(AIPathfindingComponent)));
-		search.Run(1, spots);
+		search.SKMT_Run(1, spots);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -138,7 +138,7 @@ class SKMT_HideSiteCase : SKMT_Case
 		{
 			spots.Clear();
 			search = new SKMT_HidingSpotSearch(purpose, threat, center, pathfinding);
-			search.Run(12, spots);
+			search.SKMT_Run(12, spots);
 			found = spots.Count();
 		}
 

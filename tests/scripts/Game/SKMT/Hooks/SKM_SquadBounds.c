@@ -14,6 +14,10 @@ modded class SKM_SquadBounds
 	bool m_bSKMT_StartedShort;
 	//! 走って渡った後、次に動き出すまでに待った、いちばん長い時間
 	float m_fSKMT_DashWaitMs;
+	//! 計画した場所の割り当てを、1度断ってから、呼び直させる
+	bool m_bSKMT_TakeAgain;
+	//! 検索を待っている間の更新のうち、次の更新を早めなかった回数
+	int m_iSKMT_SlowUpdates;
 	protected bool m_bSKMT_WaitedForNobody;
 	protected bool m_bSKMT_Exposed;
 
@@ -75,10 +79,42 @@ modded class SKM_SquadBounds
 	//------------------------------------------------------------------------------------------------
 	override protected void MoveToSpots(notnull SCR_AIGroupUtilityComponent utility, notnull array<SCR_ChimeraAIAgent> soldiers, notnull SKM_Threat threat, vector squadPos, float nowMs)
 	{
+		SKMT_Case current = SKMT_Runner.GetCurrentCase();
+		if (m_bSKMT_TakeAgain && m_iTakeTries == 0)
+		{
+			utility.SKM_GetHidingSpots().m_iSKMT_RefuseTakes = soldiers.Count();
+		}
+		else if (m_bSKMT_TakeAgain && m_iTakeTries == 1 && current)
+		{
+			m_bSKMT_TakeAgain = false;
+			current.OnTakingAgain(utility.m_Owner);
+		}
+
 		int before = m_iBounds;
 		super.MoveToSpots(utility, soldiers, threat, squadPos, nowMs);
 		if (m_iBounds > before && utility.SKM_GetHidingSpots().m_iSKMT_RefuseTakes > 0)
 			m_bSKMT_StartedShort = true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override bool Update(notnull SCR_AIGroupUtilityComponent utility, SCR_AIActionBase activity, bool starting, float nowMs)
+	{
+		bool restart = super.Update(utility, activity, starting, nowMs);
+		// 時刻の丸めの分
+		if (utility.SKM_GetHidingSpots().IsSearching() && m_fNextUpdateMs > nowMs + SEARCHING_INTERVAL_MS + 1)
+			m_iSKMT_SlowUpdates++;
+
+		return restart;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 次に寄ると決めた所。割り当てを呼び直していなければ、原点
+	vector SKMT_GetRetakeCenter()
+	{
+		if (m_iTakeTries == 0 || m_ePlan != SKM_EBoundPlan.SPOTS)
+			return vector.Zero;
+
+		return m_vPlannedCenter;
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -28,17 +28,18 @@ MOD_ID="6B2E8D41A7C35F90"
 HEADER_OFF="{6B2E8D41A7C35FD1}Configs/SKMB/Header_AllOff.conf"
 
 # サーバーのスレッドごとの、使った CPU 時間。1行目は「時刻 全体」、2行目からは「スレッド 時間」(ミリ秒)。
-# FPS の上限に届いている間は、フレームの長さに差が出ないので、余裕の減り方は、これで見る
+# FPS の上限に届いている間は、フレームの長さに差が出ないので、余裕の減り方は、これで見る。
+# プロセスが見つからなければ、何も書かない。0 と書くと、usage が、もっともらしい割合を出してしまう
 snapshot() {
-  powershell -NoProfile -Command "\$p = Get-Process -Id $1; \"\$([DateTimeOffset]::Now.ToUnixTimeMilliseconds()) \$([int64]\$p.TotalProcessorTime.TotalMilliseconds)\"; foreach (\$t in \$p.Threads) { try { \"\$(\$t.Id) \$([int64]\$t.TotalProcessorTime.TotalMilliseconds)\" } catch {} }" | tr -d '\r'
+  powershell -NoProfile -Command "try { \$p = Get-Process -Id $1 -ErrorAction Stop } catch { exit 1 }; \"\$([DateTimeOffset]::Now.ToUnixTimeMilliseconds()) \$([int64]\$p.TotalProcessorTime.TotalMilliseconds)\"; foreach (\$t in \$p.Threads) { try { \"\$(\$t.Id) \$([int64]\$t.TotalProcessorTime.TotalMilliseconds)\" } catch {} }" | tr -d '\r'
 }
 
 # 2回の記録の差から、いちばん使ったスレッド (ゲームの処理の本体) と、全体の割合を出す
 usage() {
   awk 'FNR == 1 { if (NR == 1) { t0 = $1; p0 = $2 } else { t = $1 - t0; p = $2 - p0 } next }
     NR == FNR { before[$1] = $2; next }
-    { d = $2 - before[$1]; if (d > top) top = d }
-    END { if (t > 0) printf "main=%.1f%%,all=%.0f%%", top * 100 / t, p * 100 / t; else printf "main=?,all=?" }' "$1" "$2"
+    ($1 in before) { d = $2 - before[$1]; if (d > top) top = d }
+    END { if (t > 0 && top > 0) printf "main=%.1f%%,all=%.0f%%", top * 100 / t, p * 100 / t; else printf "main=?,all=?" }' "$1" "$2"
 }
 
 run_one() {
@@ -87,12 +88,6 @@ run_one() {
     echo "$variant: 実行時のエラーがある。元のログ: $log"
     return 1
   fi
-  # ヘッダーを読めないと、有効のままの値を、無効の値として記録してしまう
-  if [ "$variant" = off ] && [ -n "$log" ] && ! grep -q "SKM,SETTINGS,source=header,vehicle=0,voice=0,movement=0,engagement=0" "$log"; then
-    echo "off: 機能を無効にする設定が、読まれていない。元のログ: $log"
-    return 1
-  fi
-
   # 引数を間違えると、Mod のないまま動いて、差がないように見えてしまう
   local loaded=0 wanted=1
   [ "$variant" = vanilla ] && wanted=0
@@ -100,6 +95,11 @@ run_one() {
   if [ "$code" -ne 0 ] || [ "$loaded" -ne "$wanted" ] || [ "$(grep -c "SKMB,RESULT" "$log")" -ne 2 ]; then
     echo "$variant: 測れなかった (Mod の読み込み: $loaded)。元のログ: $log"
     [ -n "$log" ] && grep -m5 "SKMB,FAIL\|Can't compile\|Unable to start replication\|SCRIPT    (E)" "$log"
+    return 1
+  fi
+  # ヘッダーを読めないと、有効のままの値を、無効の値として記録してしまう
+  if [ "$variant" = off ] && ! grep -q "SKM,SETTINGS,source=header,vehicle=0,voice=0,movement=0,engagement=0" "$log"; then
+    echo "off: 機能を無効にする設定が、読まれていない。元のログ: $log"
     return 1
   fi
 

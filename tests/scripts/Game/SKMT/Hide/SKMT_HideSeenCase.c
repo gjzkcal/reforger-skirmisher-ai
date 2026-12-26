@@ -238,7 +238,7 @@ class SKMT_HideSeenCase : SKMT_HideSiteCase
 	{
 		array<ref SKM_HidingSpot> spots = {};
 		SKM_HidingSpotSearch search = new SKM_HidingSpotSearch(m_ePurpose, threat, m_vSite, AIPathfindingComponent.Cast(m_Hider.FindComponent(AIPathfindingComponent)));
-		search.Run(maxSpots, spots);
+		search.SKMT_Run(maxSpots, spots);
 		foreach (SKM_HidingSpot spot : spots)
 		{
 			if (sideOpen != vector.Zero)

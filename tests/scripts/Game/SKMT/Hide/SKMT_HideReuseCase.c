@@ -79,7 +79,7 @@ class SKMT_HideReuseCase : SKMT_HideSiteCase
 	{
 		array<ref SKM_HidingSpot> spots = {};
 		SKM_HidingSpotSearch before = NewSearch(threat);
-		before.Run(12, spots);
+		before.SKMT_Run(12, spots);
 		if (spots.Count() < MIN_SPOTS)
 			return 0;
 

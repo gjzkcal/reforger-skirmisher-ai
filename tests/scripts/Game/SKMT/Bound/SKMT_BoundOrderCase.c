@@ -1,6 +1,7 @@
 //! 区切った移動の途中で、行き先や、分隊の状態を変える。
 //! BOUND_MOVED: ウェイポイントを、出発点へ動かす。BOUND_STUCK: 進めないことにして、諦めさせ、その後で、ウェイポイントを動かす。
-//! BOUND_SEAT: 1人を銃座に座らせる。BOUND_FLANK: 敵が、道の横のほうにいて、道筋から横にずれた所へ寄る
+//! BOUND_SEAT: 1人を銃座に座らせる。BOUND_FLANK: 敵が、道の横のほうにいて、道筋から横にずれた所へ寄る。
+//! BOUND_SLOW_SEARCH: 動き出すときに、場所を探し直すことになり、検索が順番を長く待っても、その所をやめずに待ち、終わったら、すぐ動き出す
 class SKMT_BoundOrderCase : SKMT_BoundCase
 {
 	protected static const ResourceName TRIPOD = "{73530808E4B455BA}Prefabs/Weapons/Tripods/Tripod_M3_M2HB.et";
@@ -16,12 +17,20 @@ class SKMT_BoundOrderCase : SKMT_BoundCase
 	protected static const int REFUSED_TAKES = 6;
 	// 4人の、上限の5回分。その候補をやめて、次の候補へ進む
 	protected static const int REFUSED_TAKES_MAX = 20;
+	// 呼び直す上限 (0.5秒おきに5回) より、長くする
+	protected static const int SLOW_SEARCH_S = 4;
+	protected static const int SOON_S = 3;
+	protected static const int RETAKE_MAX_S = 60;
 
 	protected IEntity m_Tripod;
 	protected bool m_bRestarted;
 	protected int m_iSeatedSamples;
 	protected int m_iWaypointMovedS = -1;
 	protected int m_iTurned;
+	protected int m_iPausedS = -1;
+	protected int m_iResumedS = -1;
+	protected int m_iBoundsBefore;
+	protected vector m_vRetakeCenter;
 
 	//------------------------------------------------------------------------------------------------
 	override protected bool PickRoute()
@@ -52,11 +61,74 @@ class SKMT_BoundOrderCase : SKMT_BoundCase
 
 		GetUtility(m_Group).SKM_GetBounds().m_bSKMT_NoProgress = m_sName == "BOUND_STUCK";
 		GetUtility(m_Group).SKM_GetBounds().m_bSKMT_SkipFirst = m_sName == "BOUND_FLANK";
+		GetUtility(m_Group).SKM_GetBounds().m_bSKMT_TakeAgain = m_sName == "BOUND_SLOW_SEARCH";
 		if (m_sName == "BOUND_MOVED")
 			GetUtility(m_Group).SKM_GetHidingSpots().m_iSKMT_RefuseTakes = REFUSED_TAKES;
 
 		if (m_sName == "BOUND_STUCK")
 			GetUtility(m_Group).SKM_GetHidingSpots().m_iSKMT_RefuseTakes = REFUSED_TAKES_MAX;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void OnTakingAgain(notnull SCR_AIGroup group)
+	{
+		if (group != m_Group || m_sName != "BOUND_SLOW_SEARCH")
+			return;
+
+		SKM_SquadBounds bounds = GetUtility(m_Group).SKM_GetBounds();
+		m_iPausedS = m_iWatchedS;
+		m_iBoundsBefore = bounds.SKMT_GetBounds();
+		m_vRetakeCenter = bounds.SKMT_GetRetakeCenter();
+		bounds.m_iSKMT_SlowUpdates = 0;
+		GetUtility(m_Group).SKM_GetHidingSpots().SKMT_DropResults();
+		PauseSearch();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool CheckSlowSearch(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		SKM_SquadBounds bounds = utility.SKM_GetBounds();
+		if (m_iPausedS < 0)
+		{
+			if (m_iWatchedS > RETAKE_MAX_S)
+				return EndEvent("never took spots for a bound");
+
+			return true;
+		}
+
+		if (m_iResumedS < 0)
+		{
+			if (m_iWatchedS - m_iPausedS < SLOW_SEARCH_S)
+				return true;
+
+			vector center = bounds.SKMT_GetRetakeCenter();
+			SKMT_Log.Line(string.Format("BOUNDSLOW,t=%1,center=%2>%3,searching=%4,slowUpdates=%5", m_iWatchedS, m_vRetakeCenter, center, utility.SKM_GetHidingSpots().IsSearching(), bounds.m_iSKMT_SlowUpdates));
+			if (!utility.SKM_GetHidingSpots().IsSearching())
+				return EndEvent("the search did not wait for its turn");
+
+			if (m_vRetakeCenter == vector.Zero || center != m_vRetakeCenter)
+				return EndEvent("gave up the place while the search waited for its turn");
+
+			if (bounds.m_iSKMT_SlowUpdates > 0)
+				return EndEvent("did not come back early while searching");
+
+			m_iResumedS = m_iWatchedS;
+			ResumeSearch();
+			return true;
+		}
+
+		if (bounds.SKMT_GetBounds() == m_iBoundsBefore)
+		{
+			if (m_iWatchedS - m_iResumedS > SOON_S)
+				return EndEvent("did not move right after the search ended");
+
+			return true;
+		}
+
+		if (vector.DistanceXZ(bounds.SKMT_GetCenter(), m_vRetakeCenter) > 1)
+			return EndEvent("moved to another place");
+
+		return EndEvent("");
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -126,6 +198,9 @@ class SKMT_BoundOrderCase : SKMT_BoundCase
 	{
 		if (m_sName == "BOUND_STUCK")
 			return CheckStuck(utility);
+
+		if (m_sName == "BOUND_SLOW_SEARCH")
+			return CheckSlowSearch(utility);
 
 		if (m_iEventS < 0 || m_sName == "BOUND_FLANK")
 			return super.CheckEvent(utility, waypointCount);

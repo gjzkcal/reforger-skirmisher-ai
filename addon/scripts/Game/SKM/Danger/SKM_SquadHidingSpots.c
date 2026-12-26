@@ -229,13 +229,19 @@ class SKM_SquadHidingSpots : Managed
 	//------------------------------------------------------------------------------------------------
 	bool IsSearchingFor(SKM_EHidePurpose purpose)
 	{
+		return FindJob(purpose) != null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SKM_HidingSearchJob FindJob(SKM_EHidePurpose purpose)
+	{
 		foreach (SKM_HidingSearchJob job : m_aJobs)
 		{
 			if (job.m_Result.m_Basis.m_ePurpose == purpose)
-				return true;
+				return job;
 		}
 
-		return false;
+		return null;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -356,11 +362,23 @@ class SKM_SquadHidingSpots : Managed
 	//! 使い回せる結果か、新しく検索した結果。今は検索できないときと、検索の途中では null
 	protected SKM_HidingSearchResult GetResult(notnull SCR_ChimeraAIAgent soldier, notnull AIPathfindingComponent pathfinding, notnull SKM_HidingBasis basis)
 	{
-		// 条件が変わっていても、終わるまで待つ。動き続ける敵では、始め直すたびに条件が変わり、いつまでも終わらない
-		if (IsSearchingFor(basis.m_ePurpose))
-			return null;
-
 		float nowMs = GetGame().GetWorld().GetWorldTime();
+		SKM_HidingSearchJob job = FindJob(basis.m_ePurpose);
+		if (job)
+		{
+			// 調べ始めた検索は、条件が変わっても、終わるまで待つ。動き続ける敵では、始め直すたびに条件が変わり、いつまでも終わらない。
+			// まだ順番を待っているだけなら、前の条件で調べても、結果が捨てられるだけなので、今の条件に替える。順番は変えない
+			if (job.m_iFrames == 0 && !job.m_Result.m_Basis.IsSame(basis, MOVED_M))
+			{
+				// 前に頼んだ兵士は、このフレームで消えて、経路探索も失っていることがある
+				job.m_Soldier = soldier;
+				job.m_Pathfinding = pathfinding;
+				SetBasis(job, basis, nowMs);
+			}
+
+			return null;
+		}
+
 		for (int i = m_aResults.Count() - 1; i >= 0; i--)
 		{
 			SKM_HidingSearchResult known = m_aResults[i];
@@ -391,10 +409,7 @@ class SKM_SquadHidingSpots : Managed
 		job.m_Soldier = soldier;
 		job.m_Pathfinding = pathfinding;
 		job.m_iMaxSpots = Math.Min(m_Utility.m_Owner.GetAgentsCount() + SPARE_SPOTS, MAX_SPOTS);
-		job.m_Search = new SKM_HidingSpotSearch(basis.m_ePurpose, basis.m_Threat, basis.m_vCenter, pathfinding);
-		job.m_Result = new SKM_HidingSearchResult();
-		job.m_Result.m_Basis = basis;
-		job.m_Result.m_fMs = nowMs;
+		SetBasis(job, basis, nowMs);
 		m_iSearches++;
 		m_aJobs.Insert(job);
 		if (!s_aQueue)
@@ -413,6 +428,15 @@ class SKM_SquadHidingSpots : Managed
 		}
 
 		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void SetBasis(notnull SKM_HidingSearchJob job, notnull SKM_HidingBasis basis, float nowMs)
+	{
+		job.m_Search = new SKM_HidingSpotSearch(basis.m_ePurpose, basis.m_Threat, basis.m_vCenter, job.m_Pathfinding);
+		job.m_Result = new SKM_HidingSearchResult();
+		job.m_Result.m_Basis = basis;
+		job.m_Result.m_fMs = nowMs;
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -5,6 +5,10 @@
 //! ENGAGE_BOARDED: 待つ間に敵が車両に乗ったら、待つのをやめる。ENGAGE_JOINED: 待つ間に加わった兵士も、歩き回らせず、撃たせない。
 //! ENGAGE_HELD_FIRE: 待つ間に、制圧射撃の行動が続いていても、撃たせない。
 //! ENGAGE_SLOW_SEARCH: 場所の検索が、ほかの分隊の順番を長く待っても、場所がないとはみなさず、見つかったら移って撃つ。
+//! ENGAGE_ENDLESS_SEARCH: 検索が終わらなければ、撃つ位置へ出る時間を残して、待つのをやめる。
+//! ENGAGE_LATE_SPOT: 割り当ての途中で、撃つ位置へ出る時間が来たら、出た後には割り当てない。
+//! ENGAGE_LATE_SPOT_LOST: そのときに、場所を持つ兵士が気絶していたら、場所がないとみなす。
+//! ENGAGE_LOADING: 歩ける場所のデータの読み込みが終わらず、何度探し直しても、見つかっている分は、待つ上限で配る
 class SKMT_EngageStopCase : SKMT_EngageCase
 {
 	protected static const ResourceName VEHICLE = "{259EE7B78C51B624}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469.et";
@@ -14,6 +18,13 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 	protected static const int SEARCH_MAX_MS = 4000;
 	// 場所のデータを待つ上限 (4秒) と、結果を使い回す時間 (5秒) より長くする
 	protected static const int SLOW_SEARCH_MS = 6000;
+	// 撃つ位置へ出始める時刻 (上限の3秒前) より前で、場所を待つ上限 (検索の後の4秒) が、それより後に来るようにする
+	protected static const int LATE_SEARCH_MS = 9000;
+	protected static const int STEP_OUT_MS = 3000;
+	// 気絶させた兵士は、すぐ立ち直ることがあるので、撃つ位置へ出る直前にする
+	protected static const int FAINT_MS = 11250;
+	// 検索が、必ず何フレームにも分かれるようにする
+	protected static const int FEW_LINES = 50;
 	// 分隊の知っている敵は、2秒おきにしか更新されない
 	protected static const int PERCEPTION_MS = 2000;
 	protected static const float SUPPRESS_S = 5;
@@ -28,6 +39,7 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 	protected SCR_ChimeraAIAgent m_Newcomer;
 	protected bool m_bNewcomerHeld;
 	protected ref array<ref SCR_AISuppressBehavior> m_aSuppressing = {};
+	protected SCR_ChimeraAIAgent m_Fainted;
 
 	//------------------------------------------------------------------------------------------------
 	override void Cleanup()
@@ -49,7 +61,8 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 	//------------------------------------------------------------------------------------------------
 	override protected bool FiresAfterWait()
 	{
-		return m_sName != "ENGAGE_ENEMY_GONE" && m_sName != "ENGAGE_BOARDED";
+		array<string> onlyWaits = {"ENGAGE_ENEMY_GONE", "ENGAGE_BOARDED", "ENGAGE_ENDLESS_SEARCH", "ENGAGE_LATE_SPOT", "ENGAGE_LATE_SPOT_LOST", "ENGAGE_LOADING"};
+		return !onlyWaits.Contains(m_sName);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -125,13 +138,70 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 		if (utility && m_sName == "ENGAGE_RETURN_FIRE")
 			utility.SetCombatMode(EAIGroupCombatMode.RETURN_FIRE);
 
-		if (m_sName == "ENGAGE_SLOW_SEARCH")
+		if (m_sName == "ENGAGE_SLOW_SEARCH" || m_sName == "ENGAGE_ENDLESS_SEARCH" || IsLateSpot())
 			PauseSearch();
+
+		if (utility && IsLateSpot())
+			utility.SKM_GetHidingSpots().m_iSKMT_GiveTakes = 1;
+
+		if (utility && m_sName == "ENGAGE_LOADING")
+		{
+			utility.SKM_GetHidingSpots().m_bSKMT_Loading = true;
+			LimitSearch(FEW_LINES);
+		}
 
 		if (m_sName == "ENGAGE_JOINED")
 			m_NewGroup = SpawnHoldingFire(GROUP_USSR, OnGround(m_vSite - m_vDir * SIDE_M));
 
 		super.Meet();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsLateSpot()
+	{
+		return m_sName == "ENGAGE_LATE_SPOT" || m_sName == "ENGAGE_LATE_SPOT_LOST";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return ケースを終えたか
+	protected bool FollowLateSpot(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage)
+	{
+		if (m_iBeginMs < 0)
+			return false;
+
+		if (m_iClock - m_iBeginMs == LATE_SEARCH_MS)
+			ResumeSearch();
+
+		// 出始めた後は、割り当てようとすれば、受け取れるようにする
+		if (m_sName == "ENGAGE_LATE_SPOT")
+		{
+			if (engage.m_bSKMT_SteppedOut)
+				utility.SKM_GetHidingSpots().m_iSKMT_GiveTakes = -1;
+
+			return false;
+		}
+
+		if (engage.IsActive() && m_iClock - m_iBeginMs == FAINT_MS)
+		{
+			array<SCR_ChimeraAIAgent> placed = {};
+			engage.SKMT_GetPlaced(placed);
+			SKMT_Log.Line(string.Format("ENGAGESTOP,%1,placed=%2", m_sName, placed.Count()));
+			if (placed.Count() != 1)
+			{
+				EndCase("the only spot was not given");
+				return true;
+			}
+
+			m_Fainted = placed[0];
+			ChimeraCharacter.Cast(m_Fainted.GetControlledEntity()).GetCharacterController().SetUnconscious(true);
+		}
+
+		if (m_iEndMs != m_iClock || !m_Fainted || m_Fainted.m_InfoComponent.HasUnitState(EUnitState.UNCONSCIOUS))
+			return false;
+
+		SKMT_Log.Line("UNTESTED," + m_sName + ",the soldier woke up before the squad stepped out");
+		Finish();
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -227,6 +297,9 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 		if (m_sName == "ENGAGE_SLOW_SEARCH" && m_iBeginMs >= 0 && m_iClock - m_iBeginMs == SLOW_SEARCH_MS)
 			ResumeSearch();
 
+		if (IsLateSpot() && FollowLateSpot(utility, engage))
+			return true;
+
 		if (m_Newcomer && engage.IsActive() && m_iClock - m_iEventMs == TIMING_SLACK_MS)
 		{
 			SKM_HoldSpotBehavior hold = SKM_HoldSpotBehavior.Cast(m_Newcomer.m_UtilityComponent.FindActionOfType(SKM_HoldSpotBehavior));
@@ -260,6 +333,24 @@ class SKMT_EngageStopCase : SKMT_EngageCase
 		// 場所を割り当てる前に、撃たれるなどで終わった回は、何も確かめていない
 		if (m_sName == "ENGAGE_SLOW_SEARCH" && (waitMs <= SLOW_SEARCH_MS || engage.m_iSKMT_AtPost == 0))
 			return "did not wait for the search, or did not take the posts it found";
+
+		if (m_sName == "ENGAGE_SLOW_SEARCH" && (engage.m_iSKMT_SearchingUpdates == 0 || engage.m_iSKMT_SlowUpdates > 0))
+			return "did not come back early while searching";
+
+		int steppingMs = SKM_AlertTuning.s_iPrepareMaxMs - STEP_OUT_MS;
+		bool endedAtStep = waitMs >= steppingMs - TIMING_SLACK_MS && waitMs <= steppingMs + TIMING_SLACK_MS;
+		if ((m_sName == "ENGAGE_ENDLESS_SEARCH" || m_sName == "ENGAGE_LATE_SPOT_LOST") && (end != SKM_EEngageEnd.NO_SPOT || !endedAtStep))
+			return "did not give up when it was time to step out without any spot";
+
+		if (m_sName == "ENGAGE_LATE_SPOT" && (end != SKM_EEngageEnd.TIME_UP || engage.m_fSKMT_AssignedAfterMs >= 0))
+			return "gave spots after the squad had stepped out";
+
+		if (m_sName == "ENGAGE_LOADING")
+		{
+			SKMT_Log.Line(string.Format("ENGAGESTOP,%1,assignedAfter=%2,searches=%3", m_sName, engage.m_fSKMT_AssignedAfterMs, GetUtility(m_Group).SKM_GetHidingSpots().m_iSKMT_FireSearches));
+			if (engage.m_fSKMT_AssignedAfterMs < SEARCH_MAX_MS - TIMING_SLACK_MS || engage.m_fSKMT_AssignedAfterMs > SEARCH_MAX_MS + TIMING_SLACK_MS)
+				return "did not give the known spots when the time to wait for loading was over";
+		}
 
 		if (m_sName == "ENGAGE_ENEMY_GONE" && (end != SKM_EEngageEnd.NO_ENEMY || waitMs > EVENT_AFTER_MS + PERCEPTION_MS + TIMING_SLACK_MS))
 			return "kept waiting for an enemy who is gone";

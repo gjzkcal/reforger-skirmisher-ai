@@ -37,6 +37,7 @@ class SKMB_Bench
 	protected int m_iPhaseStartTick;
 	protected int m_iNextVictim;
 	protected int m_iSamples;
+	protected int m_iSoldiers;
 	protected int m_iFightingSum;
 	protected int m_iMovingSum;
 	protected ref map<IEntity, vector> m_mLastPos = new map<IEntity, vector>();
@@ -103,20 +104,23 @@ class SKMB_Bench
 			if (west)
 				depth = -depth;
 
-			// NEAR では、2つの分隊を中央で戦わせ、残りを片側に置いて、銃声の聞こえる所を横へ歩かせる。残りの分隊も、敵を見つければ、戦いに加わる
+			// NEAR では、2つの分隊を戦わせ、残りを、その手前から横へ歩かせて、全部の分隊に、銃声の聞こえる所を通らせる。残りの分隊も、敵を見つければ、戦いに加わる
 			if (m_sScenario == "NEAR")
 			{
 				column = (i - 2) % NEAR_COLUMNS;
 				row = (i - 2) / NEAR_COLUMNS;
 				depth = -(FRONT_GAP_M * 0.5 + row * NEAR_ROW_M);
 				if (i < 2)
-				{
-					column = (NEAR_COLUMNS - 1) / 2;
 					depth = 60 - i * 40;
-				}
 			}
 
 			float across = (column - (COLUMNS - 1) * 0.5) * SPACING_M;
+			if (m_sScenario == "NEAR")
+			{
+				across = 0;
+				if (i >= 2)
+					across = -(column + 1) * SPACING_M;
+			}
 
 			vector pos = center + forward * depth + side * across;
 			pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
@@ -175,6 +179,18 @@ class SKMB_Bench
 		m_iWaitedS++;
 		array<AIAgent> soldiers = {};
 		GetSoldiers(soldiers);
+		foreach (AIAgent spawned : soldiers)
+		{
+			// 倒れると、起動ごとに違う速さで人数が減り、比べられない。全員が出そろうまでに十数秒かかり、その間にも、近い分隊どうしは撃ち合う
+			IEntity body = spawned.GetControlledEntity();
+			SCR_DamageManagerComponent damage = null;
+			if (body)
+				damage = SCR_DamageManagerComponent.GetDamageManager(body);
+
+			if (damage)
+				damage.EnableDamageHandling(false);
+		}
+
 		if (soldiers.Count() < SQUADS * SQUAD_SIZE)
 		{
 			if (m_iWaitedS >= SPAWN_LIMIT_S)
@@ -192,14 +208,6 @@ class SKMB_Bench
 			// プレイヤーがいないと、本体は、すべての兵士を休ませる。いちばん細かく動かす。実際のサーバーより重い側になる
 			soldier.PreventMaxLOD();
 			soldier.SetPermanentLOD(0);
-			// 倒れると、起動ごとに違う速さで人数が減り、比べられない
-			IEntity body = soldier.GetControlledEntity();
-			SCR_DamageManagerComponent damage;
-			if (body)
-				damage = SCR_DamageManagerComponent.GetDamageManager(body);
-
-			if (damage)
-				damage.EnableDamageHandling(false);
 		}
 
 		Line(string.Format("READY,waited=%1,soldiers=%2,active=%3", m_iWaitedS, soldiers.Count(), GetGame().GetAIWorld().GetCurrentNumOfActiveAIs()));
@@ -231,6 +239,7 @@ class SKMB_Bench
 		goal[1] = GetGame().GetWorld().GetSurfaceY(goal[0], goal[2]);
 		if (goal[1] < 1)
 		{
+			Line(string.Format("GOAL_REVERSED,squad=%1", i));
 			goal = m_aStarts[i] - heading * MARCH_M;
 			goal[1] = GetGame().GetWorld().GetSurfaceY(goal[0], goal[2]);
 		}
@@ -250,10 +259,14 @@ class SKMB_Bench
 					group.AddWaypoint(wp);
 			}
 
-			// 前半の間に、すべての分隊を1回ずつ
+			// 前半の間に、すべての分隊を1回ずつ。最後の分隊が隠れるまでの処理も、前半に入るように、少し早く終える
 			if (m_sScenario == "SNIPE")
-				GetGame().GetCallqueue().CallLater(SnipeNext, PHASE_S * 1000 / SQUADS, true);
+				GetGame().GetCallqueue().CallLater(SnipeNext, (PHASE_S - 5) * 1000 / SQUADS, true);
 		}
+
+		// 前の測る時間の最後からは5秒より空くので、比べる元の位置を、取り直す。数えた分は、すぐ下で捨てる
+		m_mLastPos.Clear();
+		CountActivity();
 
 		m_iPhase++;
 		m_iMeasuredS = 0;
@@ -307,7 +320,7 @@ class SKMB_Bench
 
 		SKMB_FrameStats stats = m_Phase;
 		m_Phase = null;
-		Line(string.Format("RESULT,scenario=%1,phase=%2,realMs=%3,soldiers=%4,fighting=%5,moving=%6,", m_sScenario, m_iPhase, System.GetTickCount(m_iPhaseStartTick), m_mLastPos.Count(), m_iFightingSum / m_iSamples, m_iMovingSum / m_iSamples) + stats.ToLogString());
+		Line(string.Format("RESULT,scenario=%1,phase=%2,realMs=%3,soldiers=%4,fighting=%5,moving=%6,", m_sScenario, m_iPhase, System.GetTickCount(m_iPhaseStartTick), m_iSoldiers, m_iFightingSum / m_iSamples, m_iMovingSum / m_iSamples) + stats.ToLogString());
 		if (m_iPhase >= PHASES)
 		{
 			Line("END");
@@ -325,6 +338,7 @@ class SKMB_Bench
 		array<AIAgent> soldiers = {};
 		GetSoldiers(soldiers);
 		m_iSamples++;
+		m_iSoldiers = 0;
 		foreach (AIAgent agent : soldiers)
 		{
 			SCR_ChimeraAIAgent soldier = SCR_ChimeraAIAgent.Cast(agent);
@@ -332,6 +346,7 @@ class SKMB_Bench
 			if (!soldier || !body || !soldier.m_UtilityComponent)
 				continue;
 
+			m_iSoldiers++;
 			AIActionBase action = soldier.m_UtilityComponent.GetCurrentAction();
 			if (SCR_AIAttackBehavior.Cast(action) || SCR_AISuppressBehavior.Cast(action))
 				m_iFightingSum++;

@@ -2,6 +2,10 @@
 //! ENGAGE_SNIPED_PLAYER: 率いるプレイヤーが倒されたら、隠れる。ENGAGE_SNIPED_PLAYER_FAR: 離れた所で倒されたら、隠れない。ENGAGE_SNIPED_STUCK: 場所に着けない兵士は、その場で伏せ、そこからも交替で見る。
 //! ENGAGE_SNIPED_LATE_SPOT: 場所が見つからない兵士は伏せて待ち、後で空いたら、移る。ENGAGE_SNIPED_NEXT: 前からの命令の、次のウェイポイントに進んでも、隠れ続ける。
 //! ENGAGE_SNIPED_SLOW_SEARCH: 検索が、ほかの分隊の順番を長く待つ間は、しゃがみ続けずに伏せ、見つかったら、すぐ移る。
+//! ENGAGE_SNIPED_LATE_SEARCH: 間を空けて探している分隊も、検索を待ち始めたら、見つかりしだい移る。
+//! ENGAGE_SNIPED_HIDE_ONLY: 撃つ位置がない所で、隠れるだけの場所の検索を長く待つ間に、撃つ位置を探し直さない。
+//! ENGAGE_SNIPED_BUSY: 撃つ位置が残っていて、配る前の確かめが後回しになっただけなら、隠れるだけの場所に落とさずに待つ。
+//! ENGAGE_SNIPED_PEEK_FLANK: 身を出して見ている間に、別のほうから撃たれたら、次の場所の検索を待たずに、しゃがむ。
 //! ENGAGE_SNIPED_HEAL: 傷を負った兵士は、隠れたまま、自分の手当てをする。ENGAGE_SNIPED_SEATED: だれかが車両に乗ったら、隠れるのをやめる
 class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 {
@@ -14,9 +18,17 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 	// 検索が終わってから、場所を受け取るまで。間を空けて探し直す間隔 (5秒) より、短くする
 	protected static const int SOON_MS = 3000;
 	protected static const float HEAL_PLACE_M = 2;
+	// 検索を待つ間、しゃがんでいる時間 (1秒) の、前と後
+	protected static const int CROUCHING_MS = 250;
+	protected static const int LYING_MS = 2000;
+	protected static const int STOOD_UP_MS = 1500;
+	// 立っている兵士が、しゃがみ終えるまで。検索を待つのをやめて伏せるより、前にする
+	protected static const int DUCK_MS = 1000;
 
 	protected SCR_ChimeraAIAgent m_Patient;
 	protected vector m_vPatientPos;
+	protected ChimeraCharacter m_Peeker;
+	protected bool m_bSearchPaused;
 
 	//------------------------------------------------------------------------------------------------
 	override bool ActsAsPlayerSquad(notnull SCR_AIGroup group)
@@ -28,6 +40,7 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 	override void Cleanup()
 	{
 		SKM_EngagePost.s_bSKMT_NeverArrive = false;
+		SKM_HidingSpotSearch.s_bSKMT_NoFirePos = false;
 		super.Cleanup();
 	}
 
@@ -43,8 +56,12 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 			SKM_EngagePost.s_bSKMT_NeverArrive = true;
 		else if (m_sName == "ENGAGE_SNIPED_SLOW_SEARCH")
 			PauseSearch();
-		else if (m_sName == "ENGAGE_SNIPED_LATE_SPOT")
+		else if (m_sName == "ENGAGE_SNIPED_LATE_SPOT" || m_sName == "ENGAGE_SNIPED_LATE_SEARCH")
+			utility.SKM_GetHidingSpots().m_bSKMT_NoSpots = true;
+		else if (m_sName == "ENGAGE_SNIPED_BUSY")
 			utility.SKM_GetHidingSpots().m_iSKMT_RefuseTakes = int.MAX;
+		else if (m_sName == "ENGAGE_SNIPED_HIDE_ONLY")
+			RefuseFirePosts(utility);
 		else if (m_sName == "ENGAGE_SNIPED_HEAL")
 			SKM_AlertTuning.s_iEngagedHoldMs = SEARCH_HOLD_MS;
 		else if (m_sName == "ENGAGE_SNIPED_NEXT")
@@ -53,6 +70,37 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 			SpawnPlayerSquad(PLAYER_BEHIND_M);
 		else if (m_sName == "ENGAGE_SNIPED_PLAYER_FAR")
 			SpawnPlayerSquad(PLAYER_FAR_M);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void RefuseFirePosts(notnull SCR_AIGroupUtilityComponent utility)
+	{
+		SKM_HidingSpotSearch.s_bSKMT_NoFirePos = true;
+		utility.SKM_GetHidingSpots().m_bSKMT_PauseAtHide = true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 検索を待つ間は、初めはしゃがみ、長引いたら伏せるか
+	override protected void Sample()
+	{
+		super.Sample();
+		SCR_AIGroupUtilityComponent utility = GetUtility(m_Group);
+		if (m_bEnded || !utility || m_sName != "ENGAGE_SNIPED_SLOW_SEARCH" || m_iBeginMs < 0)
+			return;
+
+		int sinceMs = m_iClock - m_iBeginMs;
+		if (sinceMs != CROUCHING_MS && sinceMs != LYING_MS)
+			return;
+
+		int alive, hidden, placed;
+		SKM_SquadEngage engage = utility.SKM_GetEngage();
+		engage.SKMT_CountHidden(utility, alive, hidden, placed);
+		int lying = engage.SKMT_CountLying();
+		SKMT_Log.Line(string.Format("ENGAGECOVER,%1,waited=%2,lying=%3,alive=%4", m_sName, sinceMs, lying, alive));
+		if (sinceMs == CROUCHING_MS && lying > 0)
+			End("lay down before the search had time to end");
+		else if (sinceMs == LYING_MS && lying < alive)
+			End("kept crouching while the search waited for its turn");
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -84,6 +132,14 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 			FollowLateSpot(utility, engage);
 		else if (m_sName == "ENGAGE_SNIPED_SLOW_SEARCH")
 			FollowSlowSearch(utility, engage);
+		else if (m_sName == "ENGAGE_SNIPED_HIDE_ONLY")
+			FollowHideOnly(utility, engage);
+		else if (m_sName == "ENGAGE_SNIPED_BUSY")
+			FollowBusy(utility, engage);
+		else if (m_sName == "ENGAGE_SNIPED_LATE_SEARCH")
+			FollowLateSearch(utility, engage);
+		else if (m_sName == "ENGAGE_SNIPED_PEEK_FLANK")
+			FollowPeekFlank(utility, engage);
 		else if (m_sName == "ENGAGE_SNIPED_NEXT")
 			FollowNext(engage);
 		else if (m_sName == "ENGAGE_SNIPED_HEAL")
@@ -143,16 +199,23 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 			if (m_iPlaced > 0)
 				End("a spot was given although it was refused");
 
-			utility.SKM_GetHidingSpots().m_iSKMT_RefuseTakes = 0;
+			utility.SKM_GetHidingSpots().m_bSKMT_NoSpots = false;
 			return;
 		}
 
+		JudgeTaken(utility, engage, LATE_SPOT_MS, "stopped looking for a spot");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 2つ目の出来事から maxMs のうちに、だれかが場所を受け取れば、合格
+	protected void JudgeTaken(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage, int maxMs, string problem)
+	{
 		int alive, hidden, placed;
 		engage.SKMT_CountHidden(utility, alive, hidden, placed);
 		if (placed > 0)
 			End("");
-		else if (m_iClock - m_iSecondMs > LATE_SPOT_MS)
-			End("stopped looking for a spot");
+		else if (m_iClock - m_iSecondMs > maxMs)
+			End(problem);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -164,17 +227,123 @@ class SKMT_EngageCoverEventCase : SKMT_EngageCoverCase
 			m_iSecondMs = m_iClock;
 			if (m_iPlaced > 0 || !utility.SKM_GetHidingSpots().IsSearching())
 				End("the search did not wait for its turn");
+			else if (engage.m_iSKMT_SearchingUpdates == 0 || engage.m_iSKMT_SlowUpdates > 0)
+				End("did not come back early while searching");
 
 			ResumeSearch();
 			return;
 		}
 
-		int alive, hidden, placed;
-		engage.SKMT_CountHidden(utility, alive, hidden, placed);
-		if (placed > 0)
+		JudgeTaken(utility, engage, SOON_MS, "did not take the spots right after they were found");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ここに来るまでに、撃つ位置の検索の結果を使い回す時間 (5秒) より、長く待っている
+	protected void FollowHideOnly(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage)
+	{
+		SKM_SquadHidingSpots spots = utility.SKM_GetHidingSpots();
+		if (m_iSecondMs < 0)
+		{
+			m_iSecondMs = m_iClock;
+			SKMT_Log.Line(string.Format("ENGAGECOVER,%1,placed=%2,fireSearches=%3,hideSearches=%4", m_sName, m_iPlaced, spots.m_iSKMT_FireSearches, spots.m_iSKMT_HideSearches));
+			if (m_iPlaced > 0 || !spots.IsSearchingFor(SKM_EHidePurpose.HIDE))
+				End("the search for a place only to hide did not wait for its turn");
+			else if (spots.m_iSKMT_FireSearches != 1)
+				End("searched for firing posts again while waiting for a place to hide");
+
+			spots.m_bSKMT_PauseAtHide = false;
+			ResumeSearch();
+			return;
+		}
+
+		JudgeTaken(utility, engage, SOON_MS, "did not take the spots right after they were found");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void FollowBusy(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage)
+	{
+		SKM_SquadHidingSpots spots = utility.SKM_GetHidingSpots();
+		if (m_iSecondMs < 0)
+		{
+			m_iSecondMs = m_iClock;
+			SKMT_Log.Line(string.Format("ENGAGECOVER,%1,placed=%2,fireSearches=%3,hideSearches=%4", m_sName, m_iPlaced, spots.m_iSKMT_FireSearches, spots.m_iSKMT_HideSearches));
+			if (m_iPlaced > 0 || spots.m_iSKMT_FireSearches == 0)
+				End("the squad did not wait for a firing post");
+			else if (spots.m_iSKMT_HideSearches > 0)
+				End("gave up a firing post that was only busy");
+
+			spots.m_iSKMT_RefuseTakes = 0;
+			return;
+		}
+
+		JudgeTaken(utility, engage, SOON_MS, "did not take the spots right after they could be checked");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void FollowLateSearch(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage)
+	{
+		SKM_SquadHidingSpots spots = utility.SKM_GetHidingSpots();
+		if (!m_bSearchPaused)
+		{
+			// 続けて割り当て直している間は、間を空けていないので、確かめたことにならない
+			if (!engage.SKMT_TakesSlowly())
+				return;
+
+			m_bSearchPaused = true;
+			spots.m_bSKMT_NoSpots = false;
+			spots.SKMT_DropResults();
+			PauseSearch();
+			return;
+		}
+
+		if (m_iSecondMs < 0)
+		{
+			if (!spots.IsSearching())
+				return;
+
+			m_iSecondMs = m_iClock;
+			ResumeSearch();
+			return;
+		}
+
+		JudgeTaken(utility, engage, SOON_MS, "did not take the spots right after they were found");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void FollowPeekFlank(notnull SCR_AIGroupUtilityComponent utility, notnull SKM_SquadEngage engage)
+	{
+		if (m_iSecondMs < 0)
+		{
+			SCR_ChimeraAIAgent peeker = engage.SKMT_GetPeeker();
+			if (!peeker || m_iPeekMs < STOOD_UP_MS)
+				return;
+
+			m_Peeker = ChimeraCharacter.Cast(peeker.GetControlledEntity());
+			if (!m_Peeker || m_Peeker.GetCharacterController().GetStance() != ECharacterStance.STAND)
+				return;
+
+			m_iSecondMs = m_iClock;
+			PauseSearch();
+			utility.SKM_GetState().SetDangerPos(m_vSite - FirstDir() * 300);
+			utility.SKM_Stimulate(SKM_EAlertStage.ENGAGED, SKM_EAlertReason.SHOT_AT);
+			if (engage.SKMT_IsPeeking())
+				End("the squad did not turn to the new direction");
+
+			return;
+		}
+
+		if (!m_Peeker)
+		{
+			End("the soldier who looked out is gone");
+			return;
+		}
+
+		ECharacterStance stance = m_Peeker.GetCharacterController().GetStance();
+		SKMT_Log.Line(string.Format("ENGAGECOVER,%1,after=%2,stance=%3,searching=%4", m_sName, m_iClock - m_iSecondMs, stance, utility.SKM_GetHidingSpots().IsSearching()));
+		if (stance != ECharacterStance.STAND)
 			End("");
-		else if (m_iClock - m_iSecondMs > SOON_MS)
-			End("did not take the spots right after they were found");
+		else if (m_iClock - m_iSecondMs >= DUCK_MS)
+			End("kept standing while the search waited for its turn");
 	}
 
 	//------------------------------------------------------------------------------------------------
