@@ -1,0 +1,24 @@
+name: Task (developers) / 作業 (開発者向け)
+description: Research, clean-up, tests or documents. / 調査、整理、テスト、文書など
+type: Task
+body:
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: 完了の条件
+    validations:
+      required: true
+  - type: textarea
+    id: unknown
+    attributes:
+      label: 分かっていないこと
+  - type: textarea
+    id: related
+    attributes:
+      label: 関連

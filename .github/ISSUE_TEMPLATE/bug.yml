@@ -1,0 +1,59 @@
+name: Bug / 不具合
+description: Something does not work as described. / 説明と違う動きをする
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Japanese is fine. Issues are public: a full server log can contain player names and IP addresses, so paste only the lines that matter.
+
+        日本語でも英語でも構いません。Issue は、だれでも読めます。サーバーのログには、プレイヤーの名前や IP アドレスが入ることがあるので、関係する行だけを貼ってください。
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 再現手順
+      description: Include the scenario and map. / シナリオとマップも書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour / 期待する動作
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour / 実際の動作
+      description: Does it happen every time? / 毎回起きるかも書いてください。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mod version / Mod の版
+      description: The version on the Workshop. If you downloaded the code from GitHub, or do not know, write the date you got it. / Workshop に出ている版。GitHub からコードを取った場合や、分からない場合は、手に入れた日を書いてください。
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: SKM,START line / SKM,START の行
+      description: From the server log (console.log). It shows which features are on. / サーバーのログ (console.log) にあります。有効な機能が分かります。
+      placeholder: SKM,START,vehicle=1,voice=1,movement=1,engagement=1
+  - type: dropdown
+    id: switched-off
+    attributes:
+      label: Does it still happen with the feature switched off? / その機能を切っても起きますか
+      options:
+        - Not tried / 試していない
+        - Yes / 起きる
+        - No / 起きない
+  - type: textarea
+    id: mods
+    attributes:
+      label: Other mods on the server / サーバーに入れている、ほかの Mod
+  - type: textarea
+    id: unknown
+    attributes:
+      label: Anything else / 分かっていないこと、補足

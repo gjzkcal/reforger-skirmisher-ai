@@ -12,6 +12,8 @@ description: Using Skirmisher AI with other mods, known limits, and how to repor
 
 The mod is tested with Arma Reforger 1.9.0.42 on a Windows dedicated server. It has not been tested on Linux servers or consoles yet.
 
+The [changelog](https://github.com/gjzkcal/reforger-skirmisher-ai/blob/main/CHANGELOG.md) lists what changed in each version of the mod.
+
 ## Server load
 
 In tests with about 120 AI soldiers, the mod raised the load on the server's busiest CPU thread by up to about 3 percentage points. The tests ran on a development PC with no players connected and used a slower, diagnostic build of the server, so your numbers will differ.
@@ -30,11 +32,11 @@ Vehicles, road avoidance, squads with players, and larger numbers of AI have not
 
 ## Report a problem
 
-Open an [issue on GitHub](https://github.com/gjzkcal/reforger-skirmisher-ai/issues), in English or Japanese. Please include:
+Open an [issue on GitHub](https://github.com/gjzkcal/reforger-skirmisher-ai/issues/new/choose), in English or Japanese. Please include:
 
 - what happened, and what you expected
 - the scenario and map
-- the other mods on the server
+- the version of the mod, and the other mods on the server
 - the `SKM,START` line from the server log
 - whether it still happens with the feature [switched off](../setup/#switch-features-off)
 
