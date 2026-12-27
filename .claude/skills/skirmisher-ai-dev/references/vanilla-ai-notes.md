@@ -68,6 +68,11 @@
 - 見えている敵を撃つ行動 (`SCR_AIAttackBehavior`) より先に、分隊の制圧射撃 (`SCR_AISuppressGroupClusterBehavior`) が選ばれることがある (2026-12-25、専用サーバーで実測)。撃ち始めを捉えるときは、両方を見る。制圧射撃は、分隊の実際の撃ち方が `HOLD_FIRE` になると、次の更新で失敗して終わる (`ShouldSuppressCluster`) [確認]。攻撃と制圧射撃は、撃つ間の移動を決めるクラスも別 (`SCR_AICombatMoveLogic_Attack`、`SCR_AICombatMoveLogic_Suppressive`)。どちらも、撃つ前に、別の遮蔽物へ動かすことがある [確認]
 - 分隊の実際の撃ち方を「撃つな」に変えても、すでに選ばれている制圧射撃は、兵士が次に行動を選び直すまで (LOD 0 で 0.55秒おき) 続き、弾が出る [実測。5発]。見えている敵を撃つ行動は、撃つ直前にも撃ち方を見る (`SCR_AIUpdateTargetAttackData`) が、制圧射撃の側 (`SCR_AIUpdateTargetSuppressionData.ResolveFireTree`) は見ない (2026-12-25)
 - 制圧射撃の的に、球 (`SCR_AISuppressionVolumeSphere`) を使うと、専用サーバーが `!BadFloat(val)` で止まることがある (2026-12-25 に1回)。縁を狙うときに、`GetYRange` が負の数の平方根を取る [確認]。箱 (`SCR_AISuppressionVolumeBox`) なら、この計算を通らない
+- **ほかの行動から制圧射撃に戻るときに、「No suppression volume provided!」で、診断版が止まることがある。** 本体の不具合。`Soldier.bt` が、実行中の行動 (`GetExecutedAction()`) を更新する前に、`SuppressBehavior.bt` を始めることがある。最初のノード `SCR_AIGetSuppressBehaviorParameters` は、実行中の行動が制圧射撃でなくても成功を返すので、`SuppressionVolume` が空のまま進み、`SCR_AIGetSuppressionVolumeCenterPosition` が `NodeError` を出す (1.9.0.42、2026-12-27、専用サーバーで実測)
+  - 起きたのは、直前の行動の木が、0.1秒ごとに終わって、始まり直すとき。本体では、向かってくる車両を避ける行動 (`SCR_AIMoveFromIncomingVehicleBehavior`) が当たる。この Mod の機能をすべて切っても起きた。直前の木が、その場で失敗するときや、制圧射撃の相手を替えるだけのときは、起きなかった
+  - 止まるのは診断版だけ。配布版 (`ArmaReforgerServer.exe`) は、エラーの行を出して、先へ進んだ
+  - 最初のノードで、実行中の行動が制圧射撃でなければ失敗を返すと、次の更新で正しく始め直した。テスト用の Mod だけに入れている。負荷の測定 (`bench/`) には入れていないので、そちらでは、まだ止まりうる
+- 木のノードのクラスに足したメンバー変数は、木が始め直されると、引き継がれなかった (上のノードで実測、2026-12-27)。木をまたいで覚えることは、ノードの外に、兵士ごとに持つ
 - 銃声だけで知った敵 (`DETECTED`) も、10秒で `LOST` になる。`LOST` を見ただけでは、姿を見てから見失った敵と、区別できない (`SCR_AIGroupPerception.MaintainTargets`) [確認。2026-12-25]
 - 分隊の `OnAgentRemoved` は、抜けた兵士の `m_OnAgentLifeStateChanged` の登録を外さない。抜けた兵士が倒れたことも、元の分隊に届く。使うときは、兵士の今の分隊を見る [確認。2026-12-25]
 - 本体のイベント `"OnProjectileShot"` は、専用サーバーの AI の兵士では、届かなかった (2026-12-25。弾倉の減り方と比べて確かめた)。プレイヤーの兵士で届くかは、確かめていない

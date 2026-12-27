@@ -78,6 +78,8 @@ run_one() {
       [ -f "$profile/cpu2" ] || { grep -q "SKMB,PHASE_BEGIN,2" "$log" && snapshot "$winpid" > "$profile/cpu2"; }
       grep -q "SKMB,END" "$log" && { snapshot "$winpid" > "$profile/cpu3"; code=0; break; }
       grep -q "Can't compile" "$log" && break
+      # 診断版は、例外の後、プロセスを残したまま、先へ進まない
+      grep -qi "virtual machine exception" "$log" && break
     fi
     kill -0 "$pid" 2> /dev/null || break
   done
