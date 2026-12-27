@@ -135,6 +135,17 @@ class SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! フックが、兵士の制圧射撃の木が始まるたびに呼ぶ
+	//! \param executed その時点の、実行中の行動
+	//! \param ready 実行中の行動が、制圧射撃に替わっているか。替わっていなければ、フックが、木を始め直させる
+	void OnSuppressTreeStarted(notnull AIAgent soldier, SCR_AIActionBase executed, bool ready)
+	{
+		// フックが、本体の動きに手を加えた回を、記録から分かるようにする
+		if (!ready)
+			SKMT_Log.Line(string.Format("SUPPRESSAVOIDED,%1,executed=%2", m_sName, executed));
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 次のケースに移る前に、ランナーが呼ぶ。ケースのクラスで書き換えるときは、super を呼ぶ
 	void Cleanup()
 	{

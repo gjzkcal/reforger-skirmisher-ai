@@ -52,6 +52,9 @@ class SKMT_Cases
 		if (name == "MOVE")
 			return new SKMT_MoveCase();
 
+		if (name == "SUPPRESS_RETURN")
+			return new SKMT_SuppressReturnCase();
+
 		if (InGroup("STAGE", name))
 			return new SKMT_StageCase();
 
@@ -188,7 +191,7 @@ class SKMT_Cases
 	{
 		array<string> list = {};
 		if (group == "BASIC")
-			list = {"SETTINGS", "STATE", "MOVE"};
+			list = {"SETTINGS", "STATE", "MOVE", "SUPPRESS_RETURN"};
 		else if (group == "STAGE")
 			list = {"STAGE_GUNSHOT_FAR", "STAGE_GUNSHOT_NEAR", "STAGE_ENEMY_FOUND", "STAGE_SHOT_AT", "STAGE_FIRING", "STAGE_DECAY", "STAGE_DECAY_AT_FIGHT", "STAGE_KEEP", "STAGE_SHOUT", "STAGE_SHOUT_ENEMY", "STAGE_SHOUT_FAR", "STAGE_DESTINATION", "STAGE_DESTINATION_ARRIVED", "STAGE_DESTINATION_OTHER", "STAGE_DESTINATION_PATROL", "STAGE_DESTINATION_AGAIN", "STAGE_DESTINATION_CYCLE", "STAGE_DESTINATION_LATE"};
 		else if (group == "VOICE")

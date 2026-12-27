@@ -220,6 +220,8 @@ fi
 REASON="上限の $LIMIT_MIN 分に達した"
 for ((i = 0; i < LIMIT_MIN * 6; i++)); do
   grep -q "SKMT,END" "$LOG" && break
+  # 診断版は、例外の後、プロセスを残したまま、先へ進まない
+  grep -qi "virtual machine exception" "$LOG" && { REASON="実行時の例外で止まった: $(grep -m1 "^Reason:" "$LOG" | tr -d '\r')"; break; }
   kill -0 "$PID" 2> /dev/null || { REASON="途中で終了した"; break; }
   sleep 10
 done
