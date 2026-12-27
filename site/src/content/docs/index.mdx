@@ -1,0 +1,51 @@
+---
+title: Skirmisher AI
+description: An AI behaviour mod for Arma Reforger. AI soldiers move and fight with more caution.
+head:
+  - tag: title
+    content: Skirmisher AI - AI behaviour mod for Arma Reforger
+template: splash
+hero:
+  tagline: AI soldiers in Arma Reforger that keep off the road, stay quiet, and take cover before they open fire.
+  actions:
+    - text: See what changes
+      link: features/
+      icon: right-arrow
+    - text: Install and configure
+      link: setup/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+:::caution[In development]
+The features on this site work in the current code, but the mod is not on the Workshop yet. Distances and timings may still change.
+:::
+
+## What the AI does differently
+
+<CardGrid>
+  <Card title="Crews stay in their vehicles">
+    Crews no longer bail out just because an enemy was spotted or the vehicle is smoking.
+  </Card>
+  <Card title="Quiet until found">
+    Soldiers do not call out until the enemy is likely to know where they are.
+  </Card>
+  <Card title="Off the road, cover to cover">
+    A squad that expects contact leaves the road. Once the enemy seems near, it moves from one hiding place to the next.
+  </Card>
+  <Card title="Cover first, then fire">
+    A squad that spots an enemy gets into position and opens fire together. When an unseen shooter drops someone, it hides and searches.
+  </Card>
+</CardGrid>
+
+[Read about each feature](features/)
+
+## What stays the same
+
+- **Your scenarios.** The mod adds no items and changes no loadouts or squads. You do not need to edit a scenario to use it.
+- **Waypoints.** They are never removed or reordered. The mod changes how a squad gets there, not where it goes.
+- **Aim and reaction time.** These are not adjusted. The AI may still be harder to fight, because it is more careful.
+- **What the AI knows.** Squads act only on what they have seen, heard, or been told. The mod never gives them the position of an enemy they have not noticed.
+
+Every group of features can be [switched off on the server](setup/#switch-features-off).

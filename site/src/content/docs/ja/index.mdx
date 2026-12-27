@@ -1,0 +1,51 @@
+---
+title: Skirmisher AI
+description: Arma Reforger の AI の動きを変える Mod。AI の兵士が、用心深く動き、戦います。
+head:
+  - tag: title
+    content: Skirmisher AI - Arma Reforger の AI の動きを変える Mod
+template: splash
+hero:
+  tagline: 道路を避け、声を潜め、隠れてから撃つ。Arma Reforger の AI の兵士を、用心深くする Mod です。
+  actions:
+    - text: 何が変わるかを見る
+      link: features/
+      icon: right-arrow
+    - text: 入れ方と設定
+      link: setup/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+:::caution[開発中]
+このサイトに載せている機能は、今のコードで動きます。ただし、Workshop にはまだ公開していません。距離や時間は、これから変わることがあります。
+:::
+
+## AI の動きの変化
+
+<CardGrid>
+  <Card title="車両から、すぐに降りない">
+    敵を見つけただけ、煙が出ただけでは、乗組員が降りません。
+  </Card>
+  <Card title="見つかるまで、静かにする">
+    敵に居場所を知られたと思われるまで、声を出しません。
+  </Card>
+  <Card title="道路を避け、隠れながら進む">
+    敵がいそうだと感じた分隊は、道路を離れます。敵が近そうなら、隠れられる場所から場所へ移ります。
+  </Card>
+  <Card title="隠れてから、撃つ">
+    敵を見つけた分隊は、位置に着いてから、そろって撃ちます。見えない相手に味方を倒されたら、隠れて探します。
+  </Card>
+</CardGrid>
+
+[機能を詳しく見る](features/)
+
+## 変わらないこと
+
+- **シナリオ:** アイテムを足さず、持ち物も編成も変えません。シナリオを編集せずに使えます。
+- **ウェイポイント:** 消したり、順番を変えたりしません。変わるのは、そこへの向かい方だけです。
+- **射撃の精度と反応の速さ:** 調整しません。それでも、用心深く動くぶん、手強く感じることがあります。
+- **AI が知っていること:** 分隊が動く根拠は、見たこと、聞いたこと、伝えられたことだけです。気づいていない敵の位置を、Mod が教えることはありません。
+
+機能は、まとまりごとに[サーバーの設定で切れます](setup/#機能を切る)。

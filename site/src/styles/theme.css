@@ -1,0 +1,11 @@
+:root {
+  --sl-color-accent-low: #262d12;
+  --sl-color-accent: #74852f;
+  --sl-color-accent-high: #d3dfa4;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e4ebc8;
+  --sl-color-accent: #55641d;
+  --sl-color-accent-high: #2d350f;
+}
