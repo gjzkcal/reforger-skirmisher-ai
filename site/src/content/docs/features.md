@@ -1,0 +1,76 @@
+---
+title: Features
+description: What each group of features changes, compared with the AI in the base game.
+---
+
+There are four groups of features. All are on by default, and each can be [switched off](../setup/#switch-features-off).
+
+How a squad moves depends on how alert it is.
+
+| Alert level | A squad gets here when |
+|---|---|
+| Calm | Nothing has happened. The squad moves as in the base game |
+| Wary | It hears distant gunfire, or its destination is near a place where friendly troops are fighting |
+| Contact near | It hears gunfire close by, notices an enemy, hears a nearby friendly squad come under fire, or gets close to a fight it is heading for |
+| Engaged | It is shot at, or opens fire |
+
+When nothing more happens, the level drops one step at a time. It takes about 14 minutes to go from engaged to calm.
+
+The voice and vehicle features, taking cover before opening fire, and getting around obstacles also work while a squad is calm.
+
+## Vehicles
+
+| Base game | With the mod |
+|---|---|
+| The crew of an unarmed vehicle gets out when it notices an enemy nearby | The crew stays in until the vehicle or someone in it is shot |
+| The crew gets out when the vehicle starts to smoke | The crew stays in until the vehicle is about to catch fire |
+| Everyone gets out of a vehicle that can no longer move, including the gunner | The gunner of an armed vehicle stays at the gun while the enemy is near. The others get out and carry on |
+
+The gunner is told to get out when the vehicle is about to burn, or when things have calmed down and the squad has moved on. A gunner may still [leave the gun in some cases](../help/#known-limits).
+
+The crew leaves as in the base game if the driver is wounded, or if the AI cannot drive the vehicle, such as a helicopter.
+
+## Voice
+
+| Base game | With the mod |
+|---|---|
+| Soldiers call out contacts and orders before the enemy has noticed them | A squad stays quiet until it is shot at, or fires with an enemy close enough to locate the sound |
+
+A squad goes quiet again after it has moved about 50 m away, or when most of it has stayed hidden for 30 seconds. Cries of pain and death are not affected.
+
+## Movement
+
+| Base game | With the mod |
+|---|---|
+| Squads walk along roads with their weapons lowered | From **wary** upwards, squads keep off roads, spread out in a staggered column and keep their weapons raised |
+| Squads walk straight to their destination in formation | At **contact near**, squads move from one hiding place to the next, stop for a few seconds, and watch the direction of the enemy |
+| A soldier moving alone can get stuck against a wall | The soldier is led around the obstacle, [where possible](../help/#known-limits) |
+
+Squads cross a road or a bridge when there is no other way. An AI squad that escorts a player walks where the player walks, as in the base game.
+
+Moving between hiding places takes longer. In one test over about 160 m, a squad took 73 to 78 seconds instead of 43. A scenario that depends on arrival times may need some slack.
+
+## Engagement
+
+| Base game | With the mod |
+|---|---|
+| Soldiers open fire as soon as they see an enemy | A squad that has not been noticed first moves into cover with a line of fire, then opens fire together. It waits 15 seconds at most |
+| When an unseen shooter drops someone, the squad does not hide as a whole | The whole squad hides from the direction of the shots, and soldiers take turns looking for the shooter |
+
+A squad does not wait if it is shot at, if the enemy is within 50 m, or if the target is a vehicle or an aircraft.
+
+## Squads you command
+
+Your orders come first. Some features work differently in a squad that has a player in it, or is commanded by one.
+
+| Feature | In your squad |
+|---|---|
+| Voice | Same as the base game |
+| Gunner staying in a disabled vehicle | Same as the base game: the gunner gets out |
+| Keeping off roads | When you order a move. While the squad follows you, it walks where you walk |
+| Waiting to open fire | The squad waits, but opens fire at once when you do. If you order it to fire at will, it does not wait |
+| Hiding from an unseen shooter | The squad hides, but obeys a new move order at once. The stop order does not end hiding |
+
+:::caution[Not checked with real players yet]
+Some of these rules were tested on a dedicated server with simulated players. The voice and gunner rules have not been tested. If something does not work as described, please [report it](../help/#report-a-problem).
+:::

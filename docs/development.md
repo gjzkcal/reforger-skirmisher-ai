@@ -11,6 +11,7 @@ Mod を手元で動かす方法と、自動テストの流し方。
 | `bench/` | サーバーの負荷を測るプロジェクト。Mod を入れない起動でも同じものを測れるように、`addon/` に依存しない。公開しない |
 | `tools/` | 起動とテストのためのスクリプト |
 | `docs/` | 開発者向けの文書 |
+| `site/` | Mod を使う人に向けた説明のページ (下の「説明のページ」) |
 
 `addon/scripts/Game/SKM/` の中は、次のように分ける。
 
@@ -761,3 +762,20 @@ SKM_HidingSpot spot = utility.SKM_GetHidingSpots().Take(soldier, SKM_EHidePurpos
 - 被弾と死亡の声は、別の経路 (`SCR_CommunicationSoundComponent`) で、止めない。撃たれた時点で、位置は知られている
 - 軍事の陣営でない分隊の声は、止めない。その分隊には、露呈のきっかけが届かないので、止めると、ずっと声が出なくなる
 - 本体は、プレイヤーから遠い兵士 (LOD が 0 でない) の声を、もともと出さない。この Mod が効くのは、プレイヤーの近くにいる分隊
+
+## 説明のページ
+
+Mod を使う人に向けた説明を、`site/` に置く。Astro の Starlight で作り、`main` に入ると、GitHub Actions (`.github/workflows/site.yml`) が GitHub Pages に公開する。PR では、ビルドとリンクの確認だけをする。
+
+文章は、`site/src/content/docs/` (英語) と、その中の `ja/` (日本語) にある。機能の動きや設定を変えたら、両方を直す。
+
+手元で見るには、Node.js 22.23.4 以降で、`site/` から実行する。
+
+```
+npm ci
+npm run dev            # 書き換えると、すぐに画面に出る
+npm run build          # 公開するものと同じページを、dist/ に作る
+npm run check-links    # dist/ の、切れたリンクと、見出しへのリンクの誤りを探す。build の後に流す
+```
+
+ページの中のリンクは、相対パスで書く。`/` から始めると、公開先のリポジトリ名のフォルダが抜けて、切れる。
