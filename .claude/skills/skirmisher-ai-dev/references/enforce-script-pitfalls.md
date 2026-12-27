@@ -18,7 +18,17 @@ bool m_bVoice;
 
 設定のファイル (`.conf`) やミッションヘッダーから読んだ値が、フィールドの初期値で上書きされる。
 
-`new` で作ったときは、`[Attribute]` の `defvalue` が入らない。`new` で作る場合の既定値は、作った後に代入する (`SKM_Settings.CreateDefault` を参照)。
+`new` で作ったときは、`[Attribute]` の `defvalue` が入らない。`new` で作る場合の既定値は、作った後に代入する。`[Attribute]` の付かないフィールドなら、初期値を書いてよい (`SKM_Settings` を参照)。
+
+## サーバーの設定ファイルから作られるオブジェクトには、`defvalue` が入らない
+
+2026-12-26 (1.9.0.42)。
+
+ミッションヘッダーに、設定をまとめたオブジェクトを持たせて (`ref MySettings m_Settings;`)、サーバーの設定ファイル (`config.json`) の `missionHeader` に `"m_Settings": { "m_bA": 0 }` と書くと、書かなかった項目が、`defvalue` ではなく、0 になる。既定が有効の項目は、1つ書いただけで、残りがすべて無効になった。
+
+- ミッションヘッダーのファイル (`.conf`) で渡したときは、`defvalue` が入る。`.conf` で試しただけでは、気づけない
+- ミッションヘッダーに直接持たせた項目 (`SCR_MissionHeader` に足した `bool` や `int`) は、書かなければ、`defvalue` のまま。この Mod の設定は、この形にしている
+- 項目の名前を間違えても、エラーは出ない
 
 ## `Math.Max` と `Math.Min` は、float を返す
 

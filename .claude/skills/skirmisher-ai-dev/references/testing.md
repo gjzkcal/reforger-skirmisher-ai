@@ -16,6 +16,9 @@
 - ログの置き場所は、`-profile` で変えられる。`tools/test.sh` は、`tests/profile/` に出させている。`parallel` では、サーバーごとに `tests/profile/p<番号>/` に分ける
 - 同じ PC で2台を同時に起動すると、通信のポート (既定は 2001) が重なり、後のものが「Unable to start replication」で止まる。`-server` で開くときは、`-bindPort` を足しても 2001 のままで、`-addr 127.0.0.1:<ポート>` で分けられた (2026-12-22、1.9.0.37)。`-addr` は、実行ファイルの中の文字列から見つけたもので、公式の説明は見ていない
 - サーバーの設定ファイル (`-config`) での起動は、手元の Mod を読み込めない。設定ファイルの `mods` に書いた Mod は、Workshop で探される。`mods` を空にすると、起動パラメータで渡した Mod が、読み込み直しのときに外れる。`-addons` を一緒に渡すと、「-config cannot be used together with addons!」で止まる。手元の Mod を試すときは、ワールドを `-server` で直接開く
+- 設定ファイルの `missionHeader` が Mod に届くかだけは、手元でも見られる (`tools/config-check.sh`)。読み込み直しで外されない公式の追加データ (`addons/rally`) の名前と GUID を付けた Mod のコピーを、`-addonsDir` の先頭に置き、`-noBackend` で起動する。サーバーは、ワールドを読み込んだ後に「Backend services are not available.」で終わるので、ゲームの開始 (`OnGameStart`) までは進まない (2026-12-26、1.9.0.42)
+- シナリオの切り替えと再起動は、`-server` で開いた専用サーバーでも、スクリプトから起こせる。`GameStateTransitions.RequestScenarioChangeTransition(<ミッションヘッダー>, "", <Mod の GUID>)` と `RequestScenarioRestart()`。どちらも、数秒で、次の `OnGameStart` まで進む。スクリプトの static 変数は、残ったままになる (2026-12-27、1.9.0.42)
+- `-addonsDir` の中に、ゲーム本体のデータが見つからないと、サーバーは「Missing Addon」のウィンドウを出して、止まったまま待つ (2026-12-26)
 
 ## ケースの足し方
 
