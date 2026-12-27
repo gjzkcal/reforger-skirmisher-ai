@@ -36,7 +36,7 @@ trap 'trap "" INT TERM HUP; exit 130' INT TERM HUP
 
 # 前のコピーが残ると、cp がその中に入れ子で写し、古いコードを確かめてしまう
 rm -rf "$WORK/addons" || exit 1
-mkdir -p "$WORK/addons" && cp -r "$REPO/addon" "$WORK/addons/rally" || exit 1
+mkdir -p "$WORK/addons" && cp -R "$REPO/addon" "$WORK/addons/rally" || exit 1
 rm -f "$WORK/addons/rally/resourceDatabase.rdb" "$WORK/addons/rally/addon.gproj"
 cat > "$WORK/addons/rally/RallyDLC.gproj" << EOF
 GameProject {
@@ -132,7 +132,7 @@ CASES=(
 )
 
 run_case() {
-  local slot=$1 name=$2 scenario=$3 header=$4 expected=$5 dir="$WORK/$2" port=$((2230 + $1)) players pid="" stopped="" id log line i want
+  local name=$2 scenario=$3 header=$4 expected=$5 dir="$WORK/$2" port=$((2230 + $1)) players pid="" stopped="" id log line i want
   # 前のログが残ると、前の結果を読んでしまう
   if ! rm -rf "$dir" || ! mkdir -p "$dir/run"; then
     echo "FAIL $name: 作業フォルダを用意できない: $dir"

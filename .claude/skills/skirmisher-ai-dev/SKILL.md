@@ -17,8 +17,9 @@ Arma Reforger の AI の動きを変える Mod。言語は Enforce Script (拡�
 4. `bash tools/test.sh compile` で、コンパイルを確かめる
 5. `bash tools/test.sh run <ケース>` で、ゲームの診断版を起動して確かめる。起動する前に、ユーザーに声をかける
 6. Mod を使う人に関わる変更なら、2つの CHANGELOG に書き足す (`.claude/rules/workflow.md` の「変更の履歴と版」)
-7. コミットして、別のエージェントにレビューさせる (Skill `skirmisher-ai-review`)
-8. 結果を PR の本文に書く
+7. `node tools/check.mjs` を流す (上書き、GUID、接頭辞など。PR でも流れる)
+8. コミットして、別のエージェントにレビューさせる (Skill `skirmisher-ai-review`)
+9. 結果を PR の本文に書く
 
 手順の詳細は [docs/development.md](../../../docs/development.md)。
 
