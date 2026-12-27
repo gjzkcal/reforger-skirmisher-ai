@@ -8,6 +8,7 @@ modded class SCR_AIGroupUtilityComponent
 	protected ref SKM_SquadHidingSpots m_SKM_HidingSpots;
 	protected ref SKM_SquadBounds m_SKM_Bounds;
 	protected ref SKM_SquadEngage m_SKM_Engage;
+	protected ref SKM_SquadDetour m_SKM_Detour;
 
 	//------------------------------------------------------------------------------------------------
 	//! この分隊の状態。最初に呼ばれたときに作る
@@ -74,6 +75,16 @@ modded class SCR_AIGroupUtilityComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! この分隊の、止まった兵士を回り込ませる処理。最初に呼ばれたときに作る
+	SKM_SquadDetour SKM_GetDetour()
+	{
+		if (!m_SKM_Detour)
+			m_SKM_Detour = new SKM_SquadDetour();
+
+		return m_SKM_Detour;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! プレイヤーが入っている分隊か、プレイヤーが指揮する AI の分隊か
 	bool SKM_IsPlayerSquad()
 	{
@@ -119,6 +130,8 @@ modded class SCR_AIGroupUtilityComponent
 
 		if (SKM_GetBounds().Update(this, activity, restartActivity, nowMs))
 			restartActivity = true;
+
+		SKM_GetDetour().Update(this, nowMs);
 
 		return activity;
 	}
