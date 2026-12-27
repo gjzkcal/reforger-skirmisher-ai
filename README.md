@@ -48,7 +48,7 @@ Every feature is on by default. To switch one off, add it to `missionHeader` in 
 |---|---|
 | `m_bSKM_Vehicle` | Vehicle crews stay in their vehicles |
 | `m_bSKM_Voice` | Soldiers stay quiet before contact |
-| `m_bSKM_Movement` | Squads avoid roads and move from cover to cover |
+| `m_bSKM_Movement` | Squads avoid roads and move from cover to cover; soldiers who get stuck while moving on their own are led around the obstacle |
 | `m_bSKM_Engagement` | Squads take cover before opening fire, and hide when sniped |
 
 The server does not report misspelled names. To see the values in use, look for the line starting with `SKM,START` in the server log (`console.log`): `1` is on, `0` is off.
@@ -102,7 +102,7 @@ The server does not report misspelled names. To see the values in use, look for 
 |---|---|
 | `m_bSKM_Vehicle` | 車両の乗組員が、車両に留まる |
 | `m_bSKM_Voice` | 接敵の前に、叫ばない |
-| `m_bSKM_Movement` | 道路を避け、身を隠せる場所の間を移動する |
+| `m_bSKM_Movement` | 道路を避け、身を隠せる場所の間を移動する。1人で移動していて障害物に突き当たり、止まった兵士を、回り込ませる |
 | `m_bSKM_Engagement` | 隠れてから撃つ。狙撃されたら、隠れて探す |
 
 項目の名前を間違えても、サーバーはエラーを出しません。使われている値は、サーバーのログ (`console.log`) の、`SKM,START` で始まる行で確かめられます。`1` が有効、`0` が無効です。

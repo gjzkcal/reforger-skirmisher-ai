@@ -26,6 +26,12 @@ class SKM_MoveToSpotBehavior : SCR_AIMoveIndividuallyBehavior
 	}
 
 	//------------------------------------------------------------------------------------------------
+	void CopyPace(notnull SKM_MoveToSpotBehavior other)
+	{
+		SetPace(other.m_eStance, other.m_eSpeed);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 姿勢と速さは、Behavior Tree が、立って走る、に決めている。この行動をしている間だけ、設定を足して変える。
 	// 設定にするのは、ウェイポイントやシナリオの指定を、こちらより優先させるため
 	override void OnActionSelected()

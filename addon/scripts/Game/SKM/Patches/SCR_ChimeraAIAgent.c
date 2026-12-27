@@ -8,6 +8,8 @@ modded class SCR_ChimeraAIAgent
 	float m_SKM_fStayUntilMs;
 	//! 倒れたことを、分隊が数えた (SKM_SquadEngage)。立ち直ったら消す
 	bool m_SKM_bDown;
+	//! 個別の移動の途中で、止まっていないか (SKM_SquadDetour)
+	ref SKM_StillWatch m_SKM_StillWatch;
 
 	//------------------------------------------------------------------------------------------------
 	bool SKM_MustStay()

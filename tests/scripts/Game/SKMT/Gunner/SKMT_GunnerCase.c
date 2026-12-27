@@ -179,7 +179,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 
 		m_iGunnerLimitS = GUNNER_WATCH_S;
 		// 段階が下がるのを待つケースでは、保つ時間を縮める。交戦と接敵間近を合わせた時間の後に、警戒に下がる
-		if (m_sName == "GUNNER_LEAVE" || m_sName == "GUNNER_LEADER_LEAVE" || m_sName == "GUNNER_LEAVE_SHORT" || m_sName == "GUNNER_OUT_REJOIN" || m_sName == "GUNNER_WAIT_NEAR")
+		if (m_sName == "GUNNER_LEAVE" || m_sName == "GUNNER_LEADER_LEAVE" || m_sName == "GUNNER_LEAVE_SHORT" || IsSentOutByOther() || m_sName == "GUNNER_WAIT_NEAR")
 		{
 			SaveHoldTimes();
 			SKM_AlertTuning.s_iEngagedHoldMs = GUNNER_SHORT_ENGAGED_S * 1000;
@@ -235,7 +235,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		// 銃手が、この Mod でない出し元に降ろされた後に、段階が下がるケースでは、段階が高いうちに、銃座を出させる。
 		// 段階が下がった後まで銃座にいると、この Mod が降車を伝えて、見たい経路 (伝えていない銃手を向かわせる) を通らない
 		m_iGunnerOrderAtS = GUNNER_ORDER_AT_S;
-		if (m_sName == "GUNNER_OUT_REJOIN")
+		if (IsSentOutByOther())
 			m_iGunnerOrderAtS = GUNNER_SHORT_ENGAGED_S;
 
 		if (!OrderGunnerSquad(false, distance, radius))
@@ -254,8 +254,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 		AIWaypoint wp;
 		if (getOut)
 			wp = AIWaypoint.Cast(SpawnAt(WP_GETOUT, m_vVehicleStart));
-		// 北東には、高い木の塀がある。塀の北寄りを目的地にすると、本体の経路探索は、塀を通る道筋を選び、兵士は、塀に突き当たったまま動かなくなる
-		// (1.9.0.37、2026-12-24、専用サーバー。この Mod の移動の機能を切っても、本体の1人で移動する行動だけで、同じ点で止まった)
+		// 北東には、高い木の塀がある。銃手が、個別の移動で塀に突き当たると、回り込む分だけ遅れて着く。突き当たる動きは、DETOUR_FENCE で見る
 		else if (FindLandPoint(m_vVehicleStart, distance, target, AvoidsTallFence()))
 			wp = AIWaypoint.Cast(SpawnAt(WP_MOVE, target));
 
@@ -277,6 +276,13 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 
 		m_Group.AddWaypoint(wp);
 		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 段階が高いうちに、銃手を、この Mod でない出し元に降ろさせるケースか
+	protected bool IsSentOutByOther()
+	{
+		return m_sName == "GUNNER_OUT_REJOIN";
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -442,7 +448,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 	//! 働きかけの後に、銃手が降りたことだけを見ると、留めが働かずに、本体が降ろした場合と、見分けられない
 	protected bool GiveSecondOrder(notnull SCR_AIGroupUtilityComponent utility, bool gunnerIn, bool held)
 	{
-		if (m_sName != "GUNNER_ORDER_OUT" && m_sName != "GUNNER_OTHER_SENDER" && m_sName != "GUNNER_OUT_REJOIN" && m_sName != "GUNNER_BURN_LATER" && m_sName != "GUNNER_REPAIRED")
+		if (m_sName != "GUNNER_ORDER_OUT" && m_sName != "GUNNER_OTHER_SENDER" && !IsSentOutByOther() && m_sName != "GUNNER_BURN_LATER" && m_sName != "GUNNER_REPAIRED")
 			return true;
 
 		m_bGunnerHeldBeforeOrder = gunnerIn && held && CountInVehicle() == 1;
@@ -579,7 +585,7 @@ class SKMT_GunnerCase : SKMT_VehicleCase
 			return string.Empty;
 		}
 
-		if (m_sName == "GUNNER_OUT_REJOIN")
+		if (IsSentOutByOther())
 		{
 			if (!m_bGunnerHeldBeforeOrder)
 				return "the gunner was not held alone when the second order was given";
