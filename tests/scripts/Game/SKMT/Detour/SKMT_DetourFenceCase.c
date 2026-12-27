@@ -58,6 +58,9 @@ class SKMT_DetourFenceCase : SKMT_GunnerCase
 		string reason = super.JudgeGunner(modOn, high, gunnerIn, inVehicle, toLeaderM, release, fireEnd);
 		if (reason == string.Empty && !m_bGunnerDetoured)
 			SKMT_Log.Line("UNTESTED,DETOUR_FENCE,the gunner was not blocked by the fence, or rejoined without a detour");
+		// 車両の機能が無効だと、銃手のケースの判定は、分隊長のところへ着いたかを見ない
+		else if (reason == string.Empty && !modOn)
+			SKMT_Log.Line("UNTESTED,DETOUR_FENCE,the vehicle feature is disabled, so rejoining was not checked");
 
 		return reason;
 	}

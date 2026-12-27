@@ -1,5 +1,6 @@
-//! 動けている兵士や、わけがあって同じ所にいる兵士を、突き当たって止まったと見ないか。次の4人を、同時に見る。
-//! 伏せて這う兵士、走る兵士、目的地のすぐそばで、それ以上進めない兵士、休止から起きたばかりの兵士
+//! 動けている兵士や、わけがあって同じ所にいる兵士を、回り込ませないか。次の4人を、同時に見る。
+//! 伏せて這う兵士、走る兵士、目的地のすぐそばで、それ以上進めない兵士、休止から起きたばかりの兵士。
+//! 目的地のすぐそばの兵士だけは、止まったとは見るが、間に物がないので、回り道を渡さない
 class SKMT_DetourStillCase : SKMT_Case
 {
 	protected static const int STEP_MS = 100;
@@ -9,7 +10,7 @@ class SKMT_DetourStillCase : SKMT_Case
 	// 進んでいなければ、見分けられたことにならない
 	protected static const float CRAWLED_MIN_M = 8;
 	protected static const float RAN_MIN_M = 30;
-	// 行動が完了する半径 (1 m) の外で、着いたと見る幅 (SKM_SquadDetour.ARRIVED_MARGIN_M) の内
+	// 行動が完了する半径 (1 m) の、少し外
 	protected static const vector CLOSE_GOAL = "1.8 0 0.9";
 	// 眠る直前に、移動を始めさせる。先に進んでしまうと、眠る前と後の位置が離れて、止まったとみなす条件に、もともと合わない
 	protected static const int SLEEPER_MOVE_MS = 2500;
@@ -32,6 +33,7 @@ class SKMT_DetourStillCase : SKMT_Case
 	protected bool m_bCloseCurrent = true;
 	protected int m_iElapsedMs;
 	protected int m_iBlocked;
+	protected int m_iDetoured;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
@@ -96,16 +98,23 @@ class SKMT_DetourStillCase : SKMT_Case
 	//------------------------------------------------------------------------------------------------
 	override void OnSoldierBlocked(notnull SCR_ChimeraAIAgent soldier)
 	{
+		if (soldier == m_Close)
+			return;
+
 		m_iBlocked++;
 		string who = "sleeper";
 		if (soldier == m_Crawler)
 			who = "crawler";
 		else if (soldier == m_Runner)
 			who = "runner";
-		else if (soldier == m_Close)
-			who = "close";
 
 		SKMT_Log.Line(string.Format("DETOURBLOCKED,t=%1,who=%2,action=%3", m_iElapsedMs, who, soldier.m_UtilityComponent.GetCurrentAction()));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void OnSoldierDetoured(notnull SCR_ChimeraAIAgent soldier)
+	{
+		m_iDetoured++;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -159,8 +168,12 @@ class SKMT_DetourStillCase : SKMT_Case
 		m_Queue.Remove(Watch);
 		float crawled = vector.DistanceXZ(PosOf(m_Crawler), m_vCrawlStart);
 		float ran = vector.DistanceXZ(PosOf(m_Runner), m_vRunStart);
-		SKMT_Log.Line(string.Format("DETOURSTILL,movementOn=%1,blocked=%2,crawled=%3,ran=%4,closeCurrent=%5,slept=%6,sleeperMoved=%7", SKM_Settings.Get().m_bMovement, m_iBlocked, crawled, ran, m_bCloseCurrent, m_bSlept, vector.DistanceXZ(PosOf(m_Sleeper), m_vSleep)));
-		if (m_iBlocked > 0)
+		SKMT_Log.Line(string.Format("DETOURSTILL,movementOn=%1,blocked=%2,crawled=%3,ran=%4,closeCurrent=%5,slept=%6,sleeperMoved=%7,detoured=%8", SKM_Settings.Get().m_bMovement, m_iBlocked, crawled, ran, m_bCloseCurrent, m_bSlept, vector.DistanceXZ(PosOf(m_Sleeper), m_vSleep), m_iDetoured));
+		// 無効なら、だれも見ないので、見分けられたことにならない
+		if (!SKM_Settings.Get().m_bMovement)
+			SKMT_Log.Line("UNTESTED,DETOUR_STILL,the movement feature is disabled, so nobody was watched");
+
+		if (m_iBlocked > 0 || m_iDetoured > 0)
 			Fail("a soldier who was moving, or had a reason to stay, was taken for a blocked one");
 		else if (crawled < CRAWLED_MIN_M || ran < RAN_MIN_M)
 			Fail("the crawling or the running soldier did not advance, so the case did not test what it is about");

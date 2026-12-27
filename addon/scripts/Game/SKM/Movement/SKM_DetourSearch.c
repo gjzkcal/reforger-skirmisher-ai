@@ -12,6 +12,8 @@ class SKM_DetourSearch
 	// 塀に沿って少し動くだけの点は、突き当たっている側に残る
 	protected static const float MIN_PROGRESS_M = 5;
 	protected static const vector SNAP_M = "1 3 1";
+	// 突き当たっている物は、すぐ先にある。目的地まで見ると、遠くの読み込まれていない区画のせいで、空いていても「通れない」になる
+	protected static const float AHEAD_M = 10;
 
 	protected AIPathfindingComponent m_Pathfinding;
 	protected NavmeshWorldComponent m_Navmesh;
@@ -41,6 +43,19 @@ class SKM_DetourSearch
 		m_iRays++;
 		vector hit;
 		return m_Pathfinding.RayTrace(from, to, hit);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 目的地のほうへ、少なくともすぐ先まで、まっすぐ行けるか
+	bool IsAheadClear(vector from, vector destination)
+	{
+		float left = vector.Distance(from, destination);
+		vector ahead = destination;
+		if (left > AHEAD_M)
+			ahead = OnFloor(from + (destination - from) * (AHEAD_M / left), IsOnGround(from));
+
+		vector point;
+		return Snap(ahead, point) && IsWayClear(from, point);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -77,8 +92,6 @@ class SKM_DetourSearch
 	protected int Search(int goalIndex)
 	{
 		vector goal = m_aPoints[goalIndex];
-		int closest = 0;
-		float closestM = vector.DistanceXZ(m_aPoints[0], goal);
 		while (m_iRays < MAX_RAYS)
 		{
 			int current = NextPoint(goal);
@@ -86,13 +99,6 @@ class SKM_DetourSearch
 				break;
 
 			m_aDone[current] = true;
-			float left = vector.DistanceXZ(m_aPoints[current], goal);
-			if (left < closestM)
-			{
-				closest = current;
-				closestM = left;
-			}
-
 			for (int i = m_aPoints.Count() - 1; i > 0; i--)
 			{
 				float cost = m_aCosts[current] + vector.Distance(m_aPoints[current], m_aPoints[i]) + CORNER_COST_M;
@@ -106,6 +112,25 @@ class SKM_DetourSearch
 
 		if (m_aPrevious[goalIndex] >= 0)
 			return goalIndex;
+
+		return ClosestReached(goal);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本数の上限で止まったときは、届いていても、その先を調べていない点が残る。それも候補にする
+	protected int ClosestReached(vector goal)
+	{
+		int closest = 0;
+		float closestM = float.MAX;
+		foreach (int i, vector point : m_aPoints)
+		{
+			float left = vector.DistanceXZ(point, goal);
+			if (m_aCosts[i] == float.MAX || left >= closestM)
+				continue;
+
+			closest = i;
+			closestM = left;
+		}
 
 		return closest;
 	}
@@ -134,9 +159,7 @@ class SKM_DetourSearch
 	//------------------------------------------------------------------------------------------------
 	protected void AddRings(vector from)
 	{
-		// 地面に立っているときだけ、地形の高さに合わせる。橋や建物の床の上で、下の地面を探さない
-		BaseWorld world = GetGame().GetWorld();
-		bool onGround = Math.AbsFloat(world.GetSurfaceY(from[0], from[2]) - from[1]) < 1;
+		bool onGround = IsOnGround(from);
 		array<float> rings = {4, 8, 14, 22, 32};
 		foreach (float ring : rings)
 		{
@@ -144,14 +167,27 @@ class SKM_DetourSearch
 			{
 				float angle = Math.PI2 * i / DIRECTIONS;
 				vector pos = from + Vector(Math.Sin(angle) * ring, 0, Math.Cos(angle) * ring);
-				if (onGround)
-					pos[1] = world.GetSurfaceY(pos[0], pos[2]);
-
 				vector point;
-				if (Snap(pos, point))
+				if (Snap(OnFloor(pos, onGround), point))
 					AddPoint(point);
 			}
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsOnGround(vector pos)
+	{
+		return Math.AbsFloat(GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]) - pos[1]) < 1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 地面に立っているときだけ、地形の高さに合わせる。橋や建物の床の上で、下の地面を探さない
+	protected vector OnFloor(vector pos, bool onGround)
+	{
+		if (onGround)
+			pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+
+		return pos;
 	}
 
 	//------------------------------------------------------------------------------------------------

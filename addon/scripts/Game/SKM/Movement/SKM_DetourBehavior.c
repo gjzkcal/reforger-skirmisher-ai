@@ -11,7 +11,7 @@ class SKM_DetourBehavior : SKM_MoveToSpotBehavior
 	protected SCR_AIMoveIndividuallyBehavior m_Blocked;
 	protected ref array<vector> m_aRest;
 	// 回り道を始めたときにあった、個別の移動。これにないものは、後から命じられた移動
-	protected ref array<AIActionBase> m_aKnownMoves = {};
+	protected ref array<ref AIActionBase> m_aKnownMoves = {};
 	// 最後に、この行動をしていた位置
 	protected vector m_vLastPos;
 
@@ -75,29 +75,31 @@ class SKM_DetourBehavior : SKM_MoveToSpotBehavior
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected static void CollectMoves(notnull SCR_AIUtilityComponent utility, notnull array<AIActionBase> moves)
+	protected static void CollectMoves(notnull SCR_AIUtilityComponent utility, notnull array<ref AIActionBase> moves)
 	{
-		array<ref AIActionBase> actions = {};
-		utility.GetActions(actions);
-		foreach (AIActionBase action : actions)
-		{
-			if (SCR_AIMoveIndividuallyBehavior.Cast(action))
-				moves.Insert(action);
-		}
+		utility.FindActionsOfInheritedType(SCR_AIMoveIndividuallyBehavior, moves);
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 元の移動より優先度の低い移動は、数えない。元の移動が残る間は始まらないので、回り道をやめても、早くならない
 	protected bool HasNewMove()
 	{
-		array<AIActionBase> moves = {};
+		float blockedPriority = TotalPriority(m_Blocked);
+		array<ref AIActionBase> moves = {};
 		CollectMoves(m_Utility, moves);
 		foreach (AIActionBase move : moves)
 		{
-			if (move != this && !m_aKnownMoves.Contains(move))
+			if (move != this && !m_aKnownMoves.Contains(move) && TotalPriority(SCR_AIActionBase.Cast(move)) >= blockedPriority)
 				return true;
 		}
 
 		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float TotalPriority(notnull SCR_AIActionBase action)
+	{
+		return action.GetPriority() + action.EvaluatePriorityLevel();
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -4,7 +4,8 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 	// 塀の端を回るのに足りる長さ。これより長ければ、遠回りしすぎている
 	protected static const float LENGTH_MAX_M = 110;
 	protected static const float NEAR_CORNER_M = 2;
-	protected static const int WALK_LIMIT_S = 60;
+	protected static const int STEP_MS = 200;
+	protected static const int WALK_LIMIT_MS = 60000;
 	protected static const float PROGRESS_MIN_M = 5;
 	// 次の曲がり角へ移る間に、0.4 秒ほど、元の行動が選ばれる (1.9.0.42、2026-12-27)。0.2 秒おきに数えて、1 秒まで許す
 	protected static const int OFF_DETOUR_MAX = 5;
@@ -12,6 +13,7 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 
 	protected ref array<vector> m_aCorners = {};
 	protected int m_iPassed;
+	protected int m_iElapsedMs;
 	// 最後の曲がり角に着く前に、回り道でない行動をしていた回数。次の曲がり角を足し忘れても、本体の道筋で着くことがあるため
 	protected int m_iOffDetour;
 	protected ref SCR_AIMoveIndividuallyBehavior m_Move;
@@ -57,18 +59,91 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 		if (second.Find(from, unreachable, partial))
 			progress = vector.DistanceXZ(from, m_vGoal) - vector.DistanceXZ(partial[partial.Count() - 1], m_vGoal);
 
-		SKMT_Log.Line(string.Format("DETOURPARTIAL,corners=%1,progress=%2,rays=%3", partial.Count(), progress, second.GetRays()));
-		if (progress < PROGRESS_MIN_M)
+		// 近すぎて、近づける幅が足りない所へは、行かせない
+		array<vector> useless = {};
+		SKM_DetourSearch third = new SKM_DetourSearch(m_Pathfinding);
+		bool foundUseless = third.Find(from, from + "3 200 0", useless);
+
+		SKMT_Log.Line(string.Format("DETOURPARTIAL,corners=%1,progress=%2,rays=%3,useless=%4", partial.Count(), progress, second.GetRays(), foundUseless));
+		if (progress < PROGRESS_MIN_M || IsClear(partial[partial.Count() - 1], unreachable) || foundUseless)
 		{
-			Fail("the way to an unreachable goal does not get closer to it");
+			Fail("the way to an unreachable goal does not get closer to it, or the goal is not unreachable");
 			return;
 		}
+
+		if (!CheckSearchLimit() || !CheckMovingGoal())
+			return;
 
 		m_Move = new SCR_AIMoveIndividuallyBehavior(m_Soldier.m_UtilityComponent, null, m_vGoal);
 		m_Move.m_OnActionCompleted.Insert(OnMoveArrived);
 		m_Soldier.m_UtilityComponent.AddAction(m_Move);
-		SKM_DetourBehavior.Start(m_Soldier.m_UtilityComponent, m_Move, m_aCorners);
-		m_Queue.CallLater(WatchWalk, 200, true);
+		SKM_DetourBehavior detour = SKM_DetourBehavior.Start(m_Soldier.m_UtilityComponent, m_Move, m_aCorners);
+		SKM_MoveToSpotBehavior running = new SKM_MoveToSpotBehavior(m_Soldier.m_UtilityComponent, null, m_vGoal);
+		running.SetPace(ECharacterStance.STAND, EMovementType.RUN);
+		if (!detour.SKMT_HasSamePace(running))
+		{
+			Fail("the detour from a move of the game does not run");
+			return;
+		}
+
+		m_Queue.CallLater(WatchWalk, STEP_MS, true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 別々の分隊の兵士が、同じフレームに探さないか。分隊ごとの制限に掛からないように、分隊の処理を通さずに呼ぶ
+	protected bool CheckSearchLimit()
+	{
+		SCR_ChimeraAIAgent other = OtherSoldier();
+		if (!other)
+			return false;
+
+		SCR_AIMoveIndividuallyBehavior move = new SCR_AIMoveIndividuallyBehavior(m_Soldier.m_UtilityComponent, null, m_vGoal);
+		SCR_AIMoveIndividuallyBehavior otherMove = new SCR_AIMoveIndividuallyBehavior(other.m_UtilityComponent, null, m_vGoal);
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		SKM_SquadDetour squad = new SKM_SquadDetour();
+		SKM_SquadDetour otherSquad = new SKM_SquadDetour();
+		bool first = squad.SKMT_StartDetour(m_Soldier, move, nowMs);
+		bool second = otherSquad.SKMT_StartDetour(other, otherMove, nowMs);
+		bool later = otherSquad.SKMT_StartDetour(other, otherMove, nowMs + 1);
+		SKMT_Log.Line(string.Format("DETOURLIMIT,first=%1,second=%2,later=%3", first, second, later));
+		if (first && !second && later)
+			return true;
+
+		Fail("two soldiers were searched for in one frame, or one was not searched for at all");
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 人を目指す移動では、命じたときの位置ではなく、今いる所へ回り込ませるか
+	protected bool CheckMovingGoal()
+	{
+		SCR_ChimeraAIAgent other = OtherSoldier();
+		if (!other)
+			return false;
+
+		IEntity target = other.GetControlledEntity();
+		SCR_AIMoveIndividuallyBehavior move = new SCR_AIMoveIndividuallyBehavior(m_Soldier.m_UtilityComponent, null, vector.Zero, SCR_AIActionBase.PRIORITY_BEHAVIOR_MOVE_INDIVIDUALLY, SCR_AIActionBase.PRIORITY_LEVEL_NORMAL, target);
+		target.SetOrigin(OnGround(target.GetOrigin() + "-10 0 0"));
+		SKM_SquadDetour squad = new SKM_SquadDetour();
+		float off = vector.DistanceXZ(squad.SKMT_GetDestination(move), target.GetOrigin());
+		SKMT_Log.Line(string.Format("DETOURTARGET,off=%1", off));
+		if (off < 1)
+			return true;
+
+		Fail("the detour heads for the place where the target used to be");
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SCR_ChimeraAIAgent OtherSoldier()
+	{
+		array<AIAgent> agents = {};
+		m_Group.GetAgents(agents);
+		if (agents.Count() > 1 && agents[0] != m_Soldier && agents[0].GetControlledEntity())
+			return SCR_ChimeraAIAgent.Cast(agents[0]);
+
+		Fail("no second soldier");
+		return null;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -80,25 +155,22 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 	//------------------------------------------------------------------------------------------------
 	protected void WatchWalk()
 	{
-		if (!m_Soldier || !m_Soldier.GetControlledEntity())
-		{
-			Fail("the soldier is gone");
+		if (!IsSoldierHere())
 			return;
-		}
 
-		m_iWatchedS += 200;
+		m_iElapsedMs += STEP_MS;
 		vector pos = SoldierPos();
 		if (m_iPassed < m_aCorners.Count() && vector.DistanceXZ(pos, m_aCorners[m_iPassed]) < NEAR_CORNER_M)
 			m_iPassed++;
 
-		if (m_iPassed < m_aCorners.Count() && m_iWatchedS > 1000 && !SKM_DetourBehavior.Cast(m_Soldier.m_UtilityComponent.GetCurrentAction()))
+		if (m_iPassed < m_aCorners.Count() && m_iElapsedMs > 1000 && !SKM_DetourBehavior.Cast(m_Soldier.m_UtilityComponent.GetCurrentAction()))
 			m_iOffDetour++;
 
-		if (!m_bMoveArrived && m_iWatchedS < WALK_LIMIT_S * 1000)
+		if (!m_bMoveArrived && m_iElapsedMs < WALK_LIMIT_MS)
 			return;
 
 		m_Queue.Remove(WatchWalk);
-		SKMT_Log.Line(string.Format("DETOURWALK,ms=%1,passed=%2,corners=%3,arrived=%4,left=%5,offDetour=%6", m_iWatchedS, m_iPassed, m_aCorners.Count(), m_bMoveArrived, vector.DistanceXZ(pos, m_vGoal), m_iOffDetour));
+		SKMT_Log.Line(string.Format("DETOURWALK,ms=%1,passed=%2,corners=%3,arrived=%4,left=%5,offDetour=%6", m_iElapsedMs, m_iPassed, m_aCorners.Count(), m_bMoveArrived, vector.DistanceXZ(pos, m_vGoal), m_iOffDetour));
 		if (!m_bMoveArrived || m_iPassed < m_aCorners.Count() || m_aCorners.Count() < 2 || m_iOffDetour > OFF_DETOUR_MAX)
 		{
 			Fail("the soldier did not go through the corners to the goal");
@@ -129,13 +201,13 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 	//------------------------------------------------------------------------------------------------
 	protected bool IsDetouring()
 	{
-		if (!m_Soldier || !m_Soldier.GetControlledEntity())
-			Fail("the soldier is gone");
-		else if (!SKM_DetourBehavior.Cast(m_Soldier.m_UtilityComponent.GetCurrentAction()))
-			Fail("the detour is not running, so ending it cannot be tested");
-		else
+		if (!IsSoldierHere())
+			return false;
+
+		if (SKM_DetourBehavior.Cast(m_Soldier.m_UtilityComponent.GetCurrentAction()))
 			return true;
 
+		Fail("the detour is not running, although nothing ended the move it is for");
 		return false;
 	}
 
@@ -176,11 +248,8 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 	//------------------------------------------------------------------------------------------------
 	protected void DragAway()
 	{
-		if (!m_Soldier || !m_Soldier.GetControlledEntity())
-		{
-			Fail("the soldier is gone");
+		if (!IsSoldierHere())
 			return;
-		}
 
 		// 割り込まれただけなら、続きに戻れるように、残っている
 		if (m_Soldier.m_UtilityComponent.GetCurrentAction() != m_Interrupt || !m_Soldier.m_UtilityComponent.HasActionOfType(SKM_DetourBehavior))
@@ -209,7 +278,19 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 
 		m_Interrupt.Fail();
 		StartBack();
-		m_Queue.CallLater(GiveNewMove, 3000);
+		m_Queue.CallLater(GiveLowMove, 2000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 元の移動より後回しになる移動では、回り道をやめない
+	protected void GiveLowMove()
+	{
+		if (!IsDetouring())
+			return;
+
+		SKM_MoveToSpotBehavior low = new SKM_MoveToSpotBehavior(m_Soldier.m_UtilityComponent, null, m_vGoal, SCR_AIActionBase.PRIORITY_BEHAVIOR_MOVE_INDIVIDUALLY - 5);
+		m_Soldier.m_UtilityComponent.AddAction(low);
+		m_Queue.CallLater(GiveNewMove, 1500);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -234,11 +315,8 @@ class SKMT_DetourPartsCase : SKMT_DetourSiteCase
 	//------------------------------------------------------------------------------------------------
 	protected bool CheckEnded(string why)
 	{
-		if (!m_Soldier || !m_Soldier.GetControlledEntity())
-		{
-			Fail("the soldier is gone");
+		if (!IsSoldierHere())
 			return false;
-		}
 
 		bool left = m_Soldier.m_UtilityComponent.HasActionOfType(SKM_DetourBehavior);
 		SKMT_Log.Line(string.Format("DETOURENDED,why=%1,left=%2,arrived=%3,action=%4", why, left, m_bBackArrived, m_Soldier.m_UtilityComponent.GetCurrentAction()));

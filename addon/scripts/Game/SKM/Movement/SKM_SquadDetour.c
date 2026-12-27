@@ -30,8 +30,6 @@ class SKM_SquadDetour
 	protected static const float STILL_MS = 4000;
 	// 突き当たった兵士は、塀に沿って、少しずつ滑る (4秒に 1 m ほど。1.9.0.42、2026-12-27)。伏せて這う兵士は、平らな所で、4秒に 2 m ほど
 	protected static const float STILL_M = 1.5;
-	// 目的地のすぐそばでは、着いて止まっているのと見分けられない
-	protected static const float ARRIVED_MARGIN_M = 1.5;
 	// 休止していた兵士や、意識のなかった兵士は、見直しから外れていた。その間、同じ所にいたことを、止まったと数えない
 	protected static const float UNSEEN_MS = 2500;
 	// 見つからなかったときと、回り込んでもまた止まったときに、すぐに探し直さない
@@ -49,13 +47,14 @@ class SKM_SquadDetour
 			return;
 
 		m_fNextUpdateMs = nowMs + UPDATE_INTERVAL_MS;
+		SKM_SquadMovement movement = utility.SKM_GetMovement();
 		bool searched = false;
 		foreach (SCR_AIInfoComponent info : utility.m_aInfoComponents)
 		{
 			SCR_ChimeraAIAgent soldier = SKM_SquadAlertSensors.GetActiveAgent(info);
 			// 探すのは重いので、1回の見直しで1人だけにする。残りの兵士も、止まっている時間は数え続ける。
 			// 見ない回があると、UNSEEN_MS を超えて、数え直しになる
-			if (soldier && IsBlocked(soldier, info, nowMs) && !searched)
+			if (soldier && !movement.IsPlayer(soldier.GetControlledEntity()) && IsBlocked(soldier, info, nowMs) && !searched)
 				searched = StartDetour(soldier, nowMs);
 		}
 	}
@@ -84,7 +83,7 @@ class SKM_SquadDetour
 		vector pos = body.GetOrigin();
 		bool unseen = nowMs - watch.m_fSeenMs > UNSEEN_MS;
 		watch.m_fSeenMs = nowMs;
-		if (unseen || watch.m_Action != move || vector.DistanceSq(pos, watch.m_vPos) > STILL_M * STILL_M || !CanWalk(body, info) || HasArrived(move, pos))
+		if (unseen || watch.m_Action != move || vector.DistanceSq(pos, watch.m_vPos) > STILL_M * STILL_M || !CanWalk(body, info))
 		{
 			watch.Restart(move, pos, nowMs);
 			return false;
@@ -100,21 +99,11 @@ class SKM_SquadDetour
 	//------------------------------------------------------------------------------------------------
 	protected bool CanWalk(notnull ChimeraCharacter body, notnull SCR_AIInfoComponent info)
 	{
-		if (info.HasUnitState(EUnitState.IN_VEHICLE) || SCR_PossessingManagerComponent.GetPlayerIdFromControlledEntity(body) > 0)
+		if (info.HasUnitState(EUnitState.IN_VEHICLE))
 			return false;
 
 		CharacterControllerComponent controller = body.GetCharacterController();
 		return controller && !controller.IsClimbing();
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected bool HasArrived(notnull SCR_AIMoveIndividuallyBehavior move, vector pos)
-	{
-		// 回り道は、着けば終わる。曲がり角のすぐ手前で突き当たったのを、着いたと見ると、いつまでもやめない
-		if (SKM_DetourBehavior.Cast(move))
-			return false;
-
-		return vector.DistanceXZ(pos, GetDestination(move)) <= move.m_Radius.m_Value + ARRIVED_MARGIN_M;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -153,8 +142,9 @@ class SKM_SquadDetour
 		vector from = soldier.GetControlledEntity().GetOrigin();
 		vector destination = GetDestination(move);
 		SKM_DetourSearch search = new SKM_DetourSearch(pathfinding);
-		// まっすぐ行けるのに止まっているなら、塀などに突き当たったのではない。曲がり角を経由させても変わらない
-		if (search.IsWayClear(from, destination))
+		// すぐ先が空いているのに止まっているなら、塀などに突き当たったのではない。曲がり角を経由させても変わらない。
+		// 目的地のすぐそばで、着いたことにならずに止まっている兵士も、間に物がなければ、ここで外れる
+		if (search.IsAheadClear(from, destination))
 			return false;
 
 		array<vector> corners = {};

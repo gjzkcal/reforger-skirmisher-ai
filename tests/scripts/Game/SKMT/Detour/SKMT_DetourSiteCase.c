@@ -104,6 +104,17 @@ class SKMT_DetourSiteCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 兵士がいなければ、ケースを失敗で終えて、false を返す
+	protected bool IsSoldierHere()
+	{
+		if (m_Soldier && m_Soldier.GetControlledEntity())
+			return true;
+
+		Fail("the soldier is gone");
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected vector SoldierPos()
 	{
 		return m_Soldier.GetControlledEntity().GetOrigin();

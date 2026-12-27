@@ -1,4 +1,4 @@
-//! 個別の移動の途中で止まったと見た兵士と、回り道を渡した兵士を、ケースに伝える
+//! 個別の移動の途中で止まったと見た兵士と、回り道を渡した兵士を、ケースに伝える。部品も、ケースから直接呼べるようにする
 modded class SKM_SquadDetour
 {
 	//------------------------------------------------------------------------------------------------
@@ -22,5 +22,20 @@ modded class SKM_SquadDetour
 			current.OnSoldierDetoured(soldier);
 
 		return searched;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 止まったとみなされた後の、道を探して渡すところ
+	bool SKMT_StartDetour(notnull SCR_ChimeraAIAgent soldier, notnull AIActionBase move, float nowMs)
+	{
+		soldier.m_SKM_StillWatch = new SKM_StillWatch();
+		soldier.m_SKM_StillWatch.Restart(move, soldier.GetControlledEntity().GetOrigin(), nowMs);
+		return StartDetour(soldier, nowMs);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	vector SKMT_GetDestination(notnull SCR_AIMoveIndividuallyBehavior move)
+	{
+		return GetDestination(move);
 	}
 }
