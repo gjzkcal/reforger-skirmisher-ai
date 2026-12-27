@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Known limits and other mods
+    url: https://gjzkcal.github.io/reforger-skirmisher-ai/help/
+    about: Check whether it is already known.
+  - name: 今の限界と、ほかの Mod との関係
+    url: https://gjzkcal.github.io/reforger-skirmisher-ai/ja/help/
+    about: すでに分かっていることかを確かめられます。

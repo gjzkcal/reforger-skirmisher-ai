@@ -1,0 +1,23 @@
+# Changelog
+
+[日本語](CHANGELOG.ja.md)
+
+All notable changes for people who use the mod are listed here. The [guide](https://gjzkcal.github.io/reforger-skirmisher-ai/) explains each feature in detail. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/).
+
+The first number goes up only when you may have to change your server settings. Until 1.0.0, the second number goes up instead.
+
+## [Unreleased]
+
+Tested with Arma Reforger 1.9.0.42.
+
+### Added
+
+- **Vehicles:** The crew of an unarmed vehicle stays in when it notices an enemy, until the vehicle or someone in it is shot. Smoke alone no longer makes a crew get out; it leaves when the vehicle is about to catch fire. When an armed vehicle can no longer move, its gunner usually stays at the gun while the enemy is near.
+- **Voice:** Squads stay quiet until the enemy is likely to know where they are.
+- **Movement:** Squads that expect contact keep off roads, move in a staggered column and keep their weapons raised. When the enemy seems near, they move from one hiding place to the next, so they take longer to arrive. A soldier who gets stuck on an obstacle while moving alone is led around it where possible.
+- **Engagement:** Squads that have not been noticed move into cover and open fire together, after waiting 15 seconds at most. When an unseen shooter takes down a squad member, the squad hides and searches.
+- **Settings:** Each of these four groups can be switched off in the scenario or in the server's `config.json`.
+
+Some of these work differently in [squads with a player](https://gjzkcal.github.io/reforger-skirmisher-ai/features/#squads-you-command). For example, their voices are the same as in the base game.
+
+[Unreleased]: https://github.com/gjzkcal/reforger-skirmisher-ai/commits/main

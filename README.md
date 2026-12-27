@@ -8,7 +8,7 @@ Arma Reforger の AI の動きを変える Mod です。接敵が予想される
 >
 > **状態: 開発中。** 下の機能は、今のコードで動きます。Workshop には、まだ公開していません。
 
-**[Guide](https://gjzkcal.github.io/reforger-skirmisher-ai/)** | **[説明のページ (日本語)](https://gjzkcal.github.io/reforger-skirmisher-ai/ja/)**
+**[Guide](https://gjzkcal.github.io/reforger-skirmisher-ai/)** | **[説明のページ (日本語)](https://gjzkcal.github.io/reforger-skirmisher-ai/ja/)** | [Changelog](CHANGELOG.md) | [変更の履歴](CHANGELOG.ja.md)
 
 ## English
 

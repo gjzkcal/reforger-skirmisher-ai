@@ -1,0 +1,25 @@
+name: Feature / 機能の要望
+description: Suggest a new behaviour or an improvement. / 新しい動きや、改善の提案
+type: Feature
+body:
+  - type: textarea
+    id: purpose
+    attributes:
+      label: Purpose / 目的
+      description: What should the AI do, and in what situation? / どんな場面で、AI にどう動いてほしいか。
+    validations:
+      required: true
+  - type: textarea
+    id: background
+    attributes:
+      label: Background / 背景
+      description: What happens now, and why is it a problem? / 今はどうなっていて、何に困っているか。
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when / 完了の条件
+      description: Leave this empty if you are not sure. / 分からなければ、空のままで構いません。
+  - type: textarea
+    id: related
+    attributes:
+      label: Related / 関連

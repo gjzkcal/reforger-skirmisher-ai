@@ -12,6 +12,8 @@ description: ほかの Mod との関係、今の限界、不具合の知らせ�
 
 Arma Reforger 1.9.0.42 の、Windows の専用サーバーで確かめています。Linux のサーバーと家庭用ゲーム機では、まだ確かめていません。
 
+Mod の版ごとの変更は、[変更の履歴](https://github.com/gjzkcal/reforger-skirmisher-ai/blob/main/CHANGELOG.ja.md)に載せています。
+
 ## サーバーの負荷
 
 AI が約120人いる状況で測ると、サーバーのいちばん忙しい CPU スレッドの使用率の増加は、大きいときで約3ポイントでした。開発用の PC で、プレイヤーがいない状態で、通常より遅い診断用のサーバーを使った値なので、実際のサーバーでは変わります。
@@ -30,11 +32,11 @@ AI が約120人いる状況で測ると、サーバーのいちばん忙しい C
 
 ## 不具合を知らせる
 
-[GitHub の Issue](https://github.com/gjzkcal/reforger-skirmisher-ai/issues) に、日本語か英語で書いてください。次のことが分かると、調べやすくなります。
+[GitHub の Issue](https://github.com/gjzkcal/reforger-skirmisher-ai/issues/new/choose) に、日本語か英語で書いてください。次のことが分かると、調べやすくなります。
 
 - 何が起きたか、どうなると思っていたか
 - シナリオとマップ
-- サーバーに入れている、ほかの Mod
+- Mod の版と、サーバーに入れている、ほかの Mod
 - サーバーのログの `SKM,START` の行
 - その機能を[切っても](../setup/#機能を切る)起きるか
 
