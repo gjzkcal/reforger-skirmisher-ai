@@ -1,0 +1,32 @@
+name: 決まりごとのチェック
+
+# このチェックを、main のルールの必須の条件にすると、流れなかった PR はマージできなくなる。paths で絞らない
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node tools/check.mjs
+      # 入っている版は、実行環境の更新で変わり、関係のない PR が急に落ちうるので、版を固定して取る
+      - name: shellcheck
+        if: ${{ !cancelled() }}
+        env:
+          VERSION: v0.12.0
+          SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+        run: |
+          curl -sSfL --retry 3 -o /tmp/shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/$VERSION/shellcheck-$VERSION.linux.x86_64.tar.xz"
+          echo "$SHA256  /tmp/shellcheck.tar.xz" | sha256sum -c
+          tar -xJf /tmp/shellcheck.tar.xz -C /tmp
+          git ls-files -z '*.sh' | xargs -0 "/tmp/shellcheck-$VERSION/shellcheck"

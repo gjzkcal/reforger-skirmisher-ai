@@ -273,6 +273,34 @@ SKMT_HEADER='{6B2E8D41A7C35FA2}Configs/SKMT/Header_MovementOff.conf' SKM_SERVER_
   SKMT_EXPECT='SKMT,SETTINGS,vehicle=1,voice=1,movement=1,engagement=1' bash tools/test.sh run SETTINGS
   ```
 
+## ファイルを読むだけのチェック
+
+PR のたびに、GitHub Actions (`.github/workflows/check.yml`) が流す。ゲームを動かさずに分かることだけを見るので、コンパイルと自動テストの代わりにはならない。
+
+手元では、Node.js があれば、1秒ほどで終わる。まだコミットしていないファイルも見る。
+
+```
+node tools/check.mjs
+```
+
+| 見ること | 中身 |
+|---|---|
+| 本体のファイルを上書きしない | 種類のフォルダのすぐ下 (スクリプトは `scripts/Game/` のすぐ下) の、`addon/` は `SKM/`、`tests/` は `SKMT/`、`bench/` は `SKMB/` に、プロジェクトの直下のものを除く、すべてのファイルがある (例: `Configs/SKM/`)。本体に同じ名前のフォルダはないので、パスが重ならない |
+| リソースの GUID | `.meta` がリソースの隣にあり、書かれたパスが置き場所と合う。GUID が重ならない。スクリプト、設定、道具、文書 (`.claude/` を除く) からの参照が、`.meta` と合う。依存していないプロジェクトのリソースを、参照していない |
+| 名前 | 足したクラス、列挙、`typedef` に、フォルダごとの接頭辞が付いている |
+| 公開しないもの | PC のユーザー名を含むパスがない |
+
+次のものは、見ない。
+
+- 本体のリソースへの参照が正しいか。本体のファイルを、GitHub の上に置けないため。本体のリソースを、GUID を残したまま写したものも、見つけられないことがある
+- 本体のクラスに足したメンバーとメソッドの名前に、`SKM_` が入っているか
+
+シェルスクリプトは、同じワークフローが、shellcheck で調べる。手元で調べるときは、[shellcheck の公開先](https://github.com/koalaman/shellcheck/releases) から、ワークフローに書いた版を入れ、リポジトリの直下で流す。Windows で改行が CRLF になっていると、行ごとに指摘が出るので、外して渡す。
+
+```
+for f in tools/*.sh; do tr -d '\r' < "$f" | shellcheck -; done
+```
+
 ## サーバーの負荷
 
 目標は、AI が120人ほどいる状況で、次の2つを満たすこと。
