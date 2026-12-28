@@ -5,11 +5,40 @@ description: How to add Skirmisher AI to a server, switch features off, and chec
 
 ## Install
 
-:::note[Not on the Workshop yet]
-The mod ID and the installation steps will be added here when the mod is published.
-:::
+The mod is on the [Workshop](https://reforger.armaplatform.com/workshop/6B2E8D41A7C35F90) as a test version. It is unlisted, so it does not appear in searches. The mod ID is `6B2E8D41A7C35F90`.
 
-To try the current development version on a Windows PC with Arma Reforger from Steam:
+To add it to a dedicated server:
+
+1. Open the server's `config.json`.
+2. Add the mod to `mods` inside `game`. If the list already has other mods, add this one to it.
+3. Restart the server. It downloads the mod when it starts.
+
+```json
+{
+  "game": {
+    "mods": [
+      {
+        "modId": "6B2E8D41A7C35F90",
+        "name": "Skirmisher AI"
+      }
+    ]
+  }
+}
+```
+
+The server uses the newest version. To stay on one version, add `"version"` next to the name:
+
+```json
+{
+  "modId": "6B2E8D41A7C35F90",
+  "name": "Skirmisher AI",
+  "version": "0.1.0"
+}
+```
+
+### Try the development version
+
+To try the current code on a Windows PC with Arma Reforger from Steam:
 
 1. Download the code from [GitHub](https://github.com/gjzkcal/reforger-skirmisher-ai).
 2. Double-click `tools\play.bat`.
@@ -20,10 +49,6 @@ If the game is not in Steam's default folder, set the environment variable `SKM_
 
 ## Switch features off
 
-:::note
-These steps are for servers that load the mod from the Workshop, so you can use them once it is published. They have not been tried with a Workshop copy yet.
-:::
-
 Every feature is on by default. To switch one off:
 
 1. Open the server's `config.json`.
@@ -31,7 +56,7 @@ Every feature is on by default. To switch one off:
 3. Add the setting under `missionHeader`, with the value `0`.
 4. Restart the server.
 
-This example switches off the voice feature only:
+This example switches off the voice feature only. If the file already has `game`, for example with `mods`, add `gameProperties` inside it. Do not write a second `game`.
 
 ```json
 {

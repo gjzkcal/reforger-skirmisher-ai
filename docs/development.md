@@ -410,7 +410,8 @@ SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash tools/config-check.sh
 - 自動テストの `parallel` や、負荷の測定 (`tools/bench.sh`) とは、同時に流せない
 - 起動パラメータ `-MissionHeader` で渡すヘッダーは、このスクリプトでは見ない。`tools/test.sh` に `SKMT_HEADER` と `SKMT_EXPECT` を渡して見る
 - 設定ファイルでの起動は、Workshop に上がっている Mod のほかは、手元の Mod を外してしまう。外されないのは、公式の追加データ (`addons/rally`) だけなので、スクリプトは、この Mod のコピーを、その代わりに読み込ませる。外のサービスにはつながない
-- サーバーは、ワールドを読み込んだ所で終わる。見ているのは、読んだ設定の値までで、Workshop から入れた Mod での動きは、まだ確かめていない
+- サーバーは、ワールドを読み込んだ所で終わる。見ているのは、読んだ設定の値まで
+- Workshop から入れた Mod でも、設定は効く。Unlisted の 0.1.0 を、ID だけを書いた `config.json` で専用サーバー 1.9.0.42 に入れ、`SKM,START` の行で確かめた (2026-12-28)。既定ではすべて 1、`m_bSKM_Voice` を 0 にすると `voice=0` になった。`"version": "0.1.0"` を書いた形でも入る。見たのは、シナリオが始まる所まで
 
 項目を、1つのオブジェクトにまとめる書き方 (`"m_SKM_Settings": { "m_bVoice": 0 }`) は、使えない。設定ファイルから作られるオブジェクトには、既定値が入らず、書かなかった項目が、すべて無効になる (2026-12-26 に確かめた)。
 
@@ -838,13 +839,17 @@ SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash "$PACK/run/tools/test.
 
 ### 上げる
 
-パッケージを試したときの `main` のまま、`addon/addon.gproj` を Workbench で開き、「Workbench」メニューの「Publish Project」で上げる。公式の手引きは [Mod Publishing Process](https://community.bistudio.com/wiki/Arma_Reforger:Mod_Publishing_Process)。まだ上げたことがないので、画面の細かい手順と、版を `0.1.0` の形で指定できるかは、最初に上げるときに確かめて、ここに書く。
+パッケージを試したときの `main` のまま、Arma Reforger Tools (Workbench) で上げる。2026-12-28、1.9.0.42 の画面で確かめた手順。
 
-### 最初に上げた後
+1. Workbench が「Arma Reforger base game project not found!」と出したら、ゲーム本体のフォルダの `addons/data/ArmaReforger.gproj` を選ぶ
+2. `addon/addon.gproj` を開き、公開の画面 (Publish Project) を出す。使った Bohemia のアカウントが、Mod の持ち主になる
+3. [Workshop に載せる内容](workshop/README.md) の値を入れる。版は、`0.1.0` の形で指定できる。ライセンス、版、公開範囲は、初めの値のままにしない
+4. 「Publish」を、1回だけ押す。アップロードは数秒で終わるが、Workshop 側の処理は、その後も続く。処理の間は、[Mod のページ](https://reforger.armaplatform.com/workshop/6B2E8D41A7C35F90)が 404 になり、もう一度押すと「is still being processed」で断られる。初めの版は、20分以内にページが開いた。待つ間に、版の番号を上げない
 
-- 説明のページの、入れ方と設定 (英語と日本語の `setup.md`) に、Mod の ID と入れる手順を書く
-- 「Workshop にはまだない」という注記を直す。`README.md`、説明のページのトップと `setup.md`
-- Workshop から入れた Mod で、`config.json` の設定が効くかを、ログの `SKM,START` の行で確かめる
+### 上げた後
+
+- 上げたコミットに、タグを付けて push する
+- Mod のページで、版、ゲームの版、ライセンスを確かめる
 
 ## 説明のページ
 

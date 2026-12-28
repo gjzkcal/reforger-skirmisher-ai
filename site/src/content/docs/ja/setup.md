@@ -5,11 +5,40 @@ description: Skirmisher AI をサーバーに入れる方法、機能の切り�
 
 ## 入れ方
 
-:::note[Workshop には、まだありません]
-Mod の ID と入れる手順は、公開したときにここへ載せます。
-:::
+[Workshop](https://reforger.armaplatform.com/workshop/6B2E8D41A7C35F90) で、テスト版として公開しています。検索には出ません。Mod の ID は `6B2E8D41A7C35F90` です。
 
-開発中の版は、Steam 版の Arma Reforger が入った Windows の PC で試せます。
+専用サーバーには、次のように入れます。
+
+1. サーバーの `config.json` を開きます。
+2. `game` の中の `mods` に、この Mod を足します。ほかの Mod があれば、その並びに加えます。
+3. サーバーを再起動します。起動するときに、Mod がダウンロードされます。
+
+```json
+{
+  "game": {
+    "mods": [
+      {
+        "modId": "6B2E8D41A7C35F90",
+        "name": "Skirmisher AI"
+      }
+    ]
+  }
+}
+```
+
+使われるのは、いちばん新しい版です。版を固定するときは、名前の次に `"version"` を足します。
+
+```json
+{
+  "modId": "6B2E8D41A7C35F90",
+  "name": "Skirmisher AI",
+  "version": "0.1.0"
+}
+```
+
+### 開発中の版を試す
+
+今のコードは、Steam 版の Arma Reforger が入った Windows の PC で試せます。
 
 1. [GitHub](https://github.com/gjzkcal/reforger-skirmisher-ai) からコードをダウンロードします。
 2. `tools\play.bat` をダブルクリックします。
@@ -20,10 +49,6 @@ Mod を読み込んだ状態でゲームが起動し、Arland の Game Master �
 
 ## 機能を切る
 
-:::note[メモ]
-Workshop から Mod を入れたサーバー向けの手順なので、使えるのは公開した後です。Workshop から入れた Mod では、まだ試していません。
-:::
-
 機能は、初めはすべて有効です。切るときは、次のようにします。
 
 1. サーバーの `config.json` を開きます。
@@ -31,7 +56,7 @@ Workshop から Mod を入れたサーバー向けの手順なので、使える
 3. その中の `missionHeader` に、切りたい機能の項目を、値 `0` で書きます。
 4. サーバーを再起動します。
 
-次の例は、声の機能だけを切ります。
+次の例は、声の機能だけを切ります。`mods` などを書いた `game` がすでにあれば、その中に `gameProperties` を並べます。`game` を2つ書かないでください。
 
 ```json
 {

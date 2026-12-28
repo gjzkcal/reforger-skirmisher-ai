@@ -4,9 +4,9 @@ An AI behaviour mod for Arma Reforger. It makes AI soldiers move and fight with 
 
 Arma Reforger の AI の動きを変える Mod です。接敵が予想されるときに道路を歩かない、見つかる前に叫ばない、撃つ前に隠れる、といった用心深い動きをさせます。
 
-> **Status: in development.** The features below work in the current code, but the mod is not on the Workshop yet.
+> **Status: test version.** The mod is on the [Workshop](https://reforger.armaplatform.com/workshop/6B2E8D41A7C35F90) as an unlisted test version, so it does not appear in searches. Distances and timings may still change.
 >
-> **状態: 開発中。** 下の機能は、今のコードで動きます。Workshop には、まだ公開していません。
+> **状態: テスト版。** [Workshop](https://reforger.armaplatform.com/workshop/6B2E8D41A7C35F90) で、検索に出ないテスト版として公開しています。距離や時間は、これから変わることがあります。
 
 **[Guide](https://gjzkcal.github.io/reforger-skirmisher-ai/)** | **[説明のページ (日本語)](https://gjzkcal.github.io/reforger-skirmisher-ai/ja/)** | [Changelog](CHANGELOG.md) | [変更の履歴](CHANGELOG.ja.md)
 
