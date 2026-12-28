@@ -56,8 +56,11 @@ Moving between hiding places takes longer. In one test over about 160 m, a squad
 |---|---|
 | Soldiers open fire as soon as they see an enemy | A squad that has not been noticed first moves into cover with a line of fire, then opens fire together. It waits 15 seconds at most |
 | When an unseen shooter drops someone, the squad does not hide as a whole | The whole squad hides from the direction of the shots, and soldiers take turns looking for the shooter |
+| Soldiers behind a bush lose sight of the enemy, and have to leave the bush to shoot | Soldiers see and shoot through a bush within about 2 m of them. If the enemy takes cover, they keep firing at the last seen position for a short time |
 
 A squad does not wait if it is shot at, if the enemy is within 50 m, or if the target is a vehicle or an aircraft.
+
+Only a bush, or a young tree about as tall as a bush, right next to the soldier is see-through. Walls, large trees, smoke and bushes farther away still block the view, and the enemy sees the soldier no better than before.
 
 ## Squads you command
 

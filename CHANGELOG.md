@@ -8,6 +8,10 @@ The first number goes up only when you may have to change your server settings. 
 
 ## [Unreleased]
 
+### Added
+
+- **Engagement:** Soldiers can see and shoot through a bush right next to them. They no longer lose sight of an enemy in the open because of the leaves they hide behind. When that enemy takes cover, they keep firing for a short time at the place where they last saw them.
+
 ## [0.1.0] - 2026-12-28
 
 Tested with Arma Reforger 1.9.0.42.

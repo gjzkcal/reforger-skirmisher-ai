@@ -75,7 +75,7 @@ Mod を読み込んだ状態でゲームが起動し、Arland の Game Master �
 | `m_bSKM_Vehicle` | [車両](../features/#車両): 車両からすぐに降りない |
 | `m_bSKM_Voice` | [声](../features/#声): 見つかるまで声を出さない |
 | `m_bSKM_Movement` | [移動](../features/#移動): 道路を避ける、隠れながら進む、障害物を回り込む |
-| `m_bSKM_Engagement` | [交戦](../features/#交戦): 隠れてから撃つ、見えない相手から隠れて探す |
+| `m_bSKM_Engagement` | [交戦](../features/#交戦): 隠れてから撃つ、見えない相手から隠れて探す、自分のそばの茂み越しに撃つ |
 
 残したい機能は、書かなくて構いません。書かなかった機能は、シナリオの設定に従います。
 

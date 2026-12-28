@@ -12,6 +12,6 @@ modded class SCR_MissionHeader
 	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads that expect contact avoid roads, move in a staggered column, keep their weapons raised and, once the enemy is thought to be near, move from cover to cover. Soldiers who get stuck against an obstacle while moving on their own are led around it.", category: "Skirmisher AI")]
 	bool m_bSKM_Movement;
 
-	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads take cover before opening fire, and hide when hit by an unseen shooter.", category: "Skirmisher AI")]
+	[Attribute(defvalue: "1", uiwidget: UIWidgets.CheckBox, desc: "Squads take cover before opening fire, and hide when hit by an unseen shooter. Soldiers can see and shoot through a bush right next to them.", category: "Skirmisher AI")]
 	bool m_bSKM_Engagement;
 }

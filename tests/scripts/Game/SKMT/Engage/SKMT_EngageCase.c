@@ -337,7 +337,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 
 	//------------------------------------------------------------------------------------------------
 	//! 手に持つ武器の、弾倉の残り。弾倉がなければ、-1
-	protected static int GetAmmo(notnull IEntity body)
+	static int GetAmmo(notnull IEntity body)
 	{
 		BaseMagazineComponent magazine = GetMagazine(body);
 		if (!magazine)
