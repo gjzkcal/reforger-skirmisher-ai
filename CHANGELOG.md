@@ -8,6 +8,8 @@ The first number goes up only when you may have to change your server settings. 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 Tested with Arma Reforger 1.9.0.42.
 
 ### Added
@@ -20,4 +22,5 @@ Tested with Arma Reforger 1.9.0.42.
 
 Some of these work differently in [squads with a player](https://gjzkcal.github.io/reforger-skirmisher-ai/features/#squads-you-command). For example, their voices are the same as in the base game.
 
-[Unreleased]: https://github.com/gjzkcal/reforger-skirmisher-ai/commits/main
+[Unreleased]: https://github.com/gjzkcal/reforger-skirmisher-ai/compare/v0.1.0...main
+[0.1.0]: https://github.com/gjzkcal/reforger-skirmisher-ai/releases/tag/v0.1.0

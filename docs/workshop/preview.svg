@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <rect width="1280" height="720" fill="#2f3812"/>
+  <path d="M0 560L640 200l640 360v160H0z" fill="#3b4617"/>
+  <path d="M0 720L640 360l640 360z" fill="#55641d"/>
+  <g fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M560 215l80-70 80 70M560 295l80-70 80 70"/>
+  </g>
+  <text x="640" y="480" fill="#fff" font-family="Segoe UI, Arial, sans-serif" font-size="120" font-weight="700" text-anchor="middle">Skirmisher AI</text>
+  <text x="640" y="555" fill="#e4e8d3" font-family="Segoe UI, Arial, sans-serif" font-size="42" text-anchor="middle">Off the road. Quiet. Cover first, then fire.</text>
+</svg>

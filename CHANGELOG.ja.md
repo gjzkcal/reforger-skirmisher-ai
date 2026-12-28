@@ -8,6 +8,8 @@ Mod を使う人に関わる変更を、版ごとに載せます。機能の詳�
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 Arma Reforger 1.9.0.42 で確かめています。
 
 ### Added (追加)
@@ -20,4 +22,5 @@ Arma Reforger 1.9.0.42 で確かめています。
 
 [プレイヤーの分隊](https://gjzkcal.github.io/reforger-skirmisher-ai/ja/features/#プレイヤーの分隊)では、一部の働き方が違います。たとえば、声はゲーム本体のままです。
 
-[Unreleased]: https://github.com/gjzkcal/reforger-skirmisher-ai/commits/main
+[Unreleased]: https://github.com/gjzkcal/reforger-skirmisher-ai/compare/v0.1.0...main
+[0.1.0]: https://github.com/gjzkcal/reforger-skirmisher-ai/releases/tag/v0.1.0

@@ -791,6 +791,46 @@ SKM_HidingSpot spot = utility.SKM_GetHidingSpots().Take(soldier, SKM_EHidePurpos
 - 軍事の陣営でない分隊の声は、止めない。その分隊には、露呈のきっかけが届かないので、止めると、ずっと声が出なくなる
 - 本体は、プレイヤーから遠い兵士 (LOD が 0 でない) の声を、もともと出さない。この Mod が効くのは、プレイヤーの近くにいる分隊
 
+## Workshop に上げる
+
+版の切り方は、[作業の進め方](../.claude/rules/workflow.md) の「変更の履歴と版」。載せる文章と画像は、[Workshop に載せる内容](workshop/README.md)。
+
+### 上げる前に、パッケージを試す
+
+版を切った PR が `main` に入ってから、`main` を最新にして始める。`git status --porcelain --untracked-files=all addon` が、何も出さないことを確かめる。試すのはコミットした内容、上げるのは手元の `addon/` なので、違いがあると、試していないものが上がる。
+
+上げるときと同じく、Workbench にパッケージ (`data.pak`) を作らせ、それを読み込んだ専用サーバーで、自動テストを流す。`addon/` から直接流すテストでは、パッケージに入らなかったファイルに気づけない。
+
+Workbench は、Steam にログインした状態で動く。同じ Steam のアカウントのほかの Arma を閉じてから、Git Bash で、リポジトリの直下から実行する。`PACK` には、リポジトリの外の、まだないフォルダを入れる。
+
+```
+PACK='<作業用のフォルダ>'
+STEAM='/c/Program Files (x86)/Steam/steamapps/common'
+mkdir "$PACK" "$PACK/src" "$PACK/run"
+git archive HEAD addon | tar -x -C "$PACK/src"
+git archive HEAD tests tools | tar -x -C "$PACK/run"
+"$STEAM/Arma Reforger Tools/Workbench/ArmaReforgerWorkbenchSteamDiag.exe" -wbModule=ResourceManager \
+  -addonsDir "$(cygpath -w "$STEAM/Arma Reforger/addons"),$(cygpath -w "$PACK/src")" \
+  -gproj "$(cygpath -w "$PACK/src/addon/addon.gproj")" \
+  -packAddon -packAddonDir "$(cygpath -w "$PACK/run/addon")" -wbSilent -noThrow
+ls "$PACK/run/addon"          # addon.gproj、data.pak、resourceDatabase.rdb
+SKM_SERVER_DIR='<専用サーバーのフォルダ>' bash "$PACK/run/tools/test.sh" parallel BASIC,ROAD 30
+```
+
+- Workbench は、12秒ほどで自分から閉じる。ログに「Packaging project successful」と出る (2026-12-28、Arma Reforger Tools 1.9.0.42)
+- `ROAD` を入れるのは、`addon/Configs/` のファイルを使う機能だから。スクリプトだけでなく、設定のファイルもパッケージから読めることが分かる
+- 元のリポジトリの `parallel`、`bench.sh`、`config-check.sh` が動いていないときに流す。写しからの実行とは、ロックが別なので、重なっても止まらず、ポートを取り合う
+
+### 上げる
+
+パッケージを試したときの `main` のまま、`addon/addon.gproj` を Workbench で開き、「Workbench」メニューの「Publish Project」で上げる。公式の手引きは [Mod Publishing Process](https://community.bistudio.com/wiki/Arma_Reforger:Mod_Publishing_Process)。まだ上げたことがないので、画面の細かい手順と、版を `0.1.0` の形で指定できるかは、最初に上げるときに確かめて、ここに書く。
+
+### 最初に上げた後
+
+- 説明のページの、入れ方と設定 (英語と日本語の `setup.md`) に、Mod の ID と入れる手順を書く
+- 「Workshop にはまだない」という注記を直す。`README.md`、説明のページのトップと `setup.md`
+- Workshop から入れた Mod で、`config.json` の設定が効くかを、ログの `SKM,START` の行で確かめる
+
 ## 説明のページ
 
 Mod を使う人に向けた説明を、`site/` に置く。Astro の Starlight で作り、`main` に入ると、GitHub Actions (`.github/workflows/site.yml`) が GitHub Pages に公開する。PR では、ビルドとリンクの確認だけをする。
