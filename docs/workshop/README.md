@@ -5,11 +5,11 @@ Workbench の「Publish Project」の画面に入れる値。機能や設定を�
 | 項目 | 値 |
 |---|---|
 | 名前 | Skirmisher AI |
-| 作業フォルダ | リポジトリの外 |
 | プレビュー画像 | `docs/workshop/preview.png`。元は、同じ場所の `preview.svg` |
+| 分類 (Category) | `SYSTEMS` |
 | 版 | CHANGELOG のいちばん新しい見出しと同じ番号 |
-| 公開範囲 | Unlisted (検索に出ない)。一般に公開するときに Public にする |
-| ライセンス | APL-SA |
+| 公開範囲 | Unlisted (検索に出ない)。初めは Public になっている。一般に公開するときに Public にする |
+| ライセンス | APL-SA。初めは APL になっている |
 
 ## 概要 (Summary)
 
