@@ -40,7 +40,7 @@ Some of these work differently in squads that have a player in them or are comma
 
 WHAT STAYS THE SAME
 
-Aim and reaction time are not adjusted. Squads act only on what they have seen, heard or been told. Waypoints are never removed or reordered, but an AI squad that is hiding or preparing to fire may finish that before it follows a newly added one.
+Once both sides are shooting, soldiers fight much as they do in the base game. Aim and reaction time are not adjusted. Squads act only on what they have seen, heard or been told. Waypoints are never removed or reordered, but an AI squad that is hiding or preparing to fire may finish that before it follows a newly added one.
 
 SETTINGS
 
