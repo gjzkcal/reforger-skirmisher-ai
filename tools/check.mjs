@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 
 // フォルダと、その中のクラスとフォルダの名前に付ける接頭辞
-const PROJECTS = { addon: 'SKM', tests: 'SKMT', bench: 'SKMB' };
+const PROJECTS = { addon: 'SKM', tests: 'SKMT', bench: 'SKMB', demo: 'SKMD' };
 // 手で付けた GUID の、そろえてある先頭。これで始まるのに、どこにもないものは、書き間違いとみなす
 const OWN_GUID_START = '6B2E8D41A7C35F';
 // 下の道具が、一時のコピーに作るリソース。.meta はリポジトリにない

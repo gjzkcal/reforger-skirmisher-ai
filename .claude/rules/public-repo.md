@@ -28,4 +28,4 @@
 ## 公開する Mod に入れるもの
 
 - Workshop に上げるのは、`addon/` だけ
-- `tests/`、`tools/`、`docs/`、`site/`、`.claude/` は、Mod の利用者には配らない
+- `tests/`、`bench/`、`demo/`、`tools/`、`docs/`、`site/`、`.claude/` は、Mod の利用者には配らない
