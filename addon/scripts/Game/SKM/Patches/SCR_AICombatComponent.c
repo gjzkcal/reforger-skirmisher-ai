@@ -1,7 +1,9 @@
-//! 兵士の戦闘のコンポーネント。撃たれたことを、分隊の警戒の段階と、乗っている車両の記録に伝える。自分のそばの茂み越しに、敵を見る
+//! 兵士の戦闘のコンポーネント。撃たれたことを、分隊の警戒の段階と、乗っている車両の記録に伝える。自分のそばの茂み越しに、敵を見る。
+//! 自動装填の砲の砲手に、装填の間も、目標を保たせる
 modded class SCR_AICombatComponent
 {
 	protected ref SKM_OwnBushSight m_SKM_OwnBush;
+	protected ref SKM_ReloadHold m_SKM_ReloadHold;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Event_OnDamage(BaseDamageContext damageContext)
@@ -40,7 +42,64 @@ modded class SCR_AICombatComponent
 		out bool outRetreatTargetChanged, out bool outCompartmentChanged)
 	{
 		SKM_UpdateOwnBush();
+		SKM_PostponeWhileReloading();
 		super.EvaluateWeaponAndTarget(outWeaponEvent, outSelectedTargetChanged, outPrevTarget, outCurrentTarget, outRetreatTargetChanged, outCompartmentChanged);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体の選び直しを延ばす。本体が、間隔を空けるために「変化なし」で戻る道を通るので、目標も武器も、撃つ行動も、そのまま残る
+	// (1.9.0.42、2026-12-30 に、本体のスクリプトと専用サーバーで確かめた)
+	protected void SKM_PostponeWhileReloading()
+	{
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		if (nowMs < m_fNextWeaponTargetEvaluation_ms)
+			return;
+
+		if (m_SKM_ReloadHold)
+			m_SKM_ReloadHold.Release();
+
+		if (!m_SelectedTarget || !m_AIInfo.HasUnitState(EUnitState.IN_TURRET))
+			return;
+
+		// 別の銃座に移った直後は、選んでいる砲が、前の席のもの。本体に、今の席の武器を選ばせる
+		if (m_CompartmentAccess.GetCompartment() != m_WeaponEvaluationCompartment)
+			return;
+
+		if (!Replication.IsServer() || !SKM_Settings.Get().m_bVehicle)
+			return;
+
+		// 装甲車両を撃つ行動は、シナリオの降車の命令より優先される。本体では、撃つたびに途切れるので、装填の間に命令が通る
+		if (m_Utility && m_Utility.FindActionOfType(SCR_AIGetOutVehicle))
+			return;
+
+		if (!m_SKM_ReloadHold)
+			m_SKM_ReloadHold = new SKM_ReloadHold();
+
+		if (!m_SKM_ReloadHold.ShouldKeep(nowMs, m_SelectedTarget, m_SelectedWeaponComp, m_iSelectedMuzzle, m_WeaponTargetSelector))
+			return;
+
+		m_fNextWeaponTargetEvaluation_ms = nowMs + SKM_ReloadHold.POSTPONE_MS;
+		SKM_TrackHeldTarget();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体は、選び直しのときに、敵が見えなくなったのに気づき、その時の位置を、隠れた場所として覚える。延ばしている間も
+	// 気づかせないと、装填が済んだ時の、見ていない位置を覚えて、そこを撃つ (1.9.0.42、2026-12-30)
+	protected void SKM_TrackHeldTarget()
+	{
+		bool visible = IsTargetVisible(m_SelectedTarget);
+		if (visible == m_SelectedTargetVisible)
+			return;
+
+		m_SelectedTargetVisible = visible;
+		if (!visible)
+			m_SelectedTargetDestinationPos = m_SelectedTarget.GetTargetEntity().GetOrigin();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool SKM_IsWaitingForReload()
+	{
+		return m_SKM_ReloadHold && m_SKM_ReloadHold.IsWaiting();
 	}
 
 	//------------------------------------------------------------------------------------------------

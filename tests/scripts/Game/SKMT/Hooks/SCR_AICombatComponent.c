@@ -1,5 +1,6 @@
 //! 本体が、銃が向かないとして、銃座から降ろそうとしたかと、兵士の目標が変わったかを、テストの記録に控える。
-//! 降ろし方と、目標の選び方そのものは、変えない。手りゅう弾のケースの分隊にだけ、選べる武器の種類を絞る
+//! 降ろし方と、目標の選び方そのものは、変えない。手りゅう弾のケースの分隊にだけ、選べる武器の種類を絞る。
+//! 銃座を移るケースの砲手には、移り終わるまで、選び直しをさせない
 modded class SCR_AICombatComponent
 {
 	//------------------------------------------------------------------------------------------------
@@ -40,6 +41,11 @@ modded class SCR_AICombatComponent
 		out BaseTarget outPrevTarget, out BaseTarget outCurrentTarget,
 		out bool outRetreatTargetChanged, out bool outCompartmentChanged)
 	{
+		// 移る途中に選び直すと、前の席の砲を手放してしまい、移った先で手放すかを見られない
+		SKMT_ReloadCase reloadCase = SKMT_ReloadCase.Cast(SKMT_Runner.GetCurrentCase());
+		if (reloadCase && reloadCase.IsMovingSeat(this))
+			return;
+
 		// 本体は、このメソッドの中では、破片手りゅう弾を投げさせないときだけ、除く種類の一覧を使う (SCR_AIGroupInfoComponent の書き換えで、いつもそうさせる)。
 		// 一覧は、すべての兵士で1つなので、この兵士が選ぶ間だけ差し替える (1.9.0.42、2026-12-26 に、本体のスクリプトで確かめた)
 		SKMT_GrenadeCase grenadeCase = SKMT_GrenadeCase.Cast(SKMT_Runner.GetCurrentCase());
