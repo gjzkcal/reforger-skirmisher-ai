@@ -75,7 +75,7 @@ This example switches off the voice feature only. If the file already has `game`
 | `m_bSKM_Vehicle` | [Vehicles](../features/#vehicles): crews stay in their vehicles |
 | `m_bSKM_Voice` | [Voice](../features/#voice): soldiers stay quiet until found |
 | `m_bSKM_Movement` | [Movement](../features/#movement): squads avoid roads, move between hiding places, and get around obstacles |
-| `m_bSKM_Engagement` | [Engagement](../features/#engagement): squads take cover before firing, and hide from unseen shooters |
+| `m_bSKM_Engagement` | [Engagement](../features/#engagement): squads take cover before firing, hide from unseen shooters, and shoot through their own bush |
 
 Leave out the features you want to keep. A feature you do not list follows the scenario.
 

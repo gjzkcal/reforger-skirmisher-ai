@@ -326,7 +326,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected static BaseMagazineComponent GetMagazine(notnull IEntity body)
+	static BaseMagazineComponent GetMagazine(notnull IEntity body)
 	{
 		BaseWeaponManagerComponent weapons = BaseWeaponManagerComponent.Cast(body.FindComponent(BaseWeaponManagerComponent));
 		if (!weapons || !weapons.GetCurrentWeapon())

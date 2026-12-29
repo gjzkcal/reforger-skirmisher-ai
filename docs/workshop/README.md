@@ -34,7 +34,7 @@ Voice: Squads stay quiet until the enemy is likely to know where they are. Cries
 
 Movement: Squads that expect contact keep off roads, spread out and keep their weapons raised. When the enemy seems near, they move from one hiding place to the next, so they take longer to arrive. A soldier who gets stuck on an obstacle while moving alone is led around it where possible.
 
-Engagement: Squads that have not been noticed move into cover and open fire together. When an unseen shooter takes down a squad member, the squad hides and searches.
+Engagement: Squads that have not been noticed move into cover and open fire together. When an unseen shooter takes down a squad member, the squad hides and searches. Soldiers can see and shoot through a bush right next to them.
 
 Some of these work differently in squads that have a player in them or are commanded by one.
 
