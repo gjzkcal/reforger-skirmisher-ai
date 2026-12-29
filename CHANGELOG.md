@@ -11,7 +11,7 @@ The first number goes up only when you may have to change your server settings. 
 ### Added
 
 - **Engagement:** Soldiers can see and shoot through a bush right next to them. They no longer lose sight of an enemy in the open because of the leaves they hide behind. When that enemy takes cover, they keep firing for a short time at the place where they last saw them.
-- **Vehicles:** Gunners of tanks with an autoloader keep aiming at an armored vehicle while the next round is loaded. They no longer drop the target after every shot, so they fire again sooner. The base game has no such tank, so you will only notice this with mods that add one.
+- **Vehicles:** Gunners of tanks with an autoloader keep aiming at an armored vehicle while the next round is loaded. They no longer drop the target after every shot, so they fire again a little sooner. The base game has no such tank, so you will only notice this with mods that add one.
 
 ## [0.1.0] - 2026-12-28
 

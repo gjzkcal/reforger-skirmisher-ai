@@ -2,9 +2,9 @@
 modded class SKM_ReloadHold
 {
 	//------------------------------------------------------------------------------------------------
-	override bool ShouldKeep(float nowMs, notnull BaseTarget target, BaseWeaponComponent weapon, int muzzleId, notnull AIWeaponTargetSelector selector)
+	override bool ShouldKeep(float nowMs, notnull BaseTarget target, BaseWeaponComponent weapon, int muzzleId, BaseCompartmentSlot seat, notnull AIWeaponTargetSelector selector)
 	{
-		bool keep = super.ShouldKeep(nowMs, target, weapon, muzzleId, selector);
+		bool keep = super.ShouldKeep(nowMs, target, weapon, muzzleId, seat, selector);
 		SKMT_ReloadCase reloadCase = SKMT_ReloadCase.Cast(SKMT_Runner.GetCurrentCase());
 		if (reloadCase)
 			reloadCase.NoteAnswer(weapon, keep);
@@ -13,12 +13,29 @@ modded class SKM_ReloadHold
 	}
 
 	//------------------------------------------------------------------------------------------------
-	override protected bool IsSingleShotCannon(notnull BaseWeaponComponent weapon, notnull BaseMuzzleComponent muzzle)
+	//! 角度を見せかけていないケースでは、本物の値
+	float SKMT_GetElevation(BaseCompartmentSlot seat)
+	{
+		return GetElevation(seat);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected float GetElevation(BaseCompartmentSlot seat)
+	{
+		SKMT_ReloadCase reloadCase = SKMT_ReloadCase.Cast(SKMT_Runner.GetCurrentCase());
+		if (reloadCase && reloadCase.PretendsSwing())
+			return reloadCase.SwingDeg();
+
+		return super.GetElevation(seat);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected int GetCapacity(notnull BaseMuzzleComponent muzzle)
 	{
 		SKMT_ReloadCase reloadCase = SKMT_ReloadCase.Cast(SKMT_Runner.GetCurrentCase());
 		if (reloadCase && reloadCase.PretendsSingleShot())
-			return weapon.GetWeaponType() == EWeaponType.WT_AUTOCANNON;
+			return 1;
 
-		return super.IsSingleShotCannon(weapon, muzzle);
+		return super.GetCapacity(muzzle);
 	}
 }

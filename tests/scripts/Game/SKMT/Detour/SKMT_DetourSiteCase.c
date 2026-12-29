@@ -30,13 +30,6 @@ class SKMT_DetourSiteCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected vector OnGround(vector pos)
-	{
-		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
-		return pos;
-	}
-
-	//------------------------------------------------------------------------------------------------
 	protected void Prepare()
 	{
 		KeepAwake(m_Group);

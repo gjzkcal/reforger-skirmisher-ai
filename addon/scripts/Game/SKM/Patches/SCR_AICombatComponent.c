@@ -68,14 +68,13 @@ modded class SCR_AICombatComponent
 		if (!Replication.IsServer() || !SKM_Settings.Get().m_bVehicle)
 			return;
 
-		// 装甲車両を撃つ行動は、シナリオの降車の命令より優先される。本体では、撃つたびに途切れるので、装填の間に命令が通る
-		if (m_Utility && m_Utility.FindActionOfType(SCR_AIGetOutVehicle))
+		if (m_Utility && SKM_ReloadHold.HasActionForGap(m_Utility))
 			return;
 
 		if (!m_SKM_ReloadHold)
 			m_SKM_ReloadHold = new SKM_ReloadHold();
 
-		if (!m_SKM_ReloadHold.ShouldKeep(nowMs, m_SelectedTarget, m_SelectedWeaponComp, m_iSelectedMuzzle, m_WeaponTargetSelector))
+		if (!m_SKM_ReloadHold.ShouldKeep(nowMs, m_SelectedTarget, m_SelectedWeaponComp, m_iSelectedMuzzle, m_CompartmentAccess.GetCompartment(), m_WeaponTargetSelector))
 			return;
 
 		m_fNextWeaponTargetEvaluation_ms = nowMs + SKM_ReloadHold.POSTPONE_MS;
@@ -83,8 +82,8 @@ modded class SCR_AICombatComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 本体は、選び直しのときに、敵が見えなくなったのに気づき、その時の位置を、隠れた場所として覚える。延ばしている間も
-	// 気づかせないと、装填が済んだ時の、見ていない位置を覚えて、そこを撃つ (1.9.0.42、2026-12-30)
+	// 本体は、選び直しのときに、敵が見えなくなったのに気づき、その時の実際の位置を、隠れた場所として覚える。延ばしている間に
+	// 気づかせないと、装填が済んだ時の、見ていない位置を覚えて、そこを撃つ (1.9.0.42、2026-12-30)。ここでは、最後に見た位置を覚える
 	protected void SKM_TrackHeldTarget()
 	{
 		bool visible = IsTargetVisible(m_SelectedTarget);
@@ -93,13 +92,13 @@ modded class SCR_AICombatComponent
 
 		m_SelectedTargetVisible = visible;
 		if (!visible)
-			m_SelectedTargetDestinationPos = m_SelectedTarget.GetTargetEntity().GetOrigin();
+			m_SelectedTargetDestinationPos = m_SelectedTarget.GetLastSeenPosition();
 	}
 
 	//------------------------------------------------------------------------------------------------
 	bool SKM_IsWaitingForReload()
 	{
-		return m_SKM_ReloadHold && m_SKM_ReloadHold.IsWaiting();
+		return m_SKM_ReloadHold && m_SKM_ReloadHold.IsWaiting(GetGame().GetWorld().GetWorldTime(), m_CompartmentAccess.GetCompartment());
 	}
 
 	//------------------------------------------------------------------------------------------------

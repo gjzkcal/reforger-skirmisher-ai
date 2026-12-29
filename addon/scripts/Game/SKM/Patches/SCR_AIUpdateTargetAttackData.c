@@ -13,7 +13,7 @@ modded class SCR_AIUpdateTargetAttackData
 		bool fires = tree == FIRE_TREE_SINGLE || tree == FIRE_TREE_BURST || tree == FIRE_TREE_SUPPRESSIVE;
 
 		// 目標を保つだけだと、砲手は装填の間も撃とうとし続け、弾が入った瞬間に、砲が狙いに戻る前に撃つ。戦車の Mod で、2発目からが、
-		// 毎回同じだけ低く外れた (1.9.0.42、2026-12-30)。待つ間は見るだけにすると、弾が入ってから、本体が狙い直して撃つ
+		// 低く外れた (1.9.0.42、2026-12-30)。砲が戻るまで、見るだけにする
 		if (fires && m_CombatComponent.SKM_IsWaitingForReload())
 			return FIRE_TREE_LOOK;
 
