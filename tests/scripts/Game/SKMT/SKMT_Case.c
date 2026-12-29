@@ -300,6 +300,13 @@ class SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	protected vector OnGround(vector pos)
+	{
+		pos[1] = GetGame().GetWorld().GetSurfaceY(pos[0], pos[2]);
+		return pos;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected IEntity SpawnAt(ResourceName res, vector pos)
 	{
 		EntitySpawnParams params = new EntitySpawnParams();

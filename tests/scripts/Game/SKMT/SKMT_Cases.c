@@ -1,5 +1,5 @@
 //! ケースの一覧。ケースを足すときは、ここの組 (Names) に名前を足し、Create でクラスを返す。
-//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE、DETOUR、OWNBUSH)、ALL を、+ でつないで書ける
+//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE、DETOUR、OWNBUSH、RELOAD)、ALL を、+ でつないで書ける
 class SKMT_Cases
 {
 	static const string ALL = "ALL";
@@ -9,7 +9,7 @@ class SKMT_Cases
 	//! 組の名前と ALL は、その中のケースに広げて cases に足す。それ以外は、ケースの名前として、そのまま足す
 	static void Expand(string token, notnull array<string> cases)
 	{
-		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD", "HIDE", "BOUND", "ENGAGE", "DETOUR", "OWNBUSH"};
+		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD", "HIDE", "BOUND", "ENGAGE", "DETOUR", "OWNBUSH", "RELOAD"};
 		if (token == ALL)
 		{
 			foreach (string group : groups)
@@ -66,6 +66,9 @@ class SKMT_Cases
 
 		if (InGroup("VEHICLE", name))
 			return new SKMT_VehicleCase();
+
+		if (InGroup("RELOAD", name))
+			return new SKMT_ReloadCase();
 
 		if (name == "ROAD_TRANSFER")
 			return new SKMT_RoadTransferCase();
@@ -216,6 +219,8 @@ class SKMT_Cases
 			list = {"DETOUR_PARTS", "DETOUR_NOTICE", "DETOUR_WHO", "DETOUR_STILL", "DETOUR_FENCE"};
 		else if (group == "OWNBUSH")
 			list = {"OWNBUSH_SEE", "OWNBUSH_INSIDE", "OWNBUSH_FAR", "OWNBUSH_BEHIND", "OWNBUSH_BESIDE", "OWNBUSH_OFF", "OWNBUSH_WALL", "OWNBUSH_HIDDEN", "OWNBUSH_FLED", "OWNBUSH_LEFT", "OWNBUSH_HOLD", "OWNBUSH_FRIEND", "OWNBUSH_LAUNCHER", "OWNBUSH_GRENADE", "OWNBUSH_MANY", "OWNBUSH_CROWD", "OWNBUSH_UNSEEN", "OWNBUSH_TREE", "OWNBUSH_STUMP", "OWNBUSH_NEARWALL", "OWNBUSH_PRONE", "OWNBUSH_GRASS", "OWNBUSH_CROUCHED", "OWNBUSH_SMOKE", "OWNBUSH_SMOKEONLY", "OWNBUSH_SEATED", "OWNBUSH_RIDING", "OWNBUSH_KILLED", "OWNBUSH_OPENLY", "OWNBUSH_LOST"};
+		else if (group == "RELOAD")
+			list = {"RELOAD_KEEP", "RELOAD_OFF", "RELOAD_DRY", "RELOAD_AGAIN", "RELOAD_REFILL", "RELOAD_SWING", "RELOAD_ROCKING", "RELOAD_TILT", "RELOAD_KILLED", "RELOAD_EMPTIED", "RELOAD_LEFT", "RELOAD_MOVED", "RELOAD_ORDER", "RELOAD_BOARD", "RELOAD_HEAL", "RELOAD_STAY", "RELOAD_HIDDEN", "RELOAD_SPARE", "RELOAD_LIGHT", "RELOAD_BELT"};
 		else if (group == "GUNNER")
 			list = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
 

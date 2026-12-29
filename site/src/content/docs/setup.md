@@ -72,7 +72,7 @@ This example switches off the voice feature only. If the file already has `game`
 
 | Setting | What it controls |
 |---|---|
-| `m_bSKM_Vehicle` | [Vehicles](../features/#vehicles): crews stay in their vehicles |
+| `m_bSKM_Vehicle` | [Vehicles](../features/#vehicles): crews stay in their vehicles, and gunners keep their target while an autoloader works |
 | `m_bSKM_Voice` | [Voice](../features/#voice): soldiers stay quiet until found |
 | `m_bSKM_Movement` | [Movement](../features/#movement): squads avoid roads, move between hiding places, and get around obstacles |
 | `m_bSKM_Engagement` | [Engagement](../features/#engagement): squads take cover before firing, hide from unseen shooters, and shoot through their own bush |

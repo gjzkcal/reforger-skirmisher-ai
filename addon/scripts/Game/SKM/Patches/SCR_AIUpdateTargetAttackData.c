@@ -1,4 +1,5 @@
-//! 見えている敵を撃つ行動の、撃ち方の選び方。自分のそばの茂み越しに、敵を最後に見た場所を撃てるようにする
+//! 見えている敵を撃つ行動の、撃ち方の選び方。自分のそばの茂み越しに、敵を最後に見た場所を撃てるようにする。
+//! 装填を待つ砲手には、撃とうとさせない
 modded class SCR_AIUpdateTargetAttackData
 {
 	//------------------------------------------------------------------------------------------------
@@ -9,11 +10,17 @@ modded class SCR_AIUpdateTargetAttackData
 		// 目標を選ぶ処理は、0.5秒より間が空くことがある。それだけに任せると、見えている敵を、本体がときどき見失う。見えるかは、この前に決まっているので、効くのは次の回から
 		m_CombatComponent.SKM_UpdateOwnBush();
 		int tree = super.ResolveFireTree(target, visible, weaponReady, fireRate);
+		bool fires = tree == FIRE_TREE_SINGLE || tree == FIRE_TREE_BURST || tree == FIRE_TREE_SUPPRESSIVE;
+
+		// 目標を保つだけだと、砲手は装填の間も撃とうとし続け、弾が入った瞬間に、砲が狙いに戻る前に撃つ。戦車の Mod で、2発目からが、
+		// 低く外れた (1.9.0.42、2026-12-30)。砲が戻るまで、見るだけにする
+		if (fires && m_CombatComponent.SKM_IsWaitingForReload())
+			return FIRE_TREE_LOOK;
+
 		SKM_OwnBushSight ownBush = m_CombatComponent.SKM_GetOwnBush();
 		if (!ownBush)
 			return tree;
 
-		bool fires = tree == FIRE_TREE_SINGLE || tree == FIRE_TREE_BURST || tree == FIRE_TREE_SUPPRESSIVE;
 		if (fires && ownBush.MustHoldFire(target, m_CombatComponent))
 			return FIRE_TREE_LOOK;
 
