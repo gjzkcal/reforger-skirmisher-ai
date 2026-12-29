@@ -8,6 +8,12 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	// 茂みの半径は、およそ 2 m
 	protected static const float BUSH_HALF_M = 2;
 	protected static const ResourceName GRENADIER = "{84029128FA6F6BB9}Prefabs/Characters/Factions/BLUFOR/US_Army/Character_US_GL.et";
+	// 高さ 20 m ほどの木の、太い幹と、高さ 4 m ほどの切り株
+	protected static const ResourceName TREE = "{8F91FCAFE65FCDA6}Prefabs/Vegetation/Tree/t_carpinus_betulus/t_carpinus_betulus_3s.et";
+	protected static const ResourceName STUMP = "{3470A1B83A51196A}Prefabs/Vegetation/Tree/t_betula_pendula/t_betula_pendula_stump_01.et";
+	protected static const float TRUNK_M = 1.2;
+	// 茂みを探す 2 m の中に置く壁
+	protected static const float BESIDE_WALL_M = 1.5;
 	protected static const float ENEMY_M = 50;
 	// 2つ目の茂み。本体の兵士に、線の上に置くと向こうが見えず、横に 2 m ずらすと見える (2026-12-29、自分の茂みなしで確認)
 	protected static const float SECOND_M = 8;
@@ -36,14 +42,35 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	protected static const float ASIDE_M = 14;
 	protected static const float NEAR_WALL_M = 8;
 	protected static const float NEAR_WALL_ASIDE_M = 5.2;
+	// 視野の外へ動いた敵。知覚の見通しは 0 になる
+	protected static const float BEHIND_M = 30;
+	protected static const ResourceName SQUAD_USSR = "{E552DABF3636C2AD}Prefabs/Groups/OPFOR/Group_USSR_RifleSquad.et";
+	// 見えるはずの敵より近い、ほかの敵。茂み越しに見える敵は、1回に近い順に調べる数 (3人) と同じにして、見えるはずの敵を、順番に調べる1人の枠だけで調べさせる。
+	// 近くの壁に隠れる敵は、それより多くする。同じ数だと、順番に調べる1人の枠だけで、見えるはずの敵を毎回調べられて、後回しにする作りの壊れが分からない
+	protected static const int OTHERS_SEEN = 3;
+	protected static const int OTHERS_HIDDEN = 5;
+	protected static const float OTHERS_M = 30;
 	// 見失った敵を撃つ長さ (脅威が UNDER_FIRE のとき、小銃で 6.3秒) の後に、撃ちかけた弾が出終わるまで
 	protected static const float LATE_S = 9;
+	// 撃ってよいかを尋ねる時間。撃つ長さの前と後
+	protected static const float FIRE_FROM_S = 1;
+	protected static const float FIRE_UNTIL_S = 5.8;
+	protected static const float FIRE_OVER_S = 6.8;
 	// 煙で見失ってから、撃ちかけた弾が出終わるまで
 	protected static const float LOST_S = 3;
 	// 榴弾のケースで、茂み越しに見ている長さ
 	protected static const int LAUNCHER_WALL_STEPS = 48;
 	// 続けて、近くにも壁を出す。最後に見た場所も撃てなくなるので、榴弾を止める理由は、茂み越しに見失ったことだけになる
 	protected static const int LAUNCHER_NEAR_WALL_STEPS = 60;
+	// 見失った後に、茂みを消す、兵士の後ろに出す、前に戻す
+	protected static const int LEFT_GONE_STEP = 12;
+	protected static const int LEFT_BEHIND_STEP = 26;
+	protected static const int LEFT_BACK_STEP = 40;
+	// 茂みを探す 2 m には入り、囲む箱が、兵士の目にはかからない所
+	protected static const float LEFT_BEHIND_M = 4;
+	// 見失ってから 20秒で、覚えるのをやめる。その後まで見る
+	protected static const int LEFT_MEASURE_STEPS = 90;
+	protected static const float FORGOTTEN_S = 20.5;
 	protected static const float FRIEND_M = 6;
 	// 見失っている数秒の間、撃つのを休んでいることがある
 	protected static const int HIDDEN_TRIES = 3;
@@ -66,6 +93,25 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	protected int m_iGrenadeAllowed;
 	protected int m_iHoldAsked;
 	protected int m_iHeld;
+	protected int m_iFireAsked;
+	protected int m_iFireAllowed;
+	protected int m_iFireAllowedIfFree;
+	protected int m_iFriendsFound;
+	protected int m_iLateAsked;
+	protected int m_iLateAllowed;
+	protected int m_iGrenadeHeld;
+	protected bool m_bIgnoresOrders;
+	protected IEntity m_Bush;
+	protected int m_iAwayAsked;
+	protected int m_iAwayFree;
+	protected int m_iBackAsked;
+	protected int m_iBackFree;
+	protected int m_iForgottenAsked;
+	protected int m_iForgottenFree;
+	protected int m_iOthersPlaced;
+	protected int m_iLooks;
+	protected ref map<IEntity, int> m_mOtherLooks = new map<IEntity, int>();
+	protected ref array<IEntity> m_aOthers = {};
 	protected bool m_bSavedEngagement;
 
 	//------------------------------------------------------------------------------------------------
@@ -78,12 +124,18 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		if (kind == "OFF")
 			SKM_Settings.Get().m_bEngagement = false;
 
-		if (kind == "HIDDEN" || kind == "WALL" || kind == "HOLD" || kind == "FRIEND" || kind == "LAUNCHER")
+		if (IsWalled(kind) || kind == "GRENADE")
 			m_aPhases.Insert("SEE");
 
 		m_aPhases.Insert(kind);
 		if (kind == "LAUNCHER")
 			m_aPhases.Insert("CLEARED");
+
+		if (kind == "HIDDEN" && !SKM_OwnBushSight.SKMT_HasFireLimits())
+		{
+			Fail("wrong time limits for firing at the last seen place");
+			return;
+		}
 
 		if (!FindPair(GetSite()))
 		{
@@ -94,7 +146,11 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		m_vEnemyAt = m_vTo;
 		SKMT_Log.Line(string.Format("OWNPAIR,%1,clearance=%2", m_sName, Clearance(m_vFrom, m_vTo)));
 		m_Group = SpawnHoldingFire(GROUP_US, m_vFrom);
-		m_EnemyGroup = SpawnHoldingFire(GROUP_USSR, m_vTo);
+		ResourceName enemies = GROUP_USSR;
+		if (kind == "MANY")
+			enemies = SQUAD_USSR;
+
+		m_EnemyGroup = SpawnHoldingFire(enemies, m_vTo);
 		if (kind == "FRIEND")
 			m_ThirdGroup = SpawnHoldingFire(GROUP_US, BesideHider());
 
@@ -221,7 +277,14 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 			return;
 		}
 
+		if (m_aOthers.Count() < CountOthersNeeded())
+		{
+			Fail("not enough enemies");
+			return;
+		}
+
 		array<IEntity> bodies = {m_Hider, m_Watcher};
+		bodies.InsertAll(m_aOthers);
 		if (m_ThirdGroup)
 		{
 			KeepAwake(m_ThirdGroup);
@@ -244,8 +307,66 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 
 		// 敵に気づくと、伏せたり起きたりする。姿勢はケースが決めるので、敵の AI は要らない
 		AIControlComponent.Cast(m_Watcher.FindComponent(AIControlComponent)).DeactivateAI();
+		foreach (IEntity other : m_aOthers)
+		{
+			AIControlComponent.Cast(other.FindComponent(AIControlComponent)).DeactivateAI();
+		}
+
 		GetUtility(m_Group).SetCombatMode(EAIGroupCombatMode.FIRE_AT_WILL);
 		m_Queue.CallLater(Step, STEP_MS, true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected IEntity KeepOne(notnull SCR_AIGroup group)
+	{
+		if (CountOthersNeeded() == 0 || group != m_EnemyGroup)
+			return super.KeepOne(group);
+
+		array<AIAgent> agents = {};
+		group.GetAgents(agents);
+		IEntity kept;
+		foreach (AIAgent agent : agents)
+		{
+			IEntity body = agent.GetControlledEntity();
+			if (!kept)
+				kept = body;
+			else if (body && m_aOthers.Count() < CountOthersNeeded())
+				m_aOthers.Insert(body);
+			else if (body)
+				SCR_EntityHelper.DeleteEntityAndChildren(body);
+		}
+
+		return kept;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected int CountOthersNeeded()
+	{
+		if (m_sName == "OWNBUSH_MANY")
+			return OTHERS_HIDDEN;
+
+		if (m_sName == "OWNBUSH_CROWD")
+			return OTHERS_SEEN;
+
+		return 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ほかの敵を、近くの壁を出すと、そろって隠れる所に立たせ続ける
+	protected void KeepOthersInPlace()
+	{
+		vector dir = vector.Direction(m_vFrom, m_vTo).Normalized();
+		foreach (int i, IEntity other : m_aOthers)
+		{
+			if (!other)
+				continue;
+
+			vector pos = OnGround(m_vFrom + dir * OTHERS_M + (dir * vector.Up) * (8 + i * 2));
+			if (vector.DistanceXZ(other.GetOrigin(), pos) > 0.4)
+				Put(other, pos, m_vFrom);
+
+			SetStance(other, ECharacterStance.STAND);
+		}
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -261,6 +382,16 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		if (phase == "OPEN" || phase == "CLEARED")
 			return;
 
+		if (phase == "TREE")
+			PlaceAhead(TREE, TRUNK_M);
+		else if (phase == "STUMP")
+			PlaceAhead(STUMP, TRUNK_M);
+		else if (phase == "NEARWALL")
+			PlaceAhead(WALL, BESIDE_WALL_M);
+
+		if (IsSolid(phase))
+			return;
+
 		float gapM = 1;
 		if (phase == "FAR")
 			gapM = 5;
@@ -268,20 +399,20 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 			gapM = -BUSH_HALF_M;
 
 		if (phase != "SMOKEONLY")
-			PlaceAhead(BUSH, BUSH_HALF_M + gapM);
+			m_Bush = PlaceAhead(BUSH, BUSH_HALF_M + gapM);
 
 		if (phase == "BEHIND")
 			PlaceSecondBush(0);
 		else if (phase == "BESIDE")
 			PlaceSecondBush(SECOND_ASIDE_M);
-		else if (phase == "HIDDEN" || phase == "HOLD" || phase == "FRIEND")
+		else if (IsHiding(phase) || phase == "HOLD" || phase == "FRIEND" || phase == "LEFT")
 			PlaceAhead(WALL, ENEMY_M - 4);
-		else if (phase == "WALL")
+		else if (phase == "WALL" || phase == "UNSEEN")
 			PlaceAhead(WALL, NEAR_WALL_M);
 		else if (phase.StartsWith("SMOKE"))
 			Smoke(PlaceAhead(SMOKE, ENEMY_M * 0.5));
 
-		if (phase == "HIDDEN")
+		if (phase == "HIDDEN" || phase == "MANY")
 			PlaceAhead(WALL, NEAR_WALL_M, NEAR_WALL_ASIDE_M);
 	}
 
@@ -342,6 +473,12 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		if (phase == "FRIEND")
 			KeepFriendInLine();
 
+		KeepOthersInPlace();
+		if (phase == "GRENADE")
+			HoldGrenade();
+		else if (phase == "LEFT")
+			MoveBush();
+
 		// 置き直すと狙いが外れるので、ずれたときだけにする
 		if (m_iStep == 0 && m_iPhase == 0 || vector.DistanceXZ(m_Hider.GetOrigin(), m_vFrom) > 0.4)
 			Put(m_Hider, m_vFrom, m_vTo);
@@ -359,8 +496,11 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		}
 
 		// 隠れた敵が動いても、撃つのは最後に見た場所のまま
+		vector ahead = vector.Direction(m_vFrom, m_vTo).Normalized();
 		if (phase == "HIDDEN" && m_iStep == LEFTOVER_STEPS)
-			m_vEnemyAt = OnGround(m_vTo + (vector.Direction(m_vFrom, m_vTo).Normalized() * vector.Up) * ASIDE_M);
+			m_vEnemyAt = OnGround(m_vTo + (ahead * vector.Up) * ASIDE_M);
+		else if ((phase == "FLED" || phase == "LEFT") && m_iStep == LEFTOVER_STEPS)
+			m_vEnemyAt = OnGround(m_vFrom - ahead * BEHIND_M);
 
 		if (vector.DistanceXZ(m_Watcher.GetOrigin(), m_vEnemyAt) > 0.4)
 			Put(m_Watcher, m_vEnemyAt, m_vFrom);
@@ -377,7 +517,7 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		int wait = WAIT_STEPS;
 		if (m_iPhase == 0)
 			wait = FIRST_STEPS;
-		else if (phase == "HIDDEN")
+		else if (IsHiding(phase) || phase == "UNSEEN")
 			wait = LEFTOVER_STEPS;
 		else if (IsWalled(phase))
 			wait = CEASE_STEPS;
@@ -402,16 +542,33 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		if (target && target.GetTimeSinceSeen() > LATE_S)
 			m_iLateShots += fired;
 
+		AskFire(phase, target);
+		if (phase == "LEFT")
+			AskAfterLeaving(target);
+
 		// 頼んだ姿勢になるまで数えない。伏せた敵は見えないことにするので、伏せたまま数えると、茂みのせいで見えないのと見分けられない
 		bool posed = ChimeraCharacter.Cast(m_Watcher).GetCharacterController().GetStance() == stance;
-		if (m_iStep > wait && posed && (IsWalled(phase) || isLost || IsFacingEnemy()))
+		if (m_iStep > wait && posed && (IsWalled(phase) || isLost || phase == "GRENADE" || phase == "UNSEEN" || IsFacingEnemy()))
 		{
 			m_iTicks++;
+			if (AreOthersPlaced(phase))
+				m_iOthersPlaced++;
+
 			if (target && target.GetTimeSinceSeen() < SEEN_RECENT_S)
 				m_iSeen++;
 
-			if (IsGrenadeAllowed())
-				m_iGrenadeAllowed++;
+			// 手に持ったことの判定は、武器を選ぶたびに替わるので、持っている間だけ数える
+			if (phase != "GRENADE")
+			{
+				if (IsGrenadeAllowed())
+					m_iGrenadeAllowed++;
+			}
+			else if (IsGrenadeHeld() && GetHiderUtility().m_CombatComponent.SKM_UsesOwnBush())
+			{
+				m_iGrenadeHeld++;
+				if (IsGrenadeAllowed())
+					m_iGrenadeAllowed++;
+			}
 
 			AskHold(phase, target);
 		}
@@ -425,21 +582,37 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		int measure = MEASURE_STEPS;
 		if (phase == "INSIDE" || phase == "SEE" || phase == "BESIDE" || phase == "LAUNCHER")
 			measure = SEE_MEASURE_STEPS;
+		else if (phase == "LEFT")
+			measure = LEFT_MEASURE_STEPS;
 
 		if (m_iTicks < measure)
 			return;
 
 		float seen = m_iSeen / (float)m_iTicks;
 		SKMT_Log.Line(string.Format("OWNBUSH,%1,phase=%2,sees=%3,shots=%4,late=%5,held=%6/%7", m_sName, phase, seen, m_iShots, m_iLateShots, m_iHeld, m_iHoldAsked));
-		string problem = Judge(phase, seen);
-		if (phase == "HIDDEN" && target && vector.DistanceXZ(target.GetLastSeenPosition(), m_vTo) > 1)
-			problem = "knows where the hidden enemy moved";
-		else if (phase == "HIDDEN" && vector.DistanceXZ(m_Watcher.GetOrigin(), m_vTo) < ASIDE_M - 1)
-			problem = "the hidden enemy did not move";
-		else if (problem.IsEmpty() && (phase == "OPEN" || phase == "SEE") && (m_iGrenadeAllowed > m_iTicks * 0.5) != (phase == "OPEN"))
-			problem = "wrong grenade permission";
+		SKMT_Log.Line(string.Format("OWNBUSHASK,%1,phase=%2,fire=%3/%4,free=%5,late=%6/%7,grenade=%8/%9", m_sName, phase, m_iFireAllowed, m_iFireAsked, m_iFireAllowedIfFree, m_iLateAllowed, m_iLateAsked, m_iGrenadeAllowed, m_iTicks));
+		if (m_iFireAsked > 0)
+			SKMT_Log.Line(string.Format("OWNBUSHFRIEND,%1,phase=%2,found=%3/%4", m_sName, phase, m_iFriendsFound, m_iFireAsked));
 
-		bool retries = phase == "HIDDEN" && problem == NOT_FIRED && m_iTries < HIDDEN_TRIES - 1;
+		if (phase == "LEFT")
+			SKMT_Log.Line(string.Format("OWNBUSHLEFT,%1,away=%2/%3,back=%4/%5,forgotten=%6/%7", m_sName, m_iAwayFree, m_iAwayAsked, m_iBackFree, m_iBackAsked, m_iForgottenFree, m_iForgottenAsked));
+		else if (CountOthersNeeded() > 0)
+			SKMT_Log.Line(string.Format("OWNBUSHOTHERS,%1,phase=%2,placed=%3/%4,looks=%5,mostLooksAtOther=%6", m_sName, phase, m_iOthersPlaced, m_iTicks, m_iLooks, CountMostLooksAtOther()));
+
+		string problem = Judge(phase, seen);
+		if (problem.IsEmpty() || problem == NOT_FIRED)
+		{
+			string answer = JudgeAnswers(phase);
+			if (!answer.IsEmpty())
+				problem = answer;
+		}
+
+		if (IsHiding(phase) && target && vector.DistanceXZ(target.GetLastSeenPosition(), m_vTo) > 1)
+			problem = "knows where the hidden enemy moved";
+		else if (IsHiding(phase) && vector.DistanceXZ(m_Watcher.GetOrigin(), m_vTo) < ASIDE_M - 1)
+			problem = "the hidden enemy did not move";
+
+		bool retries = IsHiding(phase) && problem == NOT_FIRED && m_iTries < HIDDEN_TRIES - 1;
 		if (!problem.IsEmpty() && !retries)
 		{
 			Fail(problem);
@@ -454,6 +627,22 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		m_iGrenadeAllowed = 0;
 		m_iHoldAsked = 0;
 		m_iHeld = 0;
+		m_iFireAsked = 0;
+		m_iFireAllowed = 0;
+		m_iFireAllowedIfFree = 0;
+		m_iFriendsFound = 0;
+		m_iLateAsked = 0;
+		m_iLateAllowed = 0;
+		m_iGrenadeHeld = 0;
+		m_iAwayAsked = 0;
+		m_iAwayFree = 0;
+		m_iBackAsked = 0;
+		m_iBackFree = 0;
+		m_iForgottenAsked = 0;
+		m_iForgottenFree = 0;
+		m_iOthersPlaced = 0;
+		m_iLooks = 0;
+		m_mOtherLooks.Clear();
 		if (retries)
 		{
 			// 見失って久しい敵は、自分の茂み越しには見つけ直さない。茂みのない所から始め直す
@@ -504,7 +693,7 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	//! フックが、選んだ武器を、銃ではないと見せるかを尋ねる
 	bool PretendsLauncher()
 	{
-		return m_iPhase < m_aPhases.Count() && (m_aPhases[m_iPhase] == "LAUNCHER" || m_aPhases[m_iPhase] == "CLEARED");
+		return m_iPhase < m_aPhases.Count() && (m_aPhases[m_iPhase] == "LAUNCHER" || m_aPhases[m_iPhase] == "LEFT" || m_aPhases[m_iPhase] == "CLEARED");
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -530,10 +719,199 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 見失った敵を最後に見た場所を、撃ってよいかを数える。撃つなという命令や味方がなければ撃ってよいかも、同じときに尋ねる
+	// 兵士は、撃つのを数秒休むことがあるので、撃たなかっただけでは、止める判断が働いたとは言えない
+	protected void AskFire(string phase, BaseTarget target)
+	{
+		if (!target || (!IsHiding(phase) && phase != "HOLD" && phase != "FRIEND"))
+			return;
+
+		SCR_AICombatComponent combat = GetHiderUtility().m_CombatComponent;
+		SKM_OwnBushSight sight = combat.SKM_GetOwnBush();
+		if (!sight)
+			return;
+
+		float rate;
+		float sinceSeenS = target.GetTimeSinceSeen();
+		bool allowed = sight.MayFireAtLastSeen(target, combat, UNDER_FIRE, rate);
+		if (sinceSeenS > FIRE_OVER_S)
+		{
+			m_iLateAsked++;
+			if (allowed)
+				m_iLateAllowed++;
+		}
+
+		if (sinceSeenS < FIRE_FROM_S || sinceSeenS > FIRE_UNTIL_S)
+			return;
+
+		m_iFireAsked++;
+		if (sight.SKMT_IsFriendTowards(combat, target))
+			m_iFriendsFound++;
+
+		if (allowed)
+			m_iFireAllowed++;
+
+		m_bIgnoresOrders = true;
+		if (sight.MayFireAtLastSeen(target, combat, UNDER_FIRE, rate))
+			m_iFireAllowedIfFree++;
+
+		m_bIgnoresOrders = false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void MoveBush()
+	{
+		if (m_iStep != LEFT_GONE_STEP && m_iStep != LEFT_BEHIND_STEP && m_iStep != LEFT_BACK_STEP)
+			return;
+
+		if (m_Bush)
+			SCR_EntityHelper.DeleteEntityAndChildren(m_Bush);
+
+		if (m_iStep == LEFT_BEHIND_STEP)
+			m_Bush = PlaceAhead(BUSH, -LEFT_BEHIND_M);
+		else if (m_iStep == LEFT_BACK_STEP)
+			m_Bush = PlaceAhead(BUSH, BUSH_HALF_M + 1);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵を見失ったまま、茂みを離れたら、榴弾と手りゅう弾を止めず、戻ったら、また止めるか
+	protected void AskAfterLeaving(BaseTarget target)
+	{
+		SCR_AICombatComponent combat = GetHiderUtility().m_CombatComponent;
+		if (!target || !combat.SKM_GetOwnBush())
+			return;
+
+		// 手りゅう弾と榴弾は、止める所が違う。片方だけが働いているのを、合格にしない
+		bool grenadeFree = IsGrenadeAllowed();
+		bool launcherFree = !combat.SKM_GetOwnBush().MustHoldFire(target, combat);
+		bool free = grenadeFree && launcherFree;
+		float sinceSeenS = target.GetTimeSinceSeen();
+		if (sinceSeenS > FORGOTTEN_S)
+		{
+			m_iForgottenAsked++;
+			if (free)
+				m_iForgottenFree++;
+		}
+		// 見直しは 0.25秒おきなので、動かした直後は数えない
+		else if (m_iStep > LEFT_BACK_STEP + 4 && sinceSeenS < SCR_AICombatComponent.TARGET_MAX_LAST_SEEN_INDIRECT_ATTACK_CLOSE - 1)
+		{
+			m_iBackAsked++;
+			if (grenadeFree || launcherFree)
+				m_iBackFree++;
+		}
+		else if ((m_iStep > LEFT_GONE_STEP + 4 && m_iStep < LEFT_BEHIND_STEP) || (m_iStep > LEFT_BEHIND_STEP + 4 && m_iStep < LEFT_BACK_STEP))
+		{
+			m_iAwayAsked++;
+			if (free)
+				m_iAwayFree++;
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! ほかの敵が、どれも、MANY では、兵士に知られていて、近くで遮られているか、CROWD では、自分の茂み越しに見えているか
+	protected bool AreOthersPlaced(string phase)
+	{
+		if (phase != "MANY" && phase != "CROWD")
+			return false;
+
+		PerceptionComponent perception = PerceptionComponent.Cast(m_Hider.FindComponent(PerceptionComponent));
+		foreach (IEntity other : m_aOthers)
+		{
+			if (!other)
+				return false;
+
+			BaseTarget target = perception.FindTargetPerceptionObject(other);
+			if (!target || target.GetExposure() > 0 || target.GetTraceFraction() <= 0 || target.GetTraceFraction() * target.GetDistance() > NEAR_WALL_M + 2)
+				return false;
+
+			// 自分の茂みも、線を近くで遮る。隠れているかは、見えることになっていないことでも確かめる
+			bool isSeen = target.GetTimeSinceSeen() < SEEN_RECENT_S;
+			if (target.GetTimeSinceSeen() > SCR_AICombatComponent.TARGET_MAX_LAST_SEEN_INDIRECT_ATTACK_CLOSE || isSeen != (phase == "CROWD"))
+				return false;
+		}
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! フックが、どの敵を調べたかを伝える
+	// 見えていた割合だけでは、調べる順が壊れても分からない。見えている扱いは 0.5秒続くので、2、3回に1回しか調べられなくても、見え続ける
+	void CountLook(IEntity body, IEntity enemy)
+	{
+		if (body != m_Hider || m_iStep <= WAIT_STEPS)
+			return;
+
+		if (enemy == m_Watcher)
+			m_iLooks++;
+		else
+			m_mOtherLooks.Set(enemy, m_mOtherLooks.Get(enemy) + 1);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected int CountMostLooksAtOther()
+	{
+		int most;
+		foreach (IEntity enemy, int looks : m_mOtherLooks)
+		{
+			most = Math.Max(most, looks);
+		}
+
+		return most;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! フックが、撃つなという命令と、射線の味方を、ないことにするかを尋ねる
+	bool IgnoresOrders()
+	{
+		return m_bIgnoresOrders;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 武器を選び直すと、銃に戻るので、何度も持たせる
+	protected void HoldGrenade()
+	{
+		if (IsGrenadeHeld() || m_iStep % 8 != 0)
+			return;
+
+		array<IEntity> weapons = {};
+		BaseWeaponManagerComponent.Cast(m_Hider.FindComponent(BaseWeaponManagerComponent)).GetWeaponsList(weapons);
+		foreach (IEntity entity : weapons)
+		{
+			BaseWeaponComponent weapon = BaseWeaponComponent.Cast(entity.FindComponent(BaseWeaponComponent));
+			if (weapon && weapon.GetWeaponType() == EWeaponType.WT_FRAGGRENADE)
+			{
+				ChimeraCharacter.Cast(m_Hider).GetCharacterController().TryEquipRightHandItem(entity, EEquipItemType.EEquipTypeWeapon, true);
+				return;
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsGrenadeHeld()
+	{
+		BaseWeaponComponent weapon = BaseWeaponManagerComponent.Cast(m_Hider.FindComponent(BaseWeaponManagerComponent)).GetCurrentWeapon();
+		return weapon && weapon.GetWeaponType() == EWeaponType.WT_FRAGGRENADE;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵が物陰に入った後、別の所へ動く段か
+	protected bool IsHiding(string phase)
+	{
+		return phase == "HIDDEN" || phase == "FLED";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 茂みではない物を、茂みを探す範囲の中に置く段か
+	protected bool IsSolid(string phase)
+	{
+		return phase == "TREE" || phase == "STUMP" || phase == "NEARWALL";
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 見失った直後の、数秒を見る段か
 	protected bool IsWalled(string phase)
 	{
-		return phase == "HIDDEN" || phase == "WALL" || phase == "HOLD" || phase == "FRIEND" || phase == "LAUNCHER";
+		return IsHiding(phase) || phase == "LEFT" || phase == "WALL" || phase == "HOLD" || phase == "FRIEND" || phase == "LAUNCHER";
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -557,6 +935,52 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 機能のクラスに、直接尋ねた答えの判定
+	protected string JudgeAnswers(string phase)
+	{
+		// 見失った後も、撃つ向きには茂みがある
+		bool grenadeAllowed = m_iGrenadeAllowed > m_iTicks * 0.5;
+		if (((phase == "OPEN" || phase == "CLEARED" || phase == "UNSEEN") && !grenadeAllowed) || ((phase == "SEE" || IsWalled(phase)) && phase != "LEFT" && grenadeAllowed))
+			return "wrong grenade permission";
+
+		if (phase == "LEFT" && (m_iAwayAsked < 8 || m_iAwayFree < m_iAwayAsked))
+			return "still holds the launcher after leaving the bush";
+
+		if (phase == "LEFT" && (m_iBackAsked < 8 || m_iBackFree > 0))
+			return "forgets the bush after coming back to it";
+
+		if (phase == "LEFT" && (m_iForgottenAsked < 4 || m_iForgottenFree < m_iForgottenAsked))
+			return "still holds the launcher long after losing the enemy";
+
+		if ((phase == "MANY" || phase == "CROWD") && m_iOthersPlaced < m_iTicks * 0.7)
+			return "the nearer enemies were not where they should be";
+
+		// 隠れた敵は後に回すので、見えている敵を、どの敵よりも多く調べる
+		if (phase == "MANY" && (m_iLooks < 8 || m_iLooks < CountMostLooksAtOther()))
+			return "nearer hidden enemies come before the one it can see";
+
+		if (phase == "GRENADE" && (m_iGrenadeHeld < 8 || m_iGrenadeAllowed < m_iGrenadeHeld))
+			return "stops a grenade already in hand";
+
+		if (!IsHiding(phase) && phase != "HOLD" && phase != "FRIEND")
+			return "";
+
+		if (m_iFireAsked < 8 || m_iFireAllowedIfFree < m_iFireAsked * 0.7)
+			return "does not allow firing at the last seen place";
+
+		if ((phase == "FRIEND" && m_iFriendsFound < m_iFireAsked) || (phase != "FRIEND" && m_iFriendsFound > 0))
+			return "wrong about a friend on the line";
+
+		if (!IsHiding(phase) && m_iFireAllowed > 0)
+			return "allows firing against the order or past a friend";
+
+		if (IsHiding(phase) && (m_iLateAsked == 0 || m_iLateAllowed > 0))
+			return "allows firing at the last seen place for too long";
+
+		return "";
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected string Judge(string phase, float seen)
 	{
 		if (phase == "OPEN" && seen < 0.9)
@@ -572,13 +996,19 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		if (phase == "BEHIND" && seen > 0.1)
 			return "sees through a second bush";
 
-		if (phase == "HIDDEN" && seen > 0.3)
+		if (IsSolid(phase) && (seen > 0.1 || m_iShots > 1))
+			return "sees through something solid";
+
+		if ((phase == "MANY" || phase == "CROWD") && seen < 0.7)
+			return "nearer enemies keep it from seeing";
+
+		if (IsHiding(phase) && seen > 0.3)
 			return "sees through a wall";
 
-		if (phase == "HIDDEN" && m_iShots == 0)
+		if (IsHiding(phase) && m_iShots == 0)
 			return NOT_FIRED;
 
-		if (phase == "HIDDEN" && m_iLateShots > 1)
+		if (IsHiding(phase) && m_iLateShots > 1)
 			return "kept firing at the last seen place";
 
 		if (phase == "FRIEND" && (seen > 0.3 || m_iShots > 0))
@@ -599,6 +1029,13 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 
 		if (phase == "WALL" && (seen > 0.3 || m_iShots > 1))
 			return "fired into a wall";
+
+		if (phase == "UNSEEN" && seen > 0.1)
+			return "sees through a wall";
+
+		// 調べてもいなければ、手りゅう弾を止めないのは当たり前
+		if (phase == "UNSEEN" && m_iLooks < 8)
+			return "did not look at the hidden enemy";
 
 		if (phase == "HOLD" && (seen > 0.3 || m_iShots > 0))
 			return "fired against the order";

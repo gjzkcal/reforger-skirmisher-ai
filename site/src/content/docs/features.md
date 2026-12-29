@@ -60,7 +60,7 @@ Moving between hiding places takes longer. In one test over about 160 m, a squad
 
 A squad does not wait if it is shot at, if the enemy is within 50 m, or if the target is a vehicle or an aircraft.
 
-Only a bush, or a young tree about as tall as a bush, right next to the soldier is see-through. Walls, large trees, smoke and bushes farther away still block the view, and the enemy sees the soldier no better than before.
+Only a bush, or a young tree about as tall as a bush, right next to the soldier is see-through. Walls, large trees, tree stumps, smoke from grenades and shells, and bushes farther away still block the view, and the enemy sees the soldier no better than before.
 
 ## Squads you command
 

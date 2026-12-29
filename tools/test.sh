@@ -5,7 +5,7 @@
 #         bash tools/test.sh run [組: ケース名、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE、DETOUR、OWNBUSH)、ALL を + でつないだもの。既定は BASIC。BASIC のほかの組と ALL は 10分では終わらないか、ぎりぎりなので、上限の分を付ける。目安は docs/development.md] [上限の分]
 #         bash tools/test.sh server [組] [上限の分]   専用サーバーの診断版で流す (SKM_SERVER_DIR が要る)
 #         bash tools/test.sh parallel [組を , で区切ったもの] [上限の分]   組ごとに専用サーバーを1台ずつ同時に起動して流す。
-#             既定は、ALL を5つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND+DETOUR,ROAD+HIDE+OWNBUSH,ENGAGE と、55分。55分は、この分け方に合わせた値なので、
+#             既定は、ALL を6つに分けた GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND+DETOUR,ROAD+HIDE,ENGAGE,OWNBUSH と、55分。55分は、この分け方に合わせた値なので、
 #             ALL のように長い組を渡すときは、上限の分を付ける
 # 環境変数:
 #   SKM_GAME_DIR   ゲーム本体のフォルダ (既定は Steam の標準の場所)
@@ -42,8 +42,8 @@ if [ "$MODE" = "parallel" ]; then
   [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
   # 既定の分け方は、組の時間がなるべくそろうもの。2026-12-22 に3台で流して、GUNNER が約33分、VEHICLE+VOICE が約31分、
   # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は約13分、HIDE は約15分 (2026-12-23)、BOUND は約16分、
-  # ENGAGE は約31分 (2026-12-26)。DETOUR は約6分 (2026-12-27)、OWNBUSH は約20分 (2026-12-29)。ENGAGE は、ROAD+HIDE に足すと55分を超えるので、分ける
-  SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND+DETOUR,ROAD+HIDE+OWNBUSH,ENGAGE}"
+  # ENGAGE は約31分 (2026-12-26)。DETOUR は約6分 (2026-12-27)、OWNBUSH は約32分 (2026-12-29)。ENGAGE と OWNBUSH は、ROAD+HIDE に足すと55分を超えるので、分ける
+  SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND+DETOUR,ROAD+HIDE,ENGAGE,OWNBUSH}"
   LIMIT_MIN="${3:-55}"
   IFS=',' read -r -a PARTS <<< "$SPEC"
   for part in "${PARTS[@]}"; do

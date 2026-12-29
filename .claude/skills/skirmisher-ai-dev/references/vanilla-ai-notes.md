@@ -155,6 +155,10 @@
 - `BaseTarget.UpdateLastSeenPosition(pos, 知覚の時刻)` で、敵と分かっている相手を、見えている扱いにできる。0.5秒より間が空くと、見えない扱いに戻る。まだ敵と分かっていない相手 (`UNKNOWN`) では、最後に見た時刻が変わるだけで、敵にはならない [実測]
 - 本体が、見えない敵を撃つのは、`GetTraceFraction()` が 0.5 を超えるときだけ (`SCR_AIUpdateTargetAttackData.ResolveFireTree`)。同じ値が、目標選び (`SetSelectionProperties`) にも渡される [確認]。ただし、手前で遮られたまま (0.01 ほど) でも、脅威が高い間、目標は8秒以上外れず、撃つ行動も続いた。敵は1人 (2026-12-29、6回) [実測]
 - 離れた茂みの向こうが見えるかは、目から、敵の頭と、足元から 0.7 の高さへの2本の線で、知覚とほぼ合う。28か所を2回ずつ比べ、2本とも通った46回は42回が完全に、4回が途切れながら見え、遮られた10回は8回が見えなかった。茂みを囲む箱で判定すると、上や端から見える敵まで見えないことになる (2026-12-29) [実測]
+- 切り株、倒木、折れた枝も、茂みと同じ `Tree` クラスで、`BaseTree` にキャストできる。高さは 0.4〜4.4 m で、高さでは茂みと分けられない。`TreeClass.Cast(entity.GetPrefabData()).SoundType` が、`ETreeSoundTypes.Stump` になる。畑の作物と海藻は `None`、枯れた高い木は `Withered` (Arland の87種類を並べた。2026-12-29) [実測]
+- 霧を `SetFogAmountOverride` と `SetFogHeightDensityOverride` で 1 にしても、50 m 先の敵の `GetTraceFraction()` と `GetExposure()` は変わらない (2026-12-29。画面で霧を見てはいない) [実測]
+- 隠れた敵の `BaseTarget.GetDistance()` と `GetTraceFraction()` は、最後に見た場所ではなく、今の場所の値になる。50 m 先で見失った敵を、30 m 後ろへ動かすと、`GetDistance()` は 30、`GetTraceFraction()` は 0 になり、`GetLastSeenPosition()` は変わらなかった (2026-12-29) [実測]
+- `PerceptionComponent.GetFriendlyInLineOfFire()` は、銃や目標の向きではなく、兵士が今見ている向きで決まるとみられる (中身はエンジンの側なので、測った値からの推定)。6 m 先の味方に、銃が 1度以内で向いていても、頭の向き (`GetHeadAimingComponent().GetAimingDirectionWorld()`) が 4〜15度それていると、`null` を返した。撃ってよいかを、これだけで決めると、横を見ている間に許し、向き直って撃つ (1.9.0.42、2026-12-29、専用サーバーで15回)
 - 茂みを `SetOrigin` で動かすと、線は、動いた先の茂みに当たらない。線で調べるなら、出し直す (2026-12-29) [実測]
 - 煙は、AI の視界を遮る。当たり判定はなく、どのレイヤーの線にも当たらない。専用サーバーにも `ParticleEffectEntity` があり、`QueryEntitiesByAABB` に `EQueryEntitiesFlags.DYNAMIC` を付けると見つかる。`GetVObject().GetResourceName()` が粒子の名前、`GetWorldBounds` がおよその広がり (AN-M8 で 32 × 25 × 26 m) [実測]
 
