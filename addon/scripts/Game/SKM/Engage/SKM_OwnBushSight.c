@@ -38,6 +38,8 @@ class SKM_OwnBushSight
 	protected ref array<IEntity> m_aSeenThrough = {};
 	//! 自分の茂み越しなら、最後に見た場所を撃てる敵
 	protected ref array<IEntity> m_aFireThrough = {};
+	//! 自分の茂み越しに見た後、まだ、じかに見えていない敵。見失った直後も、撃つ向きには茂みがある
+	protected ref array<IEntity> m_aLastSeenThrough = {};
 
 	//------------------------------------------------------------------------------------------------
 	void SKM_OwnBushSight(notnull IEntity body, notnull PerceptionComponent perception)
@@ -62,9 +64,13 @@ class SKM_OwnBushSight
 		m_aTargets.Clear();
 		ChimeraCharacter body = ChimeraCharacter.Cast(m_Body);
 		if (!body || body.IsInVehicle())
+		{
+			m_aLastSeenThrough.Clear();
 			return;
+		}
 
 		m_Perception.GetTargetsList(m_aTargets, ETargetCategory.ENEMY);
+		ForgetSeenOpenly();
 		KeepBlocked();
 		if (m_aTargets.IsEmpty())
 			return;
@@ -93,27 +99,68 @@ class SKM_OwnBushSight
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! m_aTargets を、手前で遮られている、自分の茂み越しかもしれない敵だけにする
+	protected void ForgetSeenOpenly()
+	{
+		array<IEntity> kept = {};
+		foreach (BaseTarget target : m_aTargets)
+		{
+			if (target && m_aLastSeenThrough.Contains(target.GetTargetEntity()) && !IsSeenOpenly(target))
+				kept.Insert(target.GetTargetEntity());
+		}
+
+		m_aLastSeenThrough = kept;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! m_aTargets を、手前で遮られている、自分の茂み越しかもしれない、徒歩の敵だけにする
 	protected void KeepBlocked()
 	{
 		for (int i = m_aTargets.Count() - 1; i >= 0; i--)
 		{
 			BaseTarget target = m_aTargets[i];
-			if (!SKM_Exposure.IsLiveTarget(target) || !IsBlocked(target) || GetBlockedM(target) > NEAR_M + BUSH_DEPTH_MAX_M)
+			if (!SKM_Exposure.IsLiveTarget(target) || !IsOnFoot(target) || !IsBlocked(target) || GetBlockedM(target) > NEAR_M + BUSH_DEPTH_MAX_M)
 				m_aTargets.Remove(i);
 		}
 	}
 
 	//------------------------------------------------------------------------------------------------
-	bool CanFireThrough(notnull BaseTarget target)
+	protected bool IsOnFoot(notnull BaseTarget target)
 	{
-		return m_aFireThrough.Contains(target.GetTargetEntity());
+		ChimeraCharacter enemy = ChimeraCharacter.Cast(target.GetTargetEntity());
+		return enemy && !enemy.IsInVehicle();
 	}
 
 	//------------------------------------------------------------------------------------------------
-	bool IsSeenThrough(notnull BaseTarget target)
+	//! 選んだ武器では、自分の茂み越しの敵を、撃たせないか
+	// 手りゅう弾は、選ぶ前に止める (SCR_AIGroupInfoComponent)。選んだ後は、投げている途中かもしれないので、止めない
+	bool MustHoldFire(notnull BaseTarget target, notnull SCR_AICombatComponent combat)
 	{
-		return m_aSeenThrough.Contains(target.GetTargetEntity());
+		if (IsGunSelected(combat) || combat.GetSelectedWeaponType() == EWeaponType.WT_FRAGGRENADE)
+			return false;
+
+		IEntity enemy = target.GetTargetEntity();
+		return m_aLastSeenThrough.Contains(enemy) || m_aFireThrough.Contains(enemy);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 見えない敵を最後に見た場所を、自分の茂み越しに撃ってよいか。撃つ長さと速さの決め方は、本体に合わせる
+	bool MayFireAtLastSeen(notnull BaseTarget target, notnull SCR_AICombatComponent combat, float threat, out float fireRate)
+	{
+		if (!m_aFireThrough.Contains(target.GetTargetEntity()) || !IsGunSelected(combat))
+			return false;
+
+		if (combat.GetCombatMode() == EAIGroupCombatMode.HOLD_FIRE || m_Perception.GetFriendlyInLineOfFire())
+			return false;
+
+		float distance = target.GetDistance();
+		bool directDamage;
+		float minM, maxM;
+		combat.GetSelectedWeaponProperties(minM, maxM, directDamage);
+		if (distance < minM || distance > maxM || target.GetTimeSinceSeen() >= GetFireLimitS(combat.GetSelectedWeaponType(), distance, threat))
+			return false;
+
+		fireRate = Math.Max(1, Math.Map(distance, 0, SCR_AICombatComponent.LONG_RANGE_COMBAT_DISTANCE, 2, 1)) * threat;
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -121,6 +168,15 @@ class SKM_OwnBushSight
 	bool IsInUse()
 	{
 		return !m_aSeenThrough.IsEmpty() || !m_aFireThrough.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsGunSelected(notnull SCR_AICombatComponent combat)
+	{
+		BaseWeaponComponent weapon;
+		int muzzleId;
+		combat.GetSelectedWeapon(weapon, muzzleId);
+		return IsGun(weapon, muzzleId);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -142,7 +198,7 @@ class SKM_OwnBushSight
 
 	//------------------------------------------------------------------------------------------------
 	//! 最後に見てから、何秒の間、撃ってよいか。本体が、見えない敵を撃つ長さに合わせる
-	static float GetFireLimitS(EWeaponType weapon, float distance, float threat)
+	protected static float GetFireLimitS(EWeaponType weapon, float distance, float threat)
 	{
 		float limitS = SCR_AICombatComponent.TARGET_MAX_LAST_SEEN_INDIRECT_ATTACK;
 		if (weapon == EWeaponType.WT_MACHINEGUN)
@@ -154,11 +210,17 @@ class SKM_OwnBushSight
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 本体の知覚が、何にも遮られずに見ているか
+	protected bool IsSeenOpenly(notnull BaseTarget target)
+	{
+		return target.GetTraceFraction() >= 1 && target.GetExposure() > 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 見通しが 0 なのは、視野の外か、知覚の届く距離の外なので、見えることにしない
 	protected bool IsBlocked(notnull BaseTarget target)
 	{
-		float share = target.GetTraceFraction();
-		if (share <= 0 || (share >= 1 && target.GetExposure() > 0))
+		if (target.GetTraceFraction() <= 0 || IsSeenOpenly(target))
 			return false;
 
 		return target.GetTimeSinceSeen() < SCR_AICombatComponent.TARGET_MAX_LAST_SEEN_INDIRECT_ATTACK_CLOSE;
@@ -181,15 +243,15 @@ class SKM_OwnBushSight
 	protected void Look(notnull ChimeraCharacter body, notnull BaseTarget target, float nowMs)
 	{
 		ChimeraCharacter enemy = ChimeraCharacter.Cast(target.GetTargetEntity());
-		if (!enemy || enemy.IsInVehicle())
-			return;
-
 		vector eye = body.EyePosition();
 		float blockedM = GetBlockedM(target);
 		if (CanSee(eye, enemy, target.GetTimeSinceSeen(), blockedM, nowMs))
 		{
 			target.UpdateLastSeenPosition(enemy.GetOrigin(), GetGame().GetPerceptionManager().GetTime());
 			m_aSeenThrough.Insert(enemy);
+			if (!m_aLastSeenThrough.Contains(enemy))
+				m_aLastSeenThrough.Insert(enemy);
+
 			return;
 		}
 
@@ -252,9 +314,15 @@ class SKM_OwnBushSight
 	protected bool IsBlockedByOwnBush(vector eye, vector enemyEye, float blockedM)
 	{
 		vector dir = vector.Direction(eye, enemyEye).Normalized();
+		float startM = Math.Max(0, blockedM - BLOCKED_SLACK_M);
+		float endM = blockedM + BLOCKED_SLACK_M;
+		// 遮る所が分からない (0) のは、目が茂みの中にあるときだけのはず。茂みの脇で、霧などのために 0 になっても、茂みのせいにしない
+		if (blockedM <= 0)
+			endM = 0;
+
 		foreach (IEntity bush : m_aBushes)
 		{
-			if (IsLineInBounds(bush, eye, dir, Math.Max(0, blockedM - BLOCKED_SLACK_M), blockedM + BLOCKED_SLACK_M, BUSH_STEP_M))
+			if (IsLineInBounds(bush, eye, dir, startM, endM, BUSH_STEP_M))
 				return true;
 		}
 

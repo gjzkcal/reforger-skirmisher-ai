@@ -56,29 +56,15 @@ modded class SCR_AICombatComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
-	bool SKM_IsGunSelected()
-	{
-		BaseWeaponComponent weapon;
-		int muzzleId;
-		GetSelectedWeapon(weapon, muzzleId);
-		return SKM_OwnBushSight.IsGun(weapon, muzzleId);
-	}
-
-	//------------------------------------------------------------------------------------------------
 	bool SKM_UsesOwnBush()
 	{
 		return m_SKM_OwnBush && m_SKM_OwnBush.IsInUse();
 	}
 
 	//------------------------------------------------------------------------------------------------
-	bool SKM_SeesThroughOwnBush(notnull BaseTarget target)
+	//! 見直したことがなければ、null
+	SKM_OwnBushSight SKM_GetOwnBush()
 	{
-		return m_SKM_OwnBush && m_SKM_OwnBush.IsSeenThrough(target);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	bool SKM_CanFireThroughOwnBush(notnull BaseTarget target)
-	{
-		return m_SKM_OwnBush && m_SKM_OwnBush.CanFireThrough(target);
+		return m_SKM_OwnBush;
 	}
 }

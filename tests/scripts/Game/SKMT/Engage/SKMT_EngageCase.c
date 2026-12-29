@@ -326,7 +326,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected static BaseMagazineComponent GetMagazine(notnull IEntity body)
+	static BaseMagazineComponent GetMagazine(notnull IEntity body)
 	{
 		BaseWeaponManagerComponent weapons = BaseWeaponManagerComponent.Cast(body.FindComponent(BaseWeaponManagerComponent));
 		if (!weapons || !weapons.GetCurrentWeapon())
@@ -337,7 +337,7 @@ class SKMT_EngageCase : SKMT_HideSiteCase
 
 	//------------------------------------------------------------------------------------------------
 	//! 手に持つ武器の、弾倉の残り。弾倉がなければ、-1
-	static int GetAmmo(notnull IEntity body)
+	protected static int GetAmmo(notnull IEntity body)
 	{
 		BaseMagazineComponent magazine = GetMagazine(body);
 		if (!magazine)

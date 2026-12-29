@@ -12,8 +12,18 @@ modded class SCR_AIGroupInfoComponent
 		if (!soldier || !soldier.m_UtilityComponent || !soldier.m_UtilityComponent.m_CombatComponent)
 			return true;
 
-		// すでに選んだ兵士は、投げている途中かもしれないので、止めない
-		SCR_AICombatComponent combat = soldier.m_UtilityComponent.m_CombatComponent;
-		return combat.GetSelectedWeaponType() == EWeaponType.WT_FRAGGRENADE || !combat.SKM_UsesOwnBush();
+		return !soldier.m_UtilityComponent.m_CombatComponent.SKM_UsesOwnBush() || SKM_HoldsGrenade(soldier);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 手に持った後は、投げている途中かもしれないので、止めない。選んだ武器で見ると、投げ終えて目標がなくなった後も、手りゅう弾のまま残る
+	protected bool SKM_HoldsGrenade(notnull SCR_ChimeraAIAgent soldier)
+	{
+		IEntity body = soldier.GetControlledEntity();
+		if (!body)
+			return false;
+
+		BaseWeaponManagerComponent weapons = BaseWeaponManagerComponent.Cast(body.FindComponent(BaseWeaponManagerComponent));
+		return weapons && weapons.GetCurrentWeapon() && weapons.GetCurrentWeapon().GetWeaponType() == EWeaponType.WT_FRAGGRENADE;
 	}
 }
