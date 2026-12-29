@@ -74,6 +74,13 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	protected static const float FRIEND_M = 6;
 	// 見失っている数秒の間、撃つのを休んでいることがある
 	protected static const int HIDDEN_TRIES = 3;
+	// 2人とも立てば、線は草の上を通り、2人ともしゃがむと、草に掛かる組の、間の地面とのすき間
+	protected static const float OVER_GRASS_M = 1.05;
+	protected static const float IN_GRASS_M = 0.55;
+	protected static const float GRASS_SEARCH_M = 600;
+	protected static const int GRASS_TRIES = 8000;
+	// 草の判定だけを、地面からの高さを決めた線で尋ねるときの、線の長さ
+	protected static const float GRASS_LINE_M = 24;
 	protected static const string NOT_FIRED = "did not fire at the last seen place";
 
 	protected vector m_vFrom;
@@ -88,6 +95,7 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	protected int m_iShots;
 	protected int m_iLateShots;
 	protected int m_iTicks;
+	protected int m_iHiddenByGrass;
 	protected int m_iTurned;
 	protected int m_iTries;
 	protected int m_iGrenadeAllowed;
@@ -101,6 +109,12 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	protected int m_iLateAllowed;
 	protected int m_iGrenadeHeld;
 	protected bool m_bIgnoresOrders;
+	protected bool m_bIgnoresFriendAhead;
+	protected bool m_bIgnoresFriendTowards;
+	protected int m_iAllowedByLineOnly;
+	protected int m_iFriendsAhead;
+	protected int m_iAllowedByAheadOnly;
+	protected int m_iWrongRate;
 	protected IEntity m_Bush;
 	protected int m_iAwayAsked;
 	protected int m_iAwayFree;
@@ -127,9 +141,20 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		if (IsWalled(kind) || kind == "GRENADE")
 			m_aPhases.Insert("SEE");
 
+		// 茂みがないときの、本体の見え方と比べる。見失って久しい敵は見つけ直さないので、草の前には、また立たせて見せる
+		if (kind == "GRASS")
+		{
+			m_aPhases.Insert("GRASSOPEN");
+			m_aPhases.Insert("OPEN");
+		}
+		else if (kind == "CROUCHED")
+			m_aPhases.Insert("CROUCHEDOPEN");
+
 		m_aPhases.Insert(kind);
 		if (kind == "LAUNCHER")
 			m_aPhases.Insert("CLEARED");
+		else if (kind == "FRIEND")
+			m_aPhases.Insert("DEADFRIEND");
 
 		if (kind == "HIDDEN" && !SKM_OwnBushSight.SKMT_HasFireLimits())
 		{
@@ -137,7 +162,13 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 			return;
 		}
 
-		if (!FindPair(GetSite()))
+		bool found;
+		if (kind == "GRASS")
+			found = FindGrassPair(GetSite());
+		else
+			found = FindPair(GetSite());
+
+		if (!found)
 		{
 			Fail("no open pair");
 			return;
@@ -235,6 +266,172 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		}
 
 		return best > CLEARANCE_MIN_M;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 2人とも立つと見え、2人ともしゃがむと、間の草だけに隠れそうな組を選ぶ
+	// 当てはまる所は少ないので、広い範囲から、乱数の種を決めて、いつも同じ組を選ぶ
+	protected bool FindGrassPair(vector site)
+	{
+		RandomGenerator random = new RandomGenerator();
+		random.SetSeed(1);
+		int best;
+		for (int i = 0; i < GRASS_TRIES; i++)
+		{
+			vector from = OnGround(site + Vector(random.RandFloatXY(-GRASS_SEARCH_M, GRASS_SEARCH_M), 0, random.RandFloatXY(-GRASS_SEARCH_M, GRASS_SEARCH_M)));
+			float look = random.RandFloatXY(0, 360) * Math.DEG2RAD;
+			vector to = OnGround(from + Vector(Math.Sin(look), 0, Math.Cos(look)) * ENEMY_M);
+			if (!IsOnLand(from) || !IsOnLand(to))
+				continue;
+
+			if (LeastGapM(from, to, 1.6, 1.6) < OVER_GRASS_M || !IsFlatAhead(from, to))
+				continue;
+
+			int covered = CountInGrass(from + Vector(0, 1, 0), to + Vector(0, 1, 0));
+			if (covered <= best)
+				continue;
+
+			if (!IsOpen(from, to, 0.6) || !IsOpen(to, from, 0.6) || !IsLineOpen(from + Vector(0, 1, 0), to + Vector(0, 0.6, 0)))
+				continue;
+
+			best = covered;
+			m_vFrom = from;
+			m_vTo = to;
+		}
+
+		SKMT_Log.Line(string.Format("OWNGRASSPAIR,%1,covered=%2", m_sName, best));
+		return best > 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 線が、草地の上を低く通る所の数。1 m おき
+	protected int CountInGrass(vector from, vector to)
+	{
+		int count;
+		float distance = vector.Distance(from, to);
+		for (float alongM = 10; alongM < distance - 4; alongM++)
+		{
+			vector point = vector.Lerp(from, to, alongM / distance);
+			vector ground = OnGround(point);
+			if (point[1] - ground[1] <= IN_GRASS_M && IsGrassGround(ground))
+				count++;
+		}
+
+		return count;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsLineOpen(vector from, vector to)
+	{
+		TraceParam trace = new TraceParam();
+		trace.Start = from;
+		trace.End = to;
+		trace.LayerMask = -1;
+		trace.Flags = TraceFlags.ENTS | TraceFlags.WORLD;
+		return GetGame().GetWorld().TraceMove(trace, null) >= 1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 2つの高さを結ぶ線と、間の地面との、いちばん狭いすき間
+	protected float LeastGapM(vector from, vector to, float fromUpM, float toUpM)
+	{
+		float least = 100;
+		for (float share = 0.2; share < 0.9; share += 0.05)
+		{
+			vector point = vector.Lerp(from + Vector(0, fromUpM, 0), to + Vector(0, toUpM, 0), share);
+			least = Math.Min(least, point[1] - OnGround(point)[1]);
+		}
+
+		return least;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! そばの茂みを除くと、敵への線は通り、見えない理由が、草だけか
+	protected bool IsHiddenByGrassOnly()
+	{
+		SKM_OwnBushSight sight = GetHiderUtility().m_CombatComponent.SKM_GetOwnBush();
+		ChimeraCharacter enemy = ChimeraCharacter.Cast(m_Watcher);
+		vector eye = ChimeraCharacter.Cast(m_Hider).EyePosition();
+		return sight && sight.SKMT_CountBushes(eye) > 0 && sight.SKMT_IsLineClear(eye, enemy) && sight.SKMT_IsBehindGrass(eye, enemy.EyePosition());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 草地のすぐ上を通る線だけを、草に遮られるとみるか。草地の高い所と、草地ではない地面の低い所は、遮られない
+	protected bool TellsGrass()
+	{
+		SKM_OwnBushSight sight = GetHiderUtility().m_CombatComponent.SKM_GetOwnBush();
+		if (!sight)
+			return false;
+
+		RandomGenerator random = new RandomGenerator();
+		random.SetSeed(2);
+		int grass, bare, wrong;
+		for (int i = 0; i < GRASS_TRIES && (grass < 5 || bare < 5); i++)
+		{
+			vector from = OnGround(m_vFrom + Vector(random.RandFloatXY(-GRASS_SEARCH_M, GRASS_SEARCH_M), 0, random.RandFloatXY(-GRASS_SEARCH_M, GRASS_SEARCH_M)));
+			float look = random.RandFloatXY(0, 360) * Math.DEG2RAD;
+			vector to = OnGround(from + Vector(Math.Sin(look), 0, Math.Cos(look)) * GRASS_LINE_M);
+			vector low = Vector(0, 0.5, 0);
+			vector high = Vector(0, 1.3, 0);
+			// 間の地面がほぼ平らで、線の高さが決まる所だけ
+			if (!IsOnLand(from) || !IsOnLand(to) || LeastGapM(from, to, 0.5, 0.5) < 0.35 || LeastGapM(from, to, 1.3, 1.3) < 1.15 || MostGapM(from, to, 0.5) > 0.65)
+				continue;
+
+			int covered = CountGrassGround(from, to);
+			if (covered == GRASS_LINE_M + 1 && grass < 5)
+			{
+				grass++;
+				if (!sight.SKMT_IsBehindGrass(from + low, to + low) || sight.SKMT_IsBehindGrass(from + high, to + high))
+					wrong++;
+			}
+			else if (covered == 0 && bare < 5)
+			{
+				bare++;
+				if (sight.SKMT_IsBehindGrass(from + low, to + low))
+					wrong++;
+			}
+		}
+
+		SKMT_Log.Line(string.Format("OWNGRASSLINES,%1,grass=%2,bare=%3,wrong=%4", m_sName, grass, bare, wrong));
+		return grass == 5 && bare == 5 && wrong == 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float MostGapM(vector from, vector to, float upM)
+	{
+		float most;
+		for (float share = 0.2; share < 0.9; share += 0.05)
+		{
+			vector point = vector.Lerp(from, to, share);
+			most = Math.Max(most, point[1] + upM - OnGround(point)[1]);
+		}
+
+		return most;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 線の真下の地面が、草地の所の数。1 m おき
+	protected int CountGrassGround(vector from, vector to)
+	{
+		int count;
+		for (float alongM = 0; alongM <= GRASS_LINE_M; alongM++)
+		{
+			if (IsGrassGround(OnGround(vector.Lerp(from, to, alongM / GRASS_LINE_M))))
+				count++;
+		}
+
+		return count;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsGrassGround(vector ground)
+	{
+		TraceParam trace = new TraceParam();
+		trace.LayerMask = -1;
+		trace.Flags = TraceFlags.WORLD;
+		trace.Start = ground + Vector(0, 0.5, 0);
+		trace.End = ground - Vector(0, 0.5, 0);
+		return GetGame().GetWorld().TraceMove(trace, null) < 1 && trace.TraceMaterial.Contains("Grass");
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -379,7 +576,7 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		}
 
 		m_aObjects.Clear();
-		if (phase == "OPEN" || phase == "CLEARED")
+		if (phase == "OPEN" || phase == "CLEARED" || phase == "GRASSOPEN" || phase == "CROUCHEDOPEN" || phase == "DEADFRIEND")
 			return;
 
 		if (phase == "TREE")
@@ -421,12 +618,19 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	protected void PlaceSecondBush(float asideM)
 	{
 		vector dir = vector.Direction(m_vFrom, m_vTo).Normalized();
-		m_aObjects.Insert(SpawnAt(BUSH, OnGround(m_vFrom + dir * SECOND_M + (dir * vector.Up) * asideM)));
+		IEntity bush = SpawnAt(BUSH, OnGround(m_vFrom + dir * SECOND_M + (dir * vector.Up) * asideM));
+		if (bush)
+			m_aObjects.Insert(bush);
+		else
+			Fail("cannot spawn the second bush");
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void Smoke(IEntity grenade)
 	{
+		if (!grenade)
+			return;
+
 		BaseTriggerComponent trigger = BaseTriggerComponent.Cast(grenade.FindComponent(BaseTriggerComponent));
 		trigger.SetLive();
 		trigger.OnUserTrigger(grenade);
@@ -439,6 +643,12 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		dir[1] = 0;
 		dir.Normalize();
 		IEntity object = SpawnAt(res, OnGround(m_vFrom + dir * distance + (dir * vector.Up) * asideM));
+		if (!object)
+		{
+			Fail("cannot spawn " + res);
+			return null;
+		}
+
 		vector transform[4];
 		Math3D.DirectionAndUpMatrix(dir, vector.Up, transform);
 		transform[3] = object.GetOrigin();
@@ -463,6 +673,8 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 			PlaceObjects(phase);
 			if (phase == "HOLD")
 				GetUtility(m_Group).SetCombatMode(EAIGroupCombatMode.HOLD_FIRE);
+			else if (phase == "DEADFRIEND" && m_Friend)
+				Kill(m_Friend);
 		}
 
 		if (phase == "LAUNCHER" && m_iStep == LAUNCHER_WALL_STEPS)
@@ -508,14 +720,19 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		ECharacterStance stance = ECharacterStance.STAND;
 		if (phase == "PRONE")
 			stance = ECharacterStance.PRONE;
+		else if (phase.StartsWith("GRASS") || phase.StartsWith("CROUCHED"))
+			stance = ECharacterStance.CROUCH;
 
 		SetStance(m_Watcher, stance);
+		if (m_sName == "OWNBUSH_GRASS")
+			SetStance(m_Hider, stance);
+
 		m_iStep++;
 		if (IsWalled(phase) || phase == "SMOKE")
 			GetHiderUtility().m_ThreatSystem.SetThreatValues(UNDER_FIRE, 0, 0, 0);
 
 		int wait = WAIT_STEPS;
-		if (m_iPhase == 0)
+		if (phase == "OPEN")
 			wait = FIRST_STEPS;
 		else if (IsHiding(phase) || phase == "UNSEEN")
 			wait = LEFTOVER_STEPS;
@@ -571,6 +788,8 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 			}
 
 			AskHold(phase, target);
+			if (phase == "GRASS" && IsHiddenByGrassOnly())
+				m_iHiddenByGrass++;
 		}
 
 		if (m_iStep > MAX_STEPS)
@@ -592,7 +811,7 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		SKMT_Log.Line(string.Format("OWNBUSH,%1,phase=%2,sees=%3,shots=%4,late=%5,held=%6/%7", m_sName, phase, seen, m_iShots, m_iLateShots, m_iHeld, m_iHoldAsked));
 		SKMT_Log.Line(string.Format("OWNBUSHASK,%1,phase=%2,fire=%3/%4,free=%5,late=%6/%7,grenade=%8/%9", m_sName, phase, m_iFireAllowed, m_iFireAsked, m_iFireAllowedIfFree, m_iLateAllowed, m_iLateAsked, m_iGrenadeAllowed, m_iTicks));
 		if (m_iFireAsked > 0)
-			SKMT_Log.Line(string.Format("OWNBUSHFRIEND,%1,phase=%2,found=%3/%4", m_sName, phase, m_iFriendsFound, m_iFireAsked));
+			SKMT_Log.Line(string.Format("OWNBUSHFRIEND,%1,phase=%2,found=%3/%4,lineOnly=%5,ahead=%6,aheadOnly=%7,wrongRate=%8", m_sName, phase, m_iFriendsFound, m_iFireAsked, m_iAllowedByLineOnly, m_iFriendsAhead, m_iAllowedByAheadOnly, m_iWrongRate));
 
 		if (phase == "LEFT")
 			SKMT_Log.Line(string.Format("OWNBUSHLEFT,%1,away=%2/%3,back=%4/%5,forgotten=%6/%7", m_sName, m_iAwayFree, m_iAwayAsked, m_iBackFree, m_iBackAsked, m_iForgottenFree, m_iForgottenAsked));
@@ -631,6 +850,10 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		m_iFireAllowed = 0;
 		m_iFireAllowedIfFree = 0;
 		m_iFriendsFound = 0;
+		m_iAllowedByLineOnly = 0;
+		m_iFriendsAhead = 0;
+		m_iAllowedByAheadOnly = 0;
+		m_iWrongRate = 0;
 		m_iLateAsked = 0;
 		m_iLateAllowed = 0;
 		m_iGrenadeHeld = 0;
@@ -642,6 +865,7 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		m_iForgottenFree = 0;
 		m_iOthersPlaced = 0;
 		m_iLooks = 0;
+		m_iHiddenByGrass = 0;
 		m_mOtherLooks.Clear();
 		if (retries)
 		{
@@ -751,11 +975,65 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 		if (allowed)
 			m_iFireAllowed++;
 
+		if (phase == "FRIEND")
+			AskFriendParts(sight, target, combat);
+
 		m_bIgnoresOrders = true;
 		if (sight.MayFireAtLastSeen(target, combat, UNDER_FIRE, rate))
+		{
 			m_iFireAllowedIfFree++;
+			// 本体の式では、50 m で、脅威の 1.8倍ほどになる
+			if (rate < UNDER_FIRE * 1.7 || rate > UNDER_FIRE * 1.95)
+				m_iWrongRate++;
+		}
 
 		m_bIgnoresOrders = false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 味方を見分ける2つの判断を、1つずつ外して、残ったほうだけで止めるかを数える。両方を合わせて尋ねると、片方が壊れても分からない
+	protected void AskFriendParts(notnull SKM_OwnBushSight sight, notnull BaseTarget target, notnull SCR_AICombatComponent combat)
+	{
+		float rate;
+		m_bIgnoresFriendAhead = true;
+		if (sight.MayFireAtLastSeen(target, combat, UNDER_FIRE, rate))
+			m_iAllowedByLineOnly++;
+
+		m_bIgnoresFriendAhead = false;
+		if (!sight.SKMT_IsFriendAhead())
+			return;
+
+		m_iFriendsAhead++;
+		m_bIgnoresFriendTowards = true;
+		if (sight.MayFireAtLastSeen(target, combat, UNDER_FIRE, rate))
+			m_iAllowedByAheadOnly++;
+
+		m_bIgnoresFriendTowards = false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 線の上にいる味方を、止める理由にするか
+	protected bool CountsAsFriend()
+	{
+		SKM_OwnBushSight sight = GetHiderUtility().m_CombatComponent.SKM_GetOwnBush();
+		return m_Friend && sight && sight.SKMT_IsLivingFriend(m_Friend);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 味方がいるときの答えを、いつまでも使い続けないかも、ここで分かる
+	protected bool StopsForFriend()
+	{
+		SCR_AICombatComponent combat = GetHiderUtility().m_CombatComponent;
+		BaseTarget target = PerceptionComponent.Cast(m_Hider.FindComponent(PerceptionComponent)).FindTargetPerceptionObject(m_Watcher);
+		return !target || combat.SKM_GetOwnBush().SKMT_HasFriendTowards(combat, target);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Kill(notnull IEntity body)
+	{
+		SCR_CharacterDamageManagerComponent damage = SCR_CharacterDamageManagerComponent.Cast(body.FindComponent(SCR_CharacterDamageManagerComponent));
+		damage.EnableDamageHandling(true);
+		damage.Kill(Instigator.CreateInstigator(null));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -867,6 +1145,32 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	}
 
 	//------------------------------------------------------------------------------------------------
+	bool IgnoresFriendAhead()
+	{
+		return m_bIgnoresFriendAhead;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool IgnoresFriendTowards()
+	{
+		return m_bIgnoresFriendTowards;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! フックが、選んだ武器を、手りゅう弾と見せるかを尋ねる
+	bool PretendsGrenade()
+	{
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! フックが、この兵士に、敵がじかに見えていることにするかを尋ねる
+	bool PretendsOpen(IEntity body)
+	{
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	// 武器を選び直すと、銃に戻るので、何度も持たせる
 	protected void HoldGrenade()
 	{
@@ -938,6 +1242,15 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 	//! 機能のクラスに、直接尋ねた答えの判定
 	protected string JudgeAnswers(string phase)
 	{
+		if (phase == "DEADFRIEND" && (!m_Friend || !ChimeraCharacter.Cast(m_Friend).GetCharacterController().IsDead() || CountsAsFriend() || StopsForFriend()))
+			return "wrong about a dead friend";
+
+		if (phase == "GRASS" && m_iHiddenByGrass < m_iTicks * 0.9)
+			return "something other than the grass hides the enemy";
+
+		if (phase == "GRASS" && !TellsGrass())
+			return "cannot tell grass from bare ground";
+
 		// 見失った後も、撃つ向きには茂みがある
 		bool grenadeAllowed = m_iGrenadeAllowed > m_iTicks * 0.5;
 		if (((phase == "OPEN" || phase == "CLEARED" || phase == "UNSEEN") && !grenadeAllowed) || ((phase == "SEE" || IsWalled(phase)) && phase != "LEFT" && grenadeAllowed))
@@ -970,6 +1283,15 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 
 		if ((phase == "FRIEND" && m_iFriendsFound < m_iFireAsked) || (phase != "FRIEND" && m_iFriendsFound > 0))
 			return "wrong about a friend on the line";
+
+		if (m_iWrongRate > 0)
+			return "wrong rate of fire at the last seen place";
+
+		if (phase == "FRIEND" && (m_iAllowedByLineOnly > 0 || m_iFriendsAhead < 4 || m_iAllowedByAheadOnly > 0))
+			return "one of the two checks for a friend does not stop it";
+
+		if (phase == "FRIEND" && !CountsAsFriend())
+			return "wrong about a living friend";
 
 		if (!IsHiding(phase) && m_iFireAllowed > 0)
 			return "allows firing against the order or past a friend";
@@ -1023,6 +1345,15 @@ class SKMT_OwnBushCase : SKMT_HideSeenCase
 
 		if (phase == "CLEARED" && (seen < 0.5 || m_iHeld > m_iHoldAsked * 0.5))
 			return "still holds the launcher without the bush";
+
+		if (phase == "GRASSOPEN" && seen > 0.1)
+			return "the grass does not hide the enemy";
+
+		if (phase == "GRASS" && seen > 0.1)
+			return "sees through the grass behind its own bush";
+
+		if (phase.StartsWith("CROUCHED") && seen < 0.7)
+			return "does not see a crouched enemy";
 
 		if (phase == "PRONE" && seen > 0.1)
 			return "sees a prone enemy through its own bush";

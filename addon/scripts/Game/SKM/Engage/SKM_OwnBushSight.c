@@ -22,10 +22,21 @@ class SKM_OwnBushSight
 	protected static const float BUSH_STEP_M = 0.5;
 	// 本体が、見えない敵を撃つときに、遮る物との間に求める長さの割合と同じ
 	protected static const float FIRE_CLEAR_SHARE = 0.5;
+	// 草は、スクリプトの線に当たらない。草地の上を、これより低く通る視線は、本体の知覚でも、たいてい遮られる。
+	// 茂みのない所で、姿勢と場所を変えて、本体の見え方と比べた。値を決めた 1037回では、88% が合い (草を見ないと 67%)、
+	// 別の場所の 511回では、80% (同じく 61%) だった (1.9.0.42、2026-12-29、Arland の 30〜80 m)
+	protected static const float GRASS_CLEAR_M = 0.9;
+	// 目のそばの草では、ほとんど遮られない (値を決めた測定で、見えなかった 340回のうち、10 m 以内で遮られたのは 6回)。敵のそばでは、線は、敵の目の高さに近づくだけ
+	protected static const float GRASS_FROM_M = 8;
+	protected static const float GRASS_UNTIL_M = 3;
+	protected static const float GRASS_STEP_M = 4;
+	protected static const string GRASS_NAME = "Grass";
 
 	// 目と銃口のずれを見込む。0.3 では、立った兵士の目からの線が、6 m 先の味方の頭のすぐ上を通ったときに、見落とした (2026-12-29)。
 	// 遠くでの弾の散らばりまでは、見込まない
 	protected static const float FRIEND_RADIUS_M = 0.5;
+	// 撃ってよいかは、撃つ行動が続く間、何度も尋ねられる。走る味方 (秒速 5 m ほど) が、半径の分だけ動く時間は、前の答えを使う
+	protected static const float FRIEND_CHECK_MS = 100;
 
 	protected static const int SIGHT_LAYERS = EPhysicsLayerDefs.ViewGeometry | EPhysicsLayerDefs.Foliage | EPhysicsLayerDefs.Projectile;
 
@@ -34,7 +45,11 @@ class SKM_OwnBushSight
 	protected float m_fNextMs;
 	protected ref TraceParam m_Trace = new TraceParam();
 	protected ref TraceSphere m_FriendTrace = new TraceSphere();
+	protected ref TraceParam m_GroundTrace = new TraceParam();
 	protected SCR_ChimeraAIAgent m_Agent;
+	protected IEntity m_FriendCheckedFor;
+	protected float m_fFriendCheckMs;
+	protected bool m_bFriendTowards;
 	//! 目から NEAR_M 以内の茂み。消えた物を指さないよう、見直すたびに探す
 	protected ref array<IEntity> m_aBushes = {};
 	protected ref array<BaseTarget> m_aTargets = {};
@@ -64,6 +79,8 @@ class SKM_OwnBushSight
 		m_FriendTrace.LayerMask = EPhysicsLayerDefs.Projectile;
 		m_FriendTrace.Radius = FRIEND_RADIUS_M;
 		m_FriendTrace.Exclude = body;
+		m_GroundTrace.Flags = TraceFlags.WORLD;
+		m_GroundTrace.LayerMask = -1;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -171,7 +188,7 @@ class SKM_OwnBushSight
 		if (oneTurn != otherTurn)
 			return oneTurn < otherTurn;
 
-		return one.GetDistance() < other.GetDistance();
+		return GetLastSeenM(one) < GetLastSeenM(other);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -196,6 +213,14 @@ class SKM_OwnBushSight
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 最後に見た場所までの長さ
+	// 本体の GetDistance は、隠れた敵の、今の場所までの長さになる
+	protected float GetLastSeenM(notnull BaseTarget target)
+	{
+		return vector.Distance(m_Body.GetOrigin(), target.GetLastSeenPosition());
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 徒歩の敵が、今、自分の茂みがありうる所で遮られているか
 	// 見通しが 0 なのは、視野の外か、知覚の届く距離の外なので、見えることにしない
 	protected bool IsBlockedNearby(notnull BaseTarget target)
@@ -215,7 +240,7 @@ class SKM_OwnBushSight
 	// 手りゅう弾は、選ぶ前に止める (SCR_AIGroupInfoComponent)。選んだ後は、投げている途中かもしれないので、止めない
 	bool MustHoldFire(notnull BaseTarget target, notnull SCR_AICombatComponent combat)
 	{
-		if (IsGunSelected(combat) || combat.GetSelectedWeaponType() == EWeaponType.WT_FRAGGRENADE)
+		if (IsGunSelected(combat) || IsGrenadeSelected(combat))
 			return false;
 
 		return m_aBehindBush.Contains(target.GetTargetEntity());
@@ -228,8 +253,7 @@ class SKM_OwnBushSight
 		if (!m_aFireThrough.Contains(target.GetTargetEntity()) || !IsGunSelected(combat))
 			return false;
 
-		// 本体の GetDistance は、隠れた敵の、今の場所までの長さになる
-		float distance = vector.Distance(m_Body.GetOrigin(), target.GetLastSeenPosition());
+		float distance = GetLastSeenM(target);
 		bool directDamage;
 		float minM, maxM;
 		combat.GetSelectedWeaponProperties(minM, maxM, directDamage);
@@ -246,7 +270,28 @@ class SKM_OwnBushSight
 	//------------------------------------------------------------------------------------------------
 	protected bool IsFireForbidden(notnull SCR_AICombatComponent combat, notnull BaseTarget target)
 	{
-		return combat.GetCombatMode() == EAIGroupCombatMode.HOLD_FIRE || m_Perception.GetFriendlyInLineOfFire() || IsFriendTowards(combat, target.GetLastSeenPosition() + Vector(0, 1, 0));
+		return combat.GetCombatMode() == EAIGroupCombatMode.HOLD_FIRE || IsFriendAhead() || HasFriendTowards(combat, target);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 本体が、射線に味方がいるとみているか
+	protected bool IsFriendAhead()
+	{
+		return m_Perception.GetFriendlyInLineOfFire();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵を最後に見た場所への線の近くに、味方がいるか。少しの間は、前の答えを使う
+	protected bool HasFriendTowards(notnull SCR_AICombatComponent combat, notnull BaseTarget target)
+	{
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		if (m_FriendCheckedFor == target.GetTargetEntity() && nowMs - m_fFriendCheckMs < FRIEND_CHECK_MS)
+			return m_bFriendTowards;
+
+		m_FriendCheckedFor = target.GetTargetEntity();
+		m_fFriendCheckMs = nowMs;
+		m_bFriendTowards = IsFriendTowards(combat, target.GetLastSeenPosition() + Vector(0, 1, 0));
+		return m_bFriendTowards;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -278,6 +323,12 @@ class SKM_OwnBushSight
 	bool IsInUse()
 	{
 		return !m_aBehindBush.IsEmpty();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsGrenadeSelected(notnull SCR_AICombatComponent combat)
+	{
+		return combat.GetSelectedWeaponType() == EWeaponType.WT_FRAGGRENADE;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -360,7 +411,7 @@ class SKM_OwnBushSight
 		m_aNotSeen.Insert(enemy);
 		// 見えていない敵の今の場所は、知らないはずのこと。撃つかは、最後に見た場所だけで決める
 		vector lastSeen = target.GetLastSeenPosition() + Vector(0, 1, 0);
-		if (!IsOwnBushTowards(eye, lastSeen, 0, NEAR_M + BUSH_DEPTH_MAX_M))
+		if (!IsOwnBushTowards(eye, lastSeen, 0, Math.Min(NEAR_M + BUSH_DEPTH_MAX_M, vector.Distance(eye, lastSeen))))
 			return;
 
 		if (!m_SmokeToLastSeen.IsBetween(eye, lastSeen, enemy, nowMs) && ClearShare(eye, lastSeen) > FIRE_CLEAR_SHARE)
@@ -385,7 +436,7 @@ class SKM_OwnBushSight
 	protected bool CanSee(vector eye, notnull ChimeraCharacter enemy, float sinceSeenS, float blockedM, float nowMs)
 	{
 		// 見失って久しい敵を、見つけ直すことはしない。本体が、目標として持ち続ける長さに合わせる。
-		// 伏せた敵は、草に隠れる。スクリプトの線は草に当たらないので、見えるとは言えない
+		// 伏せた敵は、足元の草に隠れる。途中の草だけを見る IsBehindGrass では、分からない
 		if (sinceSeenS >= SCR_AICombatComponent.TARGET_MAX_LAST_SEEN || enemy.GetCharacterController().GetStance() == ECharacterStance.PRONE)
 			return false;
 
@@ -395,7 +446,32 @@ class SKM_OwnBushSight
 
 		// 離れた茂みの向こうが見えるかは、この2本で、本体の知覚とほぼ合う。茂みを囲む箱で見ると、上や端から見える敵まで見えなくなる
 		// (2026-12-29、離れた茂みだけを置いて、28か所で比べた)
-		return ClearShare(eye, enemyEye) >= 1 && ClearShare(eye, vector.Lerp(enemy.GetOrigin(), enemyEye, 0.7)) >= 1;
+		return ClearShare(eye, enemyEye) >= 1 && ClearShare(eye, vector.Lerp(enemy.GetOrigin(), enemyEye, 0.7)) >= 1 && !IsBehindGrass(eye, enemyEye);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 敵の目への線が、途中の草に遮られそうか
+	protected bool IsBehindGrass(vector eye, vector enemyEye)
+	{
+		float distance = vector.Distance(eye, enemyEye);
+		for (float alongM = GRASS_FROM_M; alongM < distance - GRASS_UNTIL_M; alongM += GRASS_STEP_M)
+		{
+			vector point = vector.Lerp(eye, enemyEye, alongM / distance);
+			float groundY = GetGame().GetWorld().GetSurfaceY(point[0], point[2]);
+			if (point[1] - groundY < GRASS_CLEAR_M && IsGrassAt(Vector(point[0], groundY, point[2])))
+				return true;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 地面の材質が、草地か
+	protected bool IsGrassAt(vector ground)
+	{
+		m_GroundTrace.Start = ground + Vector(0, 0.5, 0);
+		m_GroundTrace.End = ground - Vector(0, 0.5, 0);
+		return GetGame().GetWorld().TraceMove(m_GroundTrace, null) < 1 && m_GroundTrace.TraceMaterial.Contains(GRASS_NAME);
 	}
 
 	//------------------------------------------------------------------------------------------------
