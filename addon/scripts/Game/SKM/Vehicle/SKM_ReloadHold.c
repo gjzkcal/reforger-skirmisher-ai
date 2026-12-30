@@ -199,8 +199,7 @@ class SKM_ReloadHold
 	//! 機関銃では倒せない相手か。歩兵やトラックなら、装填の間は、本体のとおり、機関銃に替えるほうがよい
 	protected bool NeedsCannon(notnull BaseTarget target)
 	{
-		EAIUnitType type = target.GetUnitType();
-		if (type != EAIUnitType.UnitType_VehicleMedium && type != EAIUnitType.UnitType_VehicleHeavy)
+		if (!SKM_ArmorMaps.IsArmoredType(target.GetUnitType()))
 			return false;
 
 		// 乗員が降りるか倒れるかして、空になった車両は、敵ではなくなる

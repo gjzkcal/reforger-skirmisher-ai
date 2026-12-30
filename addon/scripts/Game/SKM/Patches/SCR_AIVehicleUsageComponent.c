@@ -15,6 +15,8 @@ modded class SCR_AIVehicleUsageComponent
 		// 記録するだけなら、AI の動きは変わらない。設定は、記録を使う側 (SKM_VehicleCrewHold) が見る
 		if (m_DamageManager)
 			m_DamageManager.GetOnDamage().Insert(SKM_OnVehicleDamage);
+
+		SKM_ArmorMaps.OnSpawned(owner);
 	}
 
 	//------------------------------------------------------------------------------------------------

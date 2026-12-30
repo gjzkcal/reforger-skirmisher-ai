@@ -28,7 +28,7 @@ Skirmisher AI makes AI soldiers move and fight with more caution. It adds no ite
 
 WHAT CHANGES
 
-Vehicles: The crew of an unarmed vehicle no longer gets out just because it notices an enemy. It stays in until the vehicle or someone in it is shot. Smoke alone no longer makes a crew get out; it leaves when the vehicle is about to catch fire. When an armed vehicle can no longer move, its gunner usually stays at the gun while the enemy is near. In tanks with an autoloader, which only other mods add, the gunner keeps aiming at an armored vehicle while the next round is loaded. Vehicle gunners also miss some modded vehicles by less.
+Vehicles: The crew of an unarmed vehicle no longer gets out just because it notices an enemy. It stays in until the vehicle or someone in it is shot. Smoke alone no longer makes a crew get out; it leaves when the vehicle is about to catch fire. When an armed vehicle can no longer move, its gunner usually stays at the gun while the enemy is near. In tanks with an autoloader, which only other mods add, the gunner keeps aiming at an armored vehicle while the next round is loaded. Vehicle gunners also miss some modded vehicles by less, and aim at the ammunition, fuel or engine of an armored vehicle when they have a clearly better chance of hitting it.
 
 Voice: Squads stay quiet until the enemy is likely to know where they are. Cries of pain are not affected.
 
@@ -40,7 +40,7 @@ Some of these work differently in squads that have a player in them or are comma
 
 WHAT STAYS THE SAME
 
-Once both sides are shooting, soldiers fight much as they do in the base game. Aim and reaction time are not adjusted, except that vehicle gunners miss some modded vehicles by less. Squads act only on what they have seen, heard or been told. Waypoints are never removed or reordered, but an AI squad that is hiding or preparing to fire may finish that before it follows a newly added one.
+Once both sides are shooting, soldiers fight much as they do in the base game. Aim and reaction time are not adjusted, except that vehicle gunners miss some modded vehicles by less and may pick a better spot to aim at on armored vehicles. Squads act only on what they have seen, heard or been told. Waypoints are never removed or reordered, but an AI squad that is hiding or preparing to fire may finish that before it follows a newly added one.
 
 SETTINGS
 

@@ -1,5 +1,5 @@
 //! ケースの一覧。ケースを足すときは、ここの組 (Names) に名前を足し、Create でクラスを返す。
-//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE、DETOUR、OWNBUSH、RELOAD、AIM)、ALL を、+ でつないで書ける
+//! 起動の指定 (-skmtSuite) には、ケースの名前、組の名前 (BASIC、STAGE、VOICE、VEHICLE、GUNNER、ROAD、HIDE、BOUND、ENGAGE、DETOUR、OWNBUSH、RELOAD、AIM、WEAKSPOT)、ALL を、+ でつないで書ける
 class SKMT_Cases
 {
 	static const string ALL = "ALL";
@@ -9,7 +9,7 @@ class SKMT_Cases
 	//! 組の名前と ALL は、その中のケースに広げて cases に足す。それ以外は、ケースの名前として、そのまま足す
 	static void Expand(string token, notnull array<string> cases)
 	{
-		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD", "HIDE", "BOUND", "ENGAGE", "DETOUR", "OWNBUSH", "RELOAD", "AIM"};
+		array<string> groups = {BASIC, "STAGE", "VOICE", "VEHICLE", "GUNNER", "ROAD", "HIDE", "BOUND", "ENGAGE", "DETOUR", "OWNBUSH", "RELOAD", "AIM", "WEAKSPOT"};
 		if (token == ALL)
 		{
 			foreach (string group : groups)
@@ -72,6 +72,15 @@ class SKMT_Cases
 
 		if (InGroup("AIM", name))
 			return new SKMT_AimCase();
+
+		if (name == "ARMORMAP_LINE")
+			return new SKMT_ArmorLineCase();
+
+		if (InGroup("WEAKSPOT", name) && name.StartsWith("ARMORMAP_"))
+			return new SKMT_ArmorMapCase();
+
+		if (InGroup("WEAKSPOT", name))
+			return new SKMT_WeakSpotCase();
 
 		if (name == "ROAD_TRANSFER")
 			return new SKMT_RoadTransferCase();
@@ -226,6 +235,8 @@ class SKMT_Cases
 			list = {"RELOAD_KEEP", "RELOAD_OFF", "RELOAD_DRY", "RELOAD_AGAIN", "RELOAD_REFILL", "RELOAD_SWING", "RELOAD_ROCKING", "RELOAD_TILT", "RELOAD_KILLED", "RELOAD_EMPTIED", "RELOAD_LEFT", "RELOAD_MOVED", "RELOAD_ORDER", "RELOAD_BOARD", "RELOAD_HEAL", "RELOAD_STAY", "RELOAD_HIDDEN", "RELOAD_SPARE", "RELOAD_LIGHT", "RELOAD_BELT"};
 		else if (group == "AIM")
 			list = {"AIM_CAP", "AIM_OFF", "AIM_NORMAL"};
+		else if (group == "WEAKSPOT")
+			list = {"ARMORMAP_POWER", "ARMORMAP_RULES", "ARMORMAP_LINE", "ARMORMAP_LIGHT", "ARMORMAP_WRECK", "ARMORMAP_QUEUE", "WEAKSPOT_SIDE", "WEAKSPOT_SPREAD", "WEAKSPOT_FRONT", "WEAKSPOT_COVER", "WEAKSPOT_OFF"};
 		else if (group == "GUNNER")
 			list = {"GUNNER_STAY", "GUNNER_LEADER", "GUNNER_STAY_NEAR", "GUNNER_SMOKE", "GUNNER_HEAVYSMOKE", "GUNNER_IGNITING", "GUNNER_BURN_LATER", "GUNNER_LEAVE", "GUNNER_LEADER_LEAVE", "GUNNER_LEAVE_SHORT", "GUNNER_REPAIRED", "GUNNER_OUT_REJOIN", "GUNNER_WAIT_NEAR", "GUNNER_WARY", "GUNNER_ORDER_OUT", "GUNNER_OTHER_SENDER", "GUNNER_ENEMY_FRONT", "GUNNER_ENEMY_REAR"};
 

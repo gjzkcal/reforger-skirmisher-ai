@@ -1,0 +1,12 @@
+Projectile : "{1663496AE5B9F10B}Prefabs/Weapons/Ammo/Ammo_Grenade_HEDP_M433.et" {
+ ID "50C6F965BA00FAAC"
+ components {
+  CollisionTriggerComponent "{52093EA2424A69CE}" {
+   PROJECTILE_EFFECTS {
+    ExplosionEffect "{52093EA2455AB307}" {
+     Enabled 0
+    }
+   }
+  }
+ }
+}

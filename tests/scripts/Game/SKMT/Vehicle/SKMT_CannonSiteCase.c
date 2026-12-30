@@ -2,7 +2,7 @@
 class SKMT_CannonSiteCase : SKMT_Case
 {
 	protected static const ResourceName SHOOTER = "{0FBF8F010F81A4E5}Prefabs/Vehicles/Wheeled/LAV25/LAV25.et";
-	protected static const ResourceName TARGET_ARMORED = "{C012BB3488BEA0C2}Prefabs/Vehicles/Wheeled/BTR70/BTR70.et";
+	static const ResourceName TARGET_ARMORED = "{C012BB3488BEA0C2}Prefabs/Vehicles/Wheeled/BTR70/BTR70.et";
 	protected static const ResourceName CREW_US = "{E1CB513B8B9B08F4}Prefabs/Characters/Factions/BLUFOR/US_Army/Character_US_Crew.et";
 	protected static const ResourceName CREW_USSR = "{9FFEF10757E742EB}Prefabs/Characters/Factions/OPFOR/USSR_Army/Character_USSR_Crew.et";
 	protected static const float DISTANCE_M = 120;
@@ -19,6 +19,8 @@ class SKMT_CannonSiteCase : SKMT_Case
 	protected ChimeraCharacter m_Gunner;
 	protected ChimeraCharacter m_Driver;
 	protected TurretControllerComponent m_Turret;
+	protected ChimeraCharacter m_TripodGunner;
+	protected AIGroup m_TripodCrew;
 	protected int m_iClockMs;
 
 	//------------------------------------------------------------------------------------------------
@@ -212,6 +214,37 @@ class SKMT_CannonSiteCase : SKMT_Case
 		}
 
 		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool SeatAtTripod(vector pos)
+	{
+		IEntity tripod = SpawnAt(SKMT_BoundOrderCase.TRIPOD, pos);
+		if (!tripod)
+			return false;
+
+		array<BaseCompartmentSlot> slots = {};
+		BaseCompartmentManagerComponent.Cast(tripod.FindComponent(BaseCompartmentManagerComponent)).GetCompartments(slots);
+		foreach (BaseCompartmentSlot slot : slots)
+		{
+			if (!TurretCompartmentSlot.Cast(slot))
+				continue;
+
+			m_TripodGunner = ChimeraCharacter.Cast(slot.SpawnCharacterInCompartment(CREW_US, m_TripodCrew));
+			if (m_TripodGunner)
+				m_aSpawned.Insert(m_TripodGunner);
+
+			return m_TripodGunner != null;
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 席に着く前の兵士は、歩いている兵士と見分けられず、三脚の銃座を確かめたことにならない
+	protected bool IsAtTurret(ChimeraCharacter soldier)
+	{
+		return soldier && soldier.IsInVehicle() && TurretCompartmentSlot.Cast(soldier.GetCompartmentAccessComponent().GetCompartment());
 	}
 
 	//------------------------------------------------------------------------------------------------

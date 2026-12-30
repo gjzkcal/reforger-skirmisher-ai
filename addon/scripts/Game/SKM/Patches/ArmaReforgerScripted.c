@@ -19,6 +19,7 @@ modded class ArmaReforgerScripted
 		{
 			SKM_Log.Line("START," + SKM_Settings.Get().ToLogString());
 			SKM_FightSites.Clear();
+			SKM_ArmorMaps.Restart();
 		}
 
 		return result;
