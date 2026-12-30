@@ -4,7 +4,7 @@
 //! BOUND_SLOW_SEARCH: 動き出すときに、場所を探し直すことになり、検索が順番を長く待っても、その所をやめずに待ち、終わったら、すぐ動き出す
 class SKMT_BoundOrderCase : SKMT_BoundCase
 {
-	protected static const ResourceName TRIPOD = "{73530808E4B455BA}Prefabs/Weapons/Tripods/Tripod_M3_M2HB.et";
+	static const ResourceName TRIPOD = "{73530808E4B455BA}Prefabs/Weapons/Tripods/Tripod_M3_M2HB.et";
 	protected static const float FLANK_M = 120;
 	protected static const int TURN_MAX_S = 40;
 	protected static const float TURN_MIN_M = 70;

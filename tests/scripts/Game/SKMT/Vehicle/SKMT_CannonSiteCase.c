@@ -2,6 +2,7 @@
 class SKMT_CannonSiteCase : SKMT_Case
 {
 	protected static const ResourceName SHOOTER = "{0FBF8F010F81A4E5}Prefabs/Vehicles/Wheeled/LAV25/LAV25.et";
+	protected static const ResourceName TARGET_ARMORED = "{C012BB3488BEA0C2}Prefabs/Vehicles/Wheeled/BTR70/BTR70.et";
 	protected static const ResourceName CREW_US = "{E1CB513B8B9B08F4}Prefabs/Characters/Factions/BLUFOR/US_Army/Character_US_Crew.et";
 	protected static const ResourceName CREW_USSR = "{9FFEF10757E742EB}Prefabs/Characters/Factions/OPFOR/USSR_Army/Character_USSR_Crew.et";
 	protected static const float DISTANCE_M = 120;

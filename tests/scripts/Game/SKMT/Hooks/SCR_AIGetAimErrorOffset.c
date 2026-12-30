@@ -8,7 +8,7 @@ modded class SCR_AIGetAimErrorOffset
 		super.GetTargetAngularBounds(shooter, targetAimpoint, sizeVectorX, sizeVectorY, angularSize, distance);
 		SKMT_AimCase aimCase = SKMT_AimCase.Cast(SKMT_Runner.GetCurrentCase());
 		if (aimCase)
-			aimCase.NoteBounds(this, shooter, targetAimpoint, sizeVectorX.Length(), sizeVectorY.Length(), angularSize, distance);
+			aimCase.NoteBounds(this, m_SKM_Target, shooter, targetAimpoint, sizeVectorX.Length(), sizeVectorY.Length(), angularSize, distance);
 	}
 
 	//------------------------------------------------------------------------------------------------
