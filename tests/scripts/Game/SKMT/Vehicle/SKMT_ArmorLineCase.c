@@ -9,6 +9,8 @@ class SKMT_ArmorLineCase : SKMT_CannonSiteCase
 	protected static const float GRID_M = 0.15;
 	protected static const int GRID_STEPS = 6;
 	protected static const float NEAR_M = 10;
+	// 席から、車両のいちばん高い所を越えるまで
+	protected static const float ABOVE_M = 4;
 	// 遠くから聞くと、斜面に置いた車両では、地面に遮られる
 	protected static const float BARE_M = 2;
 
@@ -131,6 +133,9 @@ class SKMT_ArmorLineCase : SKMT_CannonSiteCase
 			wrong = CheckOpen();
 
 		if (wrong == string.Empty)
+			wrong = CheckSeat();
+
+		if (wrong == string.Empty)
 			wrong = CheckBehind();
 
 		if (wrong == string.Empty)
@@ -241,6 +246,79 @@ class SKMT_ArmorLineCase : SKMT_CannonSiteCase
 			return "takes a broken part";
 
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 武器のない車長席ではなく、砲手の席を見つけるか。席までの装甲だけを、弾の貫通力と比べるか
+	protected string CheckSeat()
+	{
+		BaseCompartmentSlot seat = SKM_GunnerSeat.Find(m_Target);
+		if (!seat || !HasGun(TurretControllerComponent.Cast(seat.GetController())))
+			return "cannot find the seat of the gunner";
+
+		if (SKM_GunnerSeat.Find(m_Truck))
+			return "finds a gunner in a truck";
+
+		vector from = seat.GetPosition() + m_Target.VectorToParent(Vector(NEAR_M, 0.4, 0));
+		SKM_GunnerSeat gunner = new SKM_GunnerSeat();
+		array<SKM_ArmorHit> open = {};
+		array<SKM_ArmorHit> weak = {};
+		gunner.AddOpen(m_Target, from, SKM_ShellPower.Of(SHELL_WEAK), weak);
+		int weakCount = weak.Count();
+		gunner.AddOpen(m_Target, from, SKM_ShellPower.Of(SHELL), open);
+		SKMT_WeakSpotProbe probe = new SKMT_WeakSpotProbe(from, m_Target);
+		SKM_ArmorLine line = new SKM_ArmorLine();
+		int seen, through;
+		float before, whole;
+		foreach (SKM_ArmorHit hit : open)
+		{
+			if (probe.IsOpen(hit, SKM_ShellPower.Of(SHELL)))
+				seen++;
+
+			vector at = m_Target.CoordToParent(hit.m_vLocal);
+			line.Trace(from, at + (at - from), m_Target);
+			before = hit.m_fKinetic;
+			whole = line.m_fKinetic;
+			if (whole > before + 1)
+				through++;
+		}
+
+		SKMT_Log.Line(string.Format("ARMORMAP,%1,seat open=%2,seen=%3,weak=%4,armor=%5,through the vehicle=%6", m_sName, open.Count(), seen, weakCount, before, whole));
+		if (open.IsEmpty() || seen < open.Count())
+			return "cannot aim at the seat from the side";
+
+		if (weakCount > 0)
+			return "a weak round reaches the seat";
+
+		if (before <= 0 || through < open.Count())
+			return "counts the armor behind the seat";
+
+		// 囲いのない、空の席の代わり。車両の上の、何もない所を通す
+		SKM_ArmorHit bare = new SKM_ArmorHit();
+		bare.m_ePart = SKM_EVehiclePart.GUNNER;
+		bare.m_vLocal = open[0].m_vLocal + Vector(0, ABOVE_M, 0);
+		probe = new SKMT_WeakSpotProbe(from + m_Target.VectorToParent(Vector(0, ABOVE_M, 0)), m_Target);
+		if (!probe.IsOpen(bare, SKM_ShellPower.Of(SHELL)))
+			return "refuses a seat with nothing around it";
+
+		if (probe.IsOpenAs(bare, SKM_EVehiclePart.ENGINE, SKM_ShellPower.Of(SHELL)))
+			return "takes an engine in the empty air";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool HasGun(TurretControllerComponent turret)
+	{
+		array<BaseWeaponComponent> weapons = {};
+		turret.GetWeaponManager().GetWeapons(weapons);
+		foreach (BaseWeaponComponent weapon : weapons)
+		{
+			if (weapon.GetWeaponType() == EWeaponType.WT_MACHINEGUN)
+				return true;
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------

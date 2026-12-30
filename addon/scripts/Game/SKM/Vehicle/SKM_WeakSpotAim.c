@@ -24,6 +24,7 @@ class SKM_WeakSpotAim
 	protected ref SKM_ArmorLine m_Line = new SKM_ArmorLine();
 	protected ref array<SKM_ArmorHit> m_aOpen = {};
 	protected ref array<SKM_ArmorHit> m_aSpots = {};
+	protected ref SKM_GunnerSeat m_Seat = new SKM_GunnerSeat();
 
 	//------------------------------------------------------------------------------------------------
 	//! 狙う場所を選ぶ相手か。歩兵どうしの撃ち合いで、先の計算をさせないために、先に聞く
@@ -68,6 +69,10 @@ class SKM_WeakSpotAim
 
 		if (!m_Spot)
 			return false;
+
+		SKM_SeatHit seat = SKM_SeatHit.Cast(m_Spot);
+		if (seat)
+			seat.Refresh(vehicle);
 
 		outPos = vehicle.CoordToParent(m_Spot.m_vLocal);
 		return true;
@@ -147,16 +152,35 @@ class SKM_WeakSpotAim
 		GetBroken(vehicle, broken);
 		vector shooterLocal = vehicle.CoordToLocal(muzzle[3]);
 		armor.GetOpen(shooterLocal, power, broken, m_aOpen);
+		m_Seat.AddOpen(vehicle, muzzle[3], power, m_aOpen);
 		float plain = GetPlainValue(vehicle, type, shooterLocal, spread);
 		// 撃つたびに場所を替えると、砲を振り直す。まだ抜けて、本体の点の平均より良ければ、同じ場所を撃ち続ける
-		if (m_Spot && SKM_ArmorMap.GetValue(m_Spot.m_vLocal, shooterLocal, spread, m_aOpen) > plain && IsOpen(muzzle[3], m_Spot, vehicle, own, power))
-			return m_Spot;
+		SKM_ArmorHit kept = Follow(m_Spot);
+		if (kept && SKM_ArmorMap.GetValue(kept.m_vLocal, shooterLocal, spread, m_aOpen) > plain && IsOpen(muzzle[3], kept, vehicle, own, power))
+			return kept;
 
 		SKM_ArmorMap.GetSpots(m_aOpen, shooterLocal, spread, MAX_SPOTS, m_aSpots);
 		foreach (SKM_ArmorHit spot : m_aSpots)
 		{
 			if (SKM_ArmorMap.GetValue(spot.m_vLocal, shooterLocal, spread, m_aOpen) >= plain * MIN_GAIN && IsOpen(muzzle[3], spot, vehicle, own, power))
 				return spot;
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 砲塔が回ると、砲手の席の手前の装甲も変わる。前に選んだ高さを、今の向きで調べ直したものに替える
+	//! \return 席に、もう弾が届かなければ null
+	protected SKM_ArmorHit Follow(SKM_ArmorHit spot)
+	{
+		if (!spot || spot.m_ePart != SKM_EVehiclePart.GUNNER)
+			return spot;
+
+		foreach (SKM_ArmorHit hit : m_aOpen)
+		{
+			if (hit.m_ePart == SKM_EVehiclePart.GUNNER && hit.m_sZone == spot.m_sZone)
+				return hit;
 		}
 
 		return null;
@@ -216,14 +240,25 @@ class SKM_WeakSpotAim
 		vector dir = vector.Direction(from, to).Normalized();
 		TraceParam trace = new TraceParam();
 		trace.Start = from;
+		trace.End = to;
 		// 手前に装甲のない部品では、場所が、部品の表面にちょうど乗る。そこで終わる線は、当たらないことがある (1.9.0.42、2026-12-30)
-		trace.End = to + dir * LINE_AFTER_M;
+		if (spot.m_ePart != SKM_EVehiclePart.GUNNER)
+			trace.End = to + dir * LINE_AFTER_M;
+
 		trace.Flags = TraceFlags.WORLD | TraceFlags.ENTS;
 		trace.LayerMask = EPhysicsLayerDefs.Projectile;
 		trace.ExcludeArray = own;
 		float part = GetGame().GetWorld().TraceMove(trace, null);
-		if (part >= 1 || !trace.TraceEnt || !SKM_ArmorLine.IsPartOf(trace.TraceEnt, vehicle))
+		// 囲いのない席では、人が座っていないと、何にも当たらずに通り抜ける
+		if (part >= 1)
+			return spot.m_ePart == SKM_EVehiclePart.GUNNER;
+
+		if (!trace.TraceEnt || !SKM_ArmorLine.IsPartOf(trace.TraceEnt, vehicle))
 			return false;
+
+		// 席までの装甲は、選ぶ前に、同じ位置から測ってある
+		if (spot.m_ePart == SKM_EVehiclePart.GUNNER)
+			return true;
 
 		m_Line.Trace(from + (trace.End - from) * part - dir * LINE_BEFORE_M, trace.End, vehicle, true);
 		foreach (SKM_ArmorHit hit : m_Line.m_aHits)

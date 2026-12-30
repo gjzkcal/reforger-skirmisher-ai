@@ -191,12 +191,14 @@ class SKM_ArmorMap
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 弾薬に当てると、ほとんどの弾で車両ごと壊れた。燃料と機関部は、当てても壊れるまでに時間がかかる (1.9.0.42、2026-12-30)
+	// 弾薬に当てると、ほとんどの弾で車両ごと壊れた。燃料と機関部は、当てても壊れるまでに時間がかかり、その間も砲手が撃ち返す。
+	// 砲手を燃料と機関部より軽くすると、軽い装甲車両の機関部を撃ち続けて、本体の点を狙うより、砲手が長く残った (1.9.0.42、2026-12-30)
 	protected static float GetWeight(SKM_EVehiclePart part)
 	{
 		switch (part)
 		{
-			case SKM_EVehiclePart.AMMO: return 4;
+			case SKM_EVehiclePart.AMMO: return 12;
+			case SKM_EVehiclePart.GUNNER: return 3;
 			case SKM_EVehiclePart.FUEL: return 1.5;
 			case SKM_EVehiclePart.ENGINE: return 1;
 		}

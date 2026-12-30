@@ -188,6 +188,29 @@ class SKMT_ArmorMapCase : SKMT_Case
 		if (SKM_ArmorMap.GetValue(vector.Zero, front, 1, engine) >= SKM_ArmorMap.GetValue(Vector(0.2, 0, 0), front, 1, fuel))
 			return "an engine is worth more than fuel";
 
+		SKM_ArmorMap crewed = new SKM_ArmorMap();
+		crewed.SKMT_Put(0, SKM_EVehiclePart.FUEL, "fuel", vector.Zero, 0);
+		crewed.SKMT_Put(0, SKM_EVehiclePart.GUNNER, "gunner", Vector(3, 0, 0), 0);
+		crewed.SKMT_Put(0, SKM_EVehiclePart.AMMO, "ammo", Vector(6, 0, 0), 0);
+		array<SKM_ArmorHit> all = {};
+		crewed.GetOpen(front, power, new set<string>(), all);
+		SKM_ArmorMap.GetSpots(all, front, 0, 4, spots);
+		if (spots.Count() != 3 || spots[0].m_sZone != "ammo" || spots[1].m_sZone != "gunner")
+			return "the gunner is not between the ammo and the fuel";
+
+		// 席は3つの高さで数えるので、弾薬は、その合計より重くないと、狙われなくなる
+		SKM_ArmorMap crowded = new SKM_ArmorMap();
+		for (int i = 0; i < 3; i++)
+		{
+			crowded.SKMT_Put(0, SKM_EVehiclePart.GUNNER, "seat" + i, Vector(3, 0.28 * i, 0), 0);
+		}
+		crowded.SKMT_Put(0, SKM_EVehiclePart.AMMO, "ammo", vector.Zero, 0);
+		array<SKM_ArmorHit> both = {};
+		crowded.GetOpen(front, power, new set<string>(), both);
+		SKM_ArmorMap.GetSpots(both, front, 1, 1, spots);
+		if (spots.IsEmpty() || spots[0].m_sZone != "ammo")
+			return "a whole gunner is worth more than ammo";
+
 		vector near = Vector(0.3, 0, 0);
 		vector far = Vector(1, 0, 0);
 		if (SKM_ArmorMap.GetValue(near, front, 0, engine) <= 0.1 || SKM_ArmorMap.GetValue(far, front, 0.3, engine) >= SKM_ArmorMap.GetValue(far, front, 1, engine))

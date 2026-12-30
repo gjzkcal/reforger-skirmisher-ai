@@ -20,6 +20,19 @@ modded class SKM_WeakSpotAim
 		if (spotCase && (spotCase.TakesSecondSpot(shooter) || spotCase.TakesBroken(shooter)))
 			m_fChosenMs = -1;
 
+		// 砲塔が回って、席が動いたところに見せる。初めは、選び直しを待たずに付いて行くかを、次は、選び直すときに同じ高さを保つかを見る。
+		// いちばん良い高さを選び直しただけでないと分かるように、低い所を狙っていたことにする
+		if (spotCase && m_Spot && spotCase.TakesMovedSeat(shooter))
+		{
+			m_Spot.m_vLocal = m_Spot.m_vLocal + Vector(0, 0, SKMT_WeakSpotCase.SEAT_MOVED_M);
+			m_fChosenMs = GetGame().GetWorld().GetWorldTime();
+			if (spotCase.WantsSeatChosen())
+			{
+				m_Spot.m_sZone = SKMT_WeakSpotCase.LOW_SEAT;
+				m_fChosenMs = -1;
+			}
+		}
+
 		bool moved = super.Find(shooter, target, point, spread, outPos);
 		if (spotCase)
 		{
