@@ -120,6 +120,68 @@ class SKMT_ArmorMapCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 砲手の席を選ぶときの、武器の順番
+	protected string CheckGunRanks()
+	{
+		array<EWeaponType> weaker = {EWeaponType.WT_NONE, EWeaponType.WT_GRENADELAUNCHER, EWeaponType.WT_MACHINEGUN, EWeaponType.WT_ROCKETLAUNCHER, EWeaponType.WT_AUTOCANNON};
+		if (SKM_GunnerSeat.SKMT_GetRank(weaker[0]) != 0)
+			return "takes a seat without a weapon";
+
+		for (int i = 1, count = weaker.Count(); i < count; i++)
+		{
+			if (SKM_GunnerSeat.SKMT_GetRank(weaker[i]) <= SKM_GunnerSeat.SKMT_GetRank(weaker[i - 1]))
+				return "wrong order of weapons at " + typename.EnumToString(EWeaponType, weaker[i]);
+		}
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 選び直すときに、席は同じ高さの新しいものに替え、もう届かなければ捨てるか
+	protected string CheckFollow()
+	{
+		SKM_WeakSpotAim aim = new SKM_WeakSpotAim();
+		SKM_ArmorHit old = MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.HIGH_SEAT);
+		array<ref SKM_ArmorHit> open = {MakeHit(SKM_EVehiclePart.ENGINE, SKMT_WeakSpotCase.HIGH_SEAT), MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.LOW_SEAT)};
+		if (aim.SKMT_Follow(old, open))
+			return "keeps a seat that cannot be reached any more";
+
+		open.Insert(MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.HIGH_SEAT));
+		if (aim.SKMT_Follow(old, open) != open[2])
+			return "does not follow the seat at the same height";
+
+		SKM_ArmorHit engine = MakeHit(SKM_EVehiclePart.ENGINE, "Engine");
+		if (aim.SKMT_Follow(engine, open) != engine)
+			return "drops a part that does not move";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 弾薬が遮蔽に隠れていても、そのすぐそばの席を試せるか
+	protected string CheckNeighbor()
+	{
+		array<ref SKM_ArmorHit> hits = {MakeHit(SKM_EVehiclePart.AMMO, "Ammo"), MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.LOW_SEAT)};
+		hits[1].m_vLocal = Vector(0, 0.2, 0);
+		array<SKM_ArmorHit> open = {hits[0], hits[1]};
+		array<SKM_ArmorHit> spots = {};
+		SKM_ArmorMap.GetSpots(open, Vector(0, 0, 100), 0.5, 4, spots);
+		if (!spots.Contains(hits[1]))
+			return "drops a seat next to another part";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SKM_ArmorHit MakeHit(SKM_EVehiclePart part, string zone)
+	{
+		SKM_ArmorHit hit = new SKM_ArmorHit();
+		hit.m_ePart = part;
+		hit.m_sZone = zone;
+		return hit;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! \return 間違っていた所。なければ空
 	protected string CheckRules()
 	{
@@ -130,6 +192,16 @@ class SKMT_ArmorMapCase : SKMT_Case
 		armor.SKMT_SetMeasured(true);
 		if (armor.IsUsable())
 			return "uses a map without parts";
+
+		string wrong = CheckGunRanks();
+		if (wrong == string.Empty)
+			wrong = CheckFollow();
+
+		if (wrong == string.Empty)
+			wrong = CheckNeighbor();
+
+		if (wrong != string.Empty)
+			return wrong;
 
 		for (int i = 0; i < SKM_ArmorMap.SIDES; i++)
 		{
@@ -187,6 +259,29 @@ class SKMT_ArmorMapCase : SKMT_Case
 		array<SKM_ArmorHit> fuel = {open[1]};
 		if (SKM_ArmorMap.GetValue(vector.Zero, front, 1, engine) >= SKM_ArmorMap.GetValue(Vector(0.2, 0, 0), front, 1, fuel))
 			return "an engine is worth more than fuel";
+
+		SKM_ArmorMap crewed = new SKM_ArmorMap();
+		crewed.SKMT_Put(0, SKM_EVehiclePart.FUEL, "fuel", vector.Zero, 0);
+		crewed.SKMT_Put(0, SKM_EVehiclePart.GUNNER, "gunner", Vector(3, 0, 0), 0);
+		crewed.SKMT_Put(0, SKM_EVehiclePart.AMMO, "ammo", Vector(6, 0, 0), 0);
+		array<SKM_ArmorHit> all = {};
+		crewed.GetOpen(front, power, new set<string>(), all);
+		SKM_ArmorMap.GetSpots(all, front, 0, 4, spots);
+		if (spots.Count() != 3 || spots[0].m_sZone != "ammo" || spots[1].m_sZone != "gunner")
+			return "the gunner is not between the ammo and the fuel";
+
+		// 席は3つの高さで数えるので、弾薬は、その合計より重くないと、狙われなくなる
+		SKM_ArmorMap crowded = new SKM_ArmorMap();
+		for (int i = 0; i < 3; i++)
+		{
+			crowded.SKMT_Put(0, SKM_EVehiclePart.GUNNER, "seat" + i, Vector(3, 0.28 * i, 0), 0);
+		}
+		crowded.SKMT_Put(0, SKM_EVehiclePart.AMMO, "ammo", vector.Zero, 0);
+		array<SKM_ArmorHit> both = {};
+		crowded.GetOpen(front, power, new set<string>(), both);
+		SKM_ArmorMap.GetSpots(both, front, 1, 1, spots);
+		if (spots.IsEmpty() || spots[0].m_sZone != "ammo")
+			return "a whole gunner is worth more than ammo";
 
 		vector near = Vector(0.3, 0, 0);
 		vector far = Vector(1, 0, 0);

@@ -13,7 +13,7 @@ enum SKMT_EAmmoStage
 	NEW_WEAPON		// 別の武器から替わってきて、弾が見えない
 }
 
-//! 車両の砲手が、装甲車両の、部品に当たりやすい場所へ狙いを移すか (WEAKSPOT_*)
+//! 車両の砲手が、装甲車両の、部品か砲手の席に当たりやすい場所へ狙いを移すか (WEAKSPOT_*)
 class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 {
 	protected static const int WAIT_MS = 90000;
@@ -33,6 +33,14 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	// 選び直しは2秒ごと。RECHOSEN_MS の間に、これより多ければ、狙うたびに選んでいる
 	protected static const int MAX_CHOOSES = 3;
 	static const int DRAWS = 3000;
+	static const string LOW_SEAT = "SKM_Seat0";
+	static const string HIGH_SEAT = "SKM_Seat2";
+	static const float SEAT_MOVED_M = 1.5;
+	// 高さは 0.1、0.38、0.66 m。それぞれの間
+	protected static const float LOW_SEAT_M = 0.24;
+	protected static const float HIGH_SEAT_M = 0.52;
+	// 席の位置から、頭までの高さ
+	protected static const float HEAD_M = 0.8;
 	protected static const float SIGMA_ERROR = 0.1;
 	static const float RANDOM_RIGHT = 1.5;
 	static const float RANDOM_UP = 0.6;
@@ -67,6 +75,12 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	protected bool m_bAskedOther;
 	protected ref array<ResourceName> m_aLentAmmo = {};
 	protected bool m_bMoveAsked;
+	// 席が動いたことにした回数と、砲手がそれを受け取った回数
+	protected int m_iSeatMoves;
+	protected int m_iSeatMovesTaken;
+	// 砲手の席の、低い所のほかを、遮蔽に隠れたことにするか
+	protected bool m_bHidesUpperSeat;
+	protected int m_iHiddenMs;
 	protected vector m_vError;
 	protected vector m_vAim;
 	protected vector m_vSpot;
@@ -93,6 +107,35 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	override protected ResourceName GetTargetPrefab()
 	{
 		return TARGET_ARMORED;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 砲手の席も候補に入れるか。ほかのケースは、部品だけで見る
+	bool SeesGunner()
+	{
+		return m_sName == "WEAKSPOT_GUNNER" || m_sName == "WEAKSPOT_FRONT";
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool TakesMovedSeat(IEntity shooter)
+	{
+		if (m_iSeatMovesTaken >= m_iSeatMoves || shooter != m_Gunner)
+			return false;
+
+		m_iSeatMovesTaken++;
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool WantsSeatChosen()
+	{
+		return m_iSeatMoves == 2;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool HidesZone(string zone)
+	{
+		return m_bHidesUpperSeat && zone.StartsWith("SKM_Seat") && zone != LOW_SEAT;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -326,7 +369,7 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	//------------------------------------------------------------------------------------------------
 	protected void WatchMoved()
 	{
-		if (m_sName == "WEAKSPOT_COVER" && m_Cover)
+		if (m_Cover)
 		{
 			WatchCover();
 			return;
@@ -341,6 +384,12 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 		if (m_bWantsSigma)
 		{
 			WatchSigma();
+			return;
+		}
+
+		if (SeesGunner())
+		{
+			WatchGunner();
 			return;
 		}
 
@@ -364,6 +413,50 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 			m_sStrongAmmo = m_sAmmo;
 			m_vFirstSpot = m_Target.CoordToLocal(m_vSpot);
 			StartStage(SKMT_EAmmoStage.HIDDEN);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 砲手の席を狙うか。相手には運転手しかいないので、空の席でも狙うことになる
+	protected void WatchGunner()
+	{
+		if (m_iSeatMovesTaken < m_iSeatMoves || m_bHidesUpperSeat && m_iNotedMs - m_iHiddenMs < RECHOSEN_MS)
+			return;
+
+		BaseCompartmentSlot seat = SKM_GunnerSeat.Find(m_Target);
+		if (!seat)
+		{
+			Fail("no seat of the gunner");
+			return;
+		}
+
+		vector away = m_Target.CoordToLocal(m_vSpot) - m_Target.CoordToLocal(seat.GetPosition());
+		float height = away[1];
+		away[1] = 0;
+		vector muzzle[4];
+		m_Turret.GetWeaponManager().GetCurrentMuzzleTransform(muzzle);
+		vector to = m_vSpot - muzzle[3];
+		float off = (to - muzzle[2] * vector.Dot(to, muzzle[2])).Length();
+		SKMT_Log.Line(string.Format("WEAKSPOT,%1,t=%2,zone=%3,from the seat=%4,height=%5,gun off=%6", m_sName, m_iClockMs, m_sZone, away.Length(), height, off));
+		if (!m_bMoved || away.Length() > SAME_M || height < 0 || height > HEAD_M)
+			Fail("does not aim at the seat of the gunner");
+		else if (m_iSeatMoves == 0 && off > NEAR_M)
+			Fail("gun does not point at the seat");
+		else if (m_iSeatMoves < 2)
+			m_iSeatMoves++;
+		else if (!m_bHidesUpperSeat && (m_sZone != HIGH_SEAT || height < HIGH_SEAT_M))
+			Fail("does not keep the height");
+		else if (!m_bHidesUpperSeat)
+		{
+			m_bHidesUpperSeat = true;
+			m_iHiddenMs = m_iClockMs;
+		}
+		else if (m_sZone != LOW_SEAT || height > LOW_SEAT_M)
+			Fail("does not aim at the visible part of the seat");
+		else
+		{
+			m_bHidesUpperSeat = false;
+			PlaceCover();
 		}
 	}
 

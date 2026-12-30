@@ -218,6 +218,9 @@
 - 乗車の行動 (`SCR_AIGetInVehicle`) を直接積むときは、先に、分隊の `AddUsableVehicle` で車両を登録する。登録がないと、本体の Behavior Tree が「vehicle provided is not registered as used inside group!」の例外で止まる [実測。2026-12-30]
 - 戦車砲と機関砲は、`GetWeaponType()` がどちらも `WT_AUTOCANNON`。1発ごとに装填する砲は、`GetMaxAmmoCount()` が 1 [確認。2026-12-30]
 - 乗員のいない車両は、敵とみられない。テストで砲手に車両を狙わせるときは、相手の車両にも兵士を乗せ、その兵士の損傷も止める。車両の損傷だけを止めても、弾は貫通して、中の兵士を倒す [実測。2026-12-30]
+- 武器のない車長席 (BTR-70、BRDM-2、Mod の K17) も、`TurretCompartmentSlot` で、`GetWeaponType()` は `WT_NONE`。主な砲は、LAV-25、K17、T-90M、M1A1 が `WT_AUTOCANNON`、BTR-70 と BRDM-2 が `WT_MACHINEGUN` [実測。2026-12-30、1.9.0.42]
+- 座った兵士の体の中心は、`slot.GetPosition()` の約 0.35 m 上、頭は約 0.75 m 上 [実測。2026-12-30]
+- 装甲を抜けて席に届いた徹甲弾は、ほとんどの場合、座っている兵士を倒す。届きにくいのは、後ろから撃つ BTR-70 と、T-90M の砲塔の席 [実測。2026-12-30]
 - 席から席へ移すときは、`GetInVehicle` に、車両ではなく、席の持ち主 (`slot.GetOwner()`) を渡す。砲塔の席は、車両の子の物が持つ (`SCR_CompartmentAccessComponent.MoveInVehicleOwner`) [確認。実測。2026-12-30]
 
 ## 負荷

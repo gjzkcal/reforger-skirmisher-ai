@@ -1,13 +1,14 @@
-//! 壊すと被害の大きい部品
+//! 当てると被害の大きい部品と、砲手
 enum SKM_EVehiclePart
 {
 	NONE,
 	ENGINE,
 	FUEL,
-	AMMO
+	AMMO,
+	GUNNER
 }
 
-//! 車両を貫く線の上で、部品に届く所
+//! 車両を貫く線の上で、部品か砲手に届く所
 class SKM_ArmorHit : Managed
 {
 	SKM_EVehiclePart m_ePart;
@@ -34,6 +35,9 @@ class SKM_ArmorLine
 	ref array<ref SKM_ArmorHit> m_aHits = {};
 	// 厚さを読めた面があったか。読めない車両では、どこでも抜けるようにみえる
 	bool m_bReadable;
+	// 線の終わりまでの、装甲の厚さの合計
+	float m_fKinetic;
+	float m_fChemical;
 	// 今の線が、これまでに当たった物
 	protected ref array<IEntity> m_aMetEntities = {};
 	protected ref array<int> m_aMetColliders = {};
@@ -52,10 +56,11 @@ class SKM_ArmorLine
 		trace.TargetLayers = EPhysicsLayerDefs.FireGeometry;
 		vector dir = vector.Direction(from, to).Normalized();
 		int plates;
-		float kinetic, chemical;
+		m_fKinetic = 0;
+		m_fChemical = 0;
 		m_aMetEntities.Clear();
 		m_aMetColliders.Clear();
-		while (plates < MAX_PLATES)
+		while (plates < GetMaxPlates())
 		{
 			float part = GetGame().GetWorld().TraceMove(trace, null);
 			if (part >= 1 || !trace.TraceEnt)
@@ -81,17 +86,27 @@ class SKM_ArmorLine
 				HitZone zone = GetZone(trace.TraceEnt, trace.ColliderIndex);
 				SKM_EVehiclePart kind = GetPart(zone, trace.TraceEnt == vehicle);
 				if (kind != SKM_EVehiclePart.NONE && !(aliveOnly && IsBroken(zone)))
-					AddHit(kind, zone.GetName(), vehicle.CoordToLocal(at), kinetic, chemical);
+					AddHit(kind, zone.GetName(), vehicle.CoordToLocal(at), m_fKinetic, m_fChemical);
 
 				// 乗っている兵士と装備は、装甲ではない。表は、乗員の違う車両でも使い回す
 				if (!IsOnSoldier(trace.TraceEnt))
-					AddPlate(trace, dir, kinetic, chemical);
+					AddPlate(trace, dir, m_fKinetic, m_fChemical);
 			}
 
 			trace.Start = at + dir * STEP_IN_M;
 			if (vector.Dot(to - trace.Start, dir) <= 0)
 				return;
 		}
+
+		// 終わりまで調べきれなかった。抜けるとはみない
+		m_fKinetic = float.MAX;
+		m_fChemical = float.MAX;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected int GetMaxPlates()
+	{
+		return MAX_PLATES;
 	}
 
 	//------------------------------------------------------------------------------------------------

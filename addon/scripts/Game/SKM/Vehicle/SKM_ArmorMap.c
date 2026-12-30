@@ -111,7 +111,7 @@ class SKM_ArmorMap
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 狙いがずれることも見込んで、壊したい部品に当たりやすい場所から選ぶ。ずれを見込まず、いちばん壊したい部品だけを見ると、
+	//! 狙いがずれることも見込んで、壊したい部品か砲手の席に当たりやすい場所から選ぶ。ずれを見込まず、いちばん壊したい部品だけを見ると、
 	//! 車体の端を狙い、外れる弾が増えた (1.9.0.42、2026-12-30)
 	//! \param open GetOpen で得たもの
 	//! \param shooterLocal 車両から見た、撃つ側の位置
@@ -141,7 +141,9 @@ class SKM_ArmorMap
 			vector spot = open[best].m_vLocal;
 			foreach (int i, SKM_ArmorHit hit : open)
 			{
-				if (vector.Distance(hit.m_vLocal, spot) < APART_M)
+				// 部品は、遮られていても候補に残っている。そのそばの、見えている席まで落とさない
+				bool isSeatByPart = hit.m_ePart == SKM_EVehiclePart.GUNNER && open[best].m_ePart != SKM_EVehiclePart.GUNNER;
+				if (!isSeatByPart && vector.Distance(hit.m_vLocal, spot) < APART_M)
 					scores[i] = 0;
 			}
 		}
@@ -174,7 +176,7 @@ class SKM_ArmorMap
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 車両から見た aimLocal を狙ったときの、壊したい部品への当たりやすさ
+	//! 車両から見た aimLocal を狙ったときの、壊したい部品か砲手の席への当たりやすさ
 	static float GetValue(vector aimLocal, vector shooterLocal, float spread, notnull array<SKM_ArmorHit> open)
 	{
 		vector across = Vector(shooterLocal[2], 0, -shooterLocal[0]).Normalized();
@@ -191,12 +193,14 @@ class SKM_ArmorMap
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 弾薬に当てると、ほとんどの弾で車両ごと壊れた。燃料と機関部は、当てても壊れるまでに時間がかかる (1.9.0.42、2026-12-30)
+	// 弾薬に当てると、ほとんどの弾で車両ごと壊れた。燃料と機関部は、当てても壊れるまでに時間がかかり、その間も砲手が撃ち返す。
+	// 砲手を燃料と機関部より軽くすると、軽い装甲車両の機関部を撃ち続けて、本体の点を狙うより、砲手が長く残った (1.9.0.42、2026-12-30)
 	protected static float GetWeight(SKM_EVehiclePart part)
 	{
 		switch (part)
 		{
-			case SKM_EVehiclePart.AMMO: return 4;
+			case SKM_EVehiclePart.AMMO: return 12;
+			case SKM_EVehiclePart.GUNNER: return 3;
 			case SKM_EVehiclePart.FUEL: return 1.5;
 			case SKM_EVehiclePart.ENGINE: return 1;
 		}
