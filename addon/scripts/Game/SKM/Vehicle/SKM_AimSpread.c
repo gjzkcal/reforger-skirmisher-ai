@@ -21,12 +21,28 @@ class SKM_AimSpread
 
 	//------------------------------------------------------------------------------------------------
 	//! 三脚に載せた機関銃など、車両でない銃座は除く
-	protected static bool IsVehicleGunner(notnull IEntity shooter)
+	static bool IsVehicleGunner(notnull IEntity shooter)
 	{
 		ChimeraCharacter character = ChimeraCharacter.Cast(shooter);
 		if (!character || !character.IsInVehicle() || !Vehicle.Cast(shooter.GetRootParent()))
 			return false;
 
 		return TurretCompartmentSlot.Cast(character.GetCompartmentAccessComponent().GetCompartment()) != null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 腕前ごとの、狙いのずれの大きさ。本体の GetRandomFactor が使う値で、外から読めない (1.9.0.42、2026-12-30)
+	static float GetSigma(EAISkill skill)
+	{
+		switch (skill)
+		{
+			case EAISkill.NOOB: return 4;
+			case EAISkill.ROOKIE: return 2;
+			case EAISkill.REGULAR: return 1;
+			case EAISkill.VETERAN: return 0.5;
+			case EAISkill.EXPERT: return 0.25;
+		}
+
+		return 0;
 	}
 }

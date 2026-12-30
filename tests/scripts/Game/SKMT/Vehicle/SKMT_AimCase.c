@@ -13,8 +13,6 @@ class SKMT_AimCase : SKMT_CannonSiteCase
 	protected static const float VANILLA_DIMENSION = 0.5;
 
 	protected IEntity m_Walker;
-	protected ChimeraCharacter m_TripodGunner;
-	protected AIGroup m_TripodCrew;
 	protected int m_iNotes;
 	protected string m_sWrong;
 
@@ -90,37 +88,6 @@ class SKMT_AimCase : SKMT_CannonSiteCase
 			CheckLimits();
 		else
 			Finish();
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected bool SeatAtTripod(vector pos)
-	{
-		IEntity tripod = SpawnAt(SKMT_BoundOrderCase.TRIPOD, pos);
-		if (!tripod)
-			return false;
-
-		array<BaseCompartmentSlot> slots = {};
-		BaseCompartmentManagerComponent.Cast(tripod.FindComponent(BaseCompartmentManagerComponent)).GetCompartments(slots);
-		foreach (BaseCompartmentSlot slot : slots)
-		{
-			if (!TurretCompartmentSlot.Cast(slot))
-				continue;
-
-			m_TripodGunner = ChimeraCharacter.Cast(slot.SpawnCharacterInCompartment(CREW_US, m_TripodCrew));
-			if (m_TripodGunner)
-				m_aSpawned.Insert(m_TripodGunner);
-
-			return m_TripodGunner != null;
-		}
-
-		return false;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! 席に着く前の兵士は、歩いている兵士と見分けられず、三脚の銃座を確かめたことにならない
-	protected bool IsAtTurret(ChimeraCharacter soldier)
-	{
-		return soldier && soldier.IsInVehicle() && TurretCompartmentSlot.Cast(soldier.GetCompartmentAccessComponent().GetCompartment());
 	}
 
 	//------------------------------------------------------------------------------------------------
