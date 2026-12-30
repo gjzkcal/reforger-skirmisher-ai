@@ -26,12 +26,13 @@ The voice and vehicle features, taking cover before opening fire, and getting ar
 | The crew gets out when the vehicle starts to smoke | The crew stays in until the vehicle is about to catch fire |
 | Everyone gets out of a vehicle that can no longer move, including the gunner | The gunner of an armed vehicle stays at the gun while the enemy is near. The others get out and carry on |
 | The gunner of a tank with an autoloader drops the target after every shot and has to aim again | The gunner keeps aiming at an armored vehicle while the next round is loaded |
+| Vehicle gunners often miss by wide margins when the target vehicle has very large aim points | Their aim strays no further than it would against a base game vehicle |
 
 A gunner who stays in a vehicle that can no longer move is told to get out when the vehicle is about to burn, or when things have calmed down and the squad has moved on. A gunner may still [leave the gun in some cases](../help/#known-limits).
 
 The crew leaves as in the base game if the driver is wounded, or if the AI cannot drive the vehicle, such as a helicopter.
 
-The base game has no tank with an autoloader, so the last row only matters with mods that add one.
+The last two rows only matter with mods that add vehicles. The base game has no tank with an autoloader, and none of its vehicles has such large aim points.
 
 ## Voice
 

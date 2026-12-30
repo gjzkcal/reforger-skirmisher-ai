@@ -27,7 +27,7 @@ Later releases are planned to add role-based behaviour (fire and movement, machi
 - **Drop-in for existing scenarios.** The mod adds no items and changes no loadouts or group compositions. It is meant to work on existing PvE servers without editing the scenario.
 - **Waypoints are respected.** Scenario waypoints are never removed or reordered. The mod changes how a squad gets there, not where it goes.
 - **AI uses only what it knows.** Decisions are based on what a squad has seen, heard, or been told. The mod does not read enemy positions from the game state.
-- **Accuracy is unchanged.** The mod does not tune overall aim or reaction time. AI will still be harder to fight, because it behaves more carefully.
+- **Accuracy is unchanged.** The mod does not tune overall aim or reaction time. There is one exception: when a vehicle gunner shoots at certain modded vehicles, the mod keeps the aim from straying further than it would against a base game vehicle. AI will still be harder to fight, because it behaves more carefully.
 - **Features can be switched off.** Each group of features can be disabled from the server config (`missionHeader`).
 
 ### Server configuration
@@ -60,7 +60,7 @@ Every feature is on by default and can be switched off in the server's `config.j
 - **既存のシナリオに、そのまま後付けできる。** アイテムを足さず、持ち物や編成も変えません。シナリオを編集せずに、既存の PvE サーバーで働くことを目指します。
 - **ウェイポイントを尊重する。** シナリオのウェイポイントは、消さず、順も変えません。変えるのは、そこへの向かい方だけです。
 - **AI は、知っている情報だけを使う。** 判断には、分隊が見たもの、聞いたもの、伝えられたものだけを使います。敵の位置を、ゲームの内部の情報から読むことはしません。
-- **射撃の精度は変えない。** 全体の精度や、反応の速さは調整しません。それでも、用心深く動くぶん、AI は手強くなります。
+- **射撃の精度は変えない。** 全体の精度や、反応の速さは調整しません。例外は1つだけで、Mod の一部の車両を車両の砲で撃つときに、狙いがゲーム本体の車両より大きくずれるのを抑えます。それでも、用心深く動くぶん、AI は手強くなります。
 - **機能を切れる。** 機能のまとまりごとに、サーバーの設定 (`missionHeader`) で無効にできます。
 
 ### サーバーの設定
