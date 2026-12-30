@@ -2,7 +2,6 @@
 //! RELOAD_OFF で、機能を切ると目標を捨てることを見て、ほかのケースの場面が、本当に目標を捨てる場面であることを確かめる
 class SKMT_ReloadCase : SKMT_CannonSiteCase
 {
-	protected static const ResourceName TARGET_ARMORED = "{C012BB3488BEA0C2}Prefabs/Vehicles/Wheeled/BTR70/BTR70.et";
 	protected static const ResourceName TARGET_LIGHT = "{259EE7B78C51B624}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469.et";
 	protected static const int AIM_WAIT_MS = 90000;
 	// 本体の選び直しは 0.5秒おき。空にした直後の答えは、数えない
