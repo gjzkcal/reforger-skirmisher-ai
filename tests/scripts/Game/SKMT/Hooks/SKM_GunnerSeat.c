@@ -8,4 +8,10 @@ modded class SKM_GunnerSeat
 		if (!spotCase || spotCase.SeesGunner())
 			super.AddOpen(vehicle, from, power, outOpen);
 	}
+
+	//------------------------------------------------------------------------------------------------
+	static int SKMT_GetRank(EWeaponType type)
+	{
+		return GetRank(type);
+	}
 }

@@ -153,6 +153,7 @@ class SKM_WeakSpotAim
 		vector shooterLocal = vehicle.CoordToLocal(muzzle[3]);
 		armor.GetOpen(shooterLocal, power, broken, m_aOpen);
 		m_Seat.AddOpen(vehicle, muzzle[3], power, m_aOpen);
+		DropHiddenSeats(muzzle[3], vehicle, own, power);
 		float plain = GetPlainValue(vehicle, type, shooterLocal, spread);
 		// 撃つたびに場所を替えると、砲を振り直す。まだ抜けて、本体の点の平均より良ければ、同じ場所を撃ち続ける
 		SKM_ArmorHit kept = Follow(m_Spot);
@@ -167,6 +168,17 @@ class SKM_WeakSpotAim
 		}
 
 		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 遮蔽に隠れた高さの席を、候補から外す。残すと、隠れた高さがいちばん良い場所になり、近くにある、見えている高さが、候補に入らない
+	protected void DropHiddenSeats(vector from, notnull Vehicle vehicle, notnull array<IEntity> own, notnull SKM_ShellPower power)
+	{
+		for (int i = m_aOpen.Count() - 1; i >= 0; i--)
+		{
+			if (m_aOpen[i].m_ePart == SKM_EVehiclePart.GUNNER && !IsOpen(from, m_aOpen[i], vehicle, own, power))
+				m_aOpen.Remove(i);
+		}
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -206,7 +218,7 @@ class SKM_WeakSpotAim
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 本体の点を狙ったときの、部品への当たりやすさ
+	//! 本体の点を狙ったときの、部品か砲手の席への当たりやすさ
 	protected float GetPlainValue(notnull Vehicle vehicle, EAimPointType type, vector shooterLocal, float spread)
 	{
 		array<vector> points = {};
@@ -232,7 +244,7 @@ class SKM_WeakSpotAim
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 今の位置から撃って、途中の物に遮られず、装甲を抜けて部品に届くか
+	//! 今の位置から撃って、途中の物に遮られず、装甲を抜けて部品に届くか。砲手の席では、遮られないかだけを見る
 	//! \param own 撃つ側の車両と砲塔
 	protected bool IsOpen(vector from, notnull SKM_ArmorHit spot, notnull Vehicle vehicle, notnull array<IEntity> own, notnull SKM_ShellPower power)
 	{

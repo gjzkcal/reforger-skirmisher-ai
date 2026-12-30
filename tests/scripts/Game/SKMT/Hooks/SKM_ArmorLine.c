@@ -3,6 +3,8 @@ modded class SKM_ArmorLine
 {
 	// 装甲の厚さを読めない車両に見せる
 	static bool s_bSKMT_HidesPlates;
+	// 調べる面の数の上限。0 なら変えない
+	static int s_iSKMT_MaxPlates;
 	float m_fSKMT_Armor;
 	int m_iSKMT_Soldiers;
 	int m_iSKMT_SoldierPlates;
@@ -10,6 +12,15 @@ modded class SKM_ArmorLine
 	protected IEntity m_SKMT_Last;
 	protected int m_iSKMT_Collider;
 	protected vector m_vSKMT_Start;
+
+	//------------------------------------------------------------------------------------------------
+	override protected int GetMaxPlates()
+	{
+		if (s_iSKMT_MaxPlates > 0)
+			return s_iSKMT_MaxPlates;
+
+		return super.GetMaxPlates();
+	}
 
 	//------------------------------------------------------------------------------------------------
 	override void Trace(vector from, vector to, notnull IEntity vehicle, bool aliveOnly = false)

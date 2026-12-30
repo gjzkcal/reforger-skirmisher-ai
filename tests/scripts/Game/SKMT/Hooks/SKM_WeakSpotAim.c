@@ -21,14 +21,14 @@ modded class SKM_WeakSpotAim
 			m_fChosenMs = -1;
 
 		// 砲塔が回って、席が動いたところに見せる。初めは、選び直しを待たずに付いて行くかを、次は、選び直すときに同じ高さを保つかを見る。
-		// いちばん良い高さを選び直しただけでないと分かるように、低い所を狙っていたことにする
+		// いちばん良い高さや、最初の高さを選び直しただけでないと分かるように、高い所を狙っていたことにする
 		if (spotCase && m_Spot && spotCase.TakesMovedSeat(shooter))
 		{
 			m_Spot.m_vLocal = m_Spot.m_vLocal + Vector(0, 0, SKMT_WeakSpotCase.SEAT_MOVED_M);
 			m_fChosenMs = GetGame().GetWorld().GetWorldTime();
 			if (spotCase.WantsSeatChosen())
 			{
-				m_Spot.m_sZone = SKMT_WeakSpotCase.LOW_SEAT;
+				m_Spot.m_sZone = SKMT_WeakSpotCase.HIGH_SEAT;
 				m_fChosenMs = -1;
 			}
 		}
@@ -133,6 +133,29 @@ modded class SKM_WeakSpotAim
 			outPoints.Copy(m_aSKMT_Points);
 		else
 			super.GetPlainPoints(vehicle, type, outPoints);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override protected bool IsOpen(vector from, notnull SKM_ArmorHit spot, notnull Vehicle vehicle, notnull array<IEntity> own, notnull SKM_ShellPower power)
+	{
+		SKMT_WeakSpotCase spotCase = SKMT_WeakSpotCase.Cast(SKMT_Runner.GetCurrentCase());
+		if (spotCase && spotCase.HidesZone(spot.m_sZone))
+			return false;
+
+		return super.IsOpen(from, spot, vehicle, own, power);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \param open 選び直すときに、抜ける所として見つかったもの
+	SKM_ArmorHit SKMT_Follow(SKM_ArmorHit spot, notnull array<ref SKM_ArmorHit> open)
+	{
+		m_aOpen.Clear();
+		foreach (SKM_ArmorHit hit : open)
+		{
+			m_aOpen.Insert(hit);
+		}
+
+		return Follow(spot);
 	}
 
 	//------------------------------------------------------------------------------------------------

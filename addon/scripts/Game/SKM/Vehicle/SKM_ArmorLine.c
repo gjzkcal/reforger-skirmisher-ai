@@ -60,7 +60,7 @@ class SKM_ArmorLine
 		m_fChemical = 0;
 		m_aMetEntities.Clear();
 		m_aMetColliders.Clear();
-		while (plates < MAX_PLATES)
+		while (plates < GetMaxPlates())
 		{
 			float part = GetGame().GetWorld().TraceMove(trace, null);
 			if (part >= 1 || !trace.TraceEnt)
@@ -101,6 +101,12 @@ class SKM_ArmorLine
 		// 終わりまで調べきれなかった。抜けるとはみない
 		m_fKinetic = float.MAX;
 		m_fChemical = float.MAX;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected int GetMaxPlates()
+	{
+		return MAX_PLATES;
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -111,7 +111,7 @@ class SKM_ArmorMap
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 狙いがずれることも見込んで、壊したい部品に当たりやすい場所から選ぶ。ずれを見込まず、いちばん壊したい部品だけを見ると、
+	//! 狙いがずれることも見込んで、壊したい部品か砲手の席に当たりやすい場所から選ぶ。ずれを見込まず、いちばん壊したい部品だけを見ると、
 	//! 車体の端を狙い、外れる弾が増えた (1.9.0.42、2026-12-30)
 	//! \param open GetOpen で得たもの
 	//! \param shooterLocal 車両から見た、撃つ側の位置
@@ -141,7 +141,9 @@ class SKM_ArmorMap
 			vector spot = open[best].m_vLocal;
 			foreach (int i, SKM_ArmorHit hit : open)
 			{
-				if (vector.Distance(hit.m_vLocal, spot) < APART_M)
+				// 部品は、遮られていても候補に残っている。そのそばの、見えている席まで落とさない
+				bool isSeatByPart = hit.m_ePart == SKM_EVehiclePart.GUNNER && open[best].m_ePart != SKM_EVehiclePart.GUNNER;
+				if (!isSeatByPart && vector.Distance(hit.m_vLocal, spot) < APART_M)
 					scores[i] = 0;
 			}
 		}
@@ -174,7 +176,7 @@ class SKM_ArmorMap
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 車両から見た aimLocal を狙ったときの、壊したい部品への当たりやすさ
+	//! 車両から見た aimLocal を狙ったときの、壊したい部品か砲手の席への当たりやすさ
 	static float GetValue(vector aimLocal, vector shooterLocal, float spread, notnull array<SKM_ArmorHit> open)
 	{
 		vector across = Vector(shooterLocal[2], 0, -shooterLocal[0]).Normalized();

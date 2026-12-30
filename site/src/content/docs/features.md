@@ -33,9 +33,9 @@ A gunner who stays in a vehicle that can no longer move is told to get out when 
 
 The crew leaves as in the base game if the driver is wounded, or if the AI cannot drive the vehicle, such as a helicopter.
 
-The last two rows only matter with mods that add vehicles. The base game has no tank with an autoloader, and none of its vehicles has such large aim points.
+When vehicle gunners pick the gunner's seat, they do so whether or not anyone is in it, because they cannot tell from outside.
 
-They aim at the gunner's seat whether or not anyone is in it, because they cannot tell from outside.
+The last two rows only matter with mods that add vehicles. The base game has no tank with an autoloader, and none of its vehicles has such large aim points.
 
 Gunners aim as in the base game for a short while after a new type of armored vehicle appears, and when no better spot is in reach, as is often the case from the front.
 

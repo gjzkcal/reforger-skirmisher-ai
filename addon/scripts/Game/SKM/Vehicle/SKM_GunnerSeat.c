@@ -60,8 +60,9 @@ class SKM_GunnerSeat
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 機関砲か主砲、なければミサイル、それもなければ機関銃を撃つ席。
-	//! 武器のない車長席も、本体では銃座として扱われる (1.9.0.42、2026-12-30)
+	//! いちばん強い武器を撃つ席。武器の順番は GetRank。
+	//! 武器のない車長席も、本体では銃座として扱われる (1.9.0.42、2026-12-30)。
+	//! 操縦席や車長席に砲塔をつなぐ作り (GetAutoConnectTurret) もあるが、本体、RHS、WCS の装甲車両では、煙幕か、武器のない砲塔だけだったので、見ない (2026-12-31)
 	static BaseCompartmentSlot Find(notnull Vehicle vehicle)
 	{
 		BaseCompartmentManagerComponent seats = BaseCompartmentManagerComponent.Cast(vehicle.FindComponent(BaseCompartmentManagerComponent));
@@ -75,7 +76,8 @@ class SKM_GunnerSeat
 		foreach (BaseCompartmentSlot slot : slots)
 		{
 			int rank = GetGunRank(slot);
-			if (rank <= bestRank)
+			// 位置のない席は、マップの原点にあるように見える。装甲がないので、いちばん狙いやすい場所になってしまう
+			if (rank <= bestRank || slot.GetPosition() == vector.Zero)
 				continue;
 
 			best = slot;
@@ -98,17 +100,25 @@ class SKM_GunnerSeat
 		turret.GetWeaponManager().GetWeapons(weapons);
 		foreach (BaseWeaponComponent weapon : weapons)
 		{
-			int rank;
-			switch (weapon.GetWeaponType())
-			{
-				case EWeaponType.WT_AUTOCANNON: rank = 3; break;
-				case EWeaponType.WT_ROCKETLAUNCHER: rank = 2; break;
-				case EWeaponType.WT_MACHINEGUN: rank = 1; break;
-			}
-
-			best = Math.Max(best, rank);
+			best = Math.Max(best, GetRank(weapon.GetWeaponType()));
 		}
 
 		return best;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return 強いほど大きい。武器とみないものは 0
+	protected static int GetRank(EWeaponType type)
+	{
+		switch (type)
+		{
+			case EWeaponType.WT_AUTOCANNON: return 4;
+			case EWeaponType.WT_ROCKETLAUNCHER: return 3;
+			case EWeaponType.WT_MACHINEGUN: return 2;
+			// 煙幕の発射機も、この種類を返す Mod がある (RHS、2026-12-31)。機関銃のある席があれば、そちらを選ぶ
+			case EWeaponType.WT_GRENADELAUNCHER: return 1;
+		}
+
+		return 0;
 	}
 }

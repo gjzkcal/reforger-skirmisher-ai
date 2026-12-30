@@ -120,6 +120,68 @@ class SKMT_ArmorMapCase : SKMT_Case
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 砲手の席を選ぶときの、武器の順番
+	protected string CheckGunRanks()
+	{
+		array<EWeaponType> weaker = {EWeaponType.WT_NONE, EWeaponType.WT_GRENADELAUNCHER, EWeaponType.WT_MACHINEGUN, EWeaponType.WT_ROCKETLAUNCHER, EWeaponType.WT_AUTOCANNON};
+		if (SKM_GunnerSeat.SKMT_GetRank(weaker[0]) != 0)
+			return "takes a seat without a weapon";
+
+		for (int i = 1, count = weaker.Count(); i < count; i++)
+		{
+			if (SKM_GunnerSeat.SKMT_GetRank(weaker[i]) <= SKM_GunnerSeat.SKMT_GetRank(weaker[i - 1]))
+				return "wrong order of weapons at " + typename.EnumToString(EWeaponType, weaker[i]);
+		}
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 選び直すときに、席は同じ高さの新しいものに替え、もう届かなければ捨てるか
+	protected string CheckFollow()
+	{
+		SKM_WeakSpotAim aim = new SKM_WeakSpotAim();
+		SKM_ArmorHit old = MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.HIGH_SEAT);
+		array<ref SKM_ArmorHit> open = {MakeHit(SKM_EVehiclePart.ENGINE, SKMT_WeakSpotCase.HIGH_SEAT), MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.LOW_SEAT)};
+		if (aim.SKMT_Follow(old, open))
+			return "keeps a seat that cannot be reached any more";
+
+		open.Insert(MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.HIGH_SEAT));
+		if (aim.SKMT_Follow(old, open) != open[2])
+			return "does not follow the seat at the same height";
+
+		SKM_ArmorHit engine = MakeHit(SKM_EVehiclePart.ENGINE, "Engine");
+		if (aim.SKMT_Follow(engine, open) != engine)
+			return "drops a part that does not move";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 弾薬が遮蔽に隠れていても、そのすぐそばの席を試せるか
+	protected string CheckNeighbor()
+	{
+		array<ref SKM_ArmorHit> hits = {MakeHit(SKM_EVehiclePart.AMMO, "Ammo"), MakeHit(SKM_EVehiclePart.GUNNER, SKMT_WeakSpotCase.LOW_SEAT)};
+		hits[1].m_vLocal = Vector(0, 0.2, 0);
+		array<SKM_ArmorHit> open = {hits[0], hits[1]};
+		array<SKM_ArmorHit> spots = {};
+		SKM_ArmorMap.GetSpots(open, Vector(0, 0, 100), 0.5, 4, spots);
+		if (!spots.Contains(hits[1]))
+			return "drops a seat next to another part";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SKM_ArmorHit MakeHit(SKM_EVehiclePart part, string zone)
+	{
+		SKM_ArmorHit hit = new SKM_ArmorHit();
+		hit.m_ePart = part;
+		hit.m_sZone = zone;
+		return hit;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! \return 間違っていた所。なければ空
 	protected string CheckRules()
 	{
@@ -130,6 +192,16 @@ class SKMT_ArmorMapCase : SKMT_Case
 		armor.SKMT_SetMeasured(true);
 		if (armor.IsUsable())
 			return "uses a map without parts";
+
+		string wrong = CheckGunRanks();
+		if (wrong == string.Empty)
+			wrong = CheckFollow();
+
+		if (wrong == string.Empty)
+			wrong = CheckNeighbor();
+
+		if (wrong != string.Empty)
+			return wrong;
 
 		for (int i = 0; i < SKM_ArmorMap.SIDES; i++)
 		{

@@ -13,6 +13,10 @@ class SKMT_ArmorLineCase : SKMT_CannonSiteCase
 	protected static const float ABOVE_M = 4;
 	// 遠くから聞くと、斜面に置いた車両では、地面に遮られる
 	protected static const float BARE_M = 2;
+	// 席と、その後ろの壁の間。部品の後ろまで伸ばす線なら、壁に当たる
+	protected static const float WALL_GAP_M = 0.25;
+	// 足す装甲が1枚もないうちに終わらない、小さい上限
+	protected static const int FEW_PLATES = 1;
 
 	protected ref array<float> m_aWithDriver = {};
 	protected vector m_vDriver;
@@ -47,6 +51,7 @@ class SKMT_ArmorLineCase : SKMT_CannonSiteCase
 	override void Cleanup()
 	{
 		SKM_ArmorLine.s_bSKMT_HidesPlates = false;
+		SKM_ArmorLine.s_iSKMT_MaxPlates = 0;
 		if (m_Carrier)
 			SCR_EntityHelper.DeleteEntityAndChildren(m_Carrier);
 
@@ -134,6 +139,12 @@ class SKMT_ArmorLineCase : SKMT_CannonSiteCase
 
 		if (wrong == string.Empty)
 			wrong = CheckSeat();
+
+		if (wrong == string.Empty)
+			wrong = CheckWall();
+
+		if (wrong == string.Empty)
+			wrong = CheckUnfinished();
 
 		if (wrong == string.Empty)
 			wrong = CheckBehind();
@@ -303,6 +314,54 @@ class SKMT_ArmorLineCase : SKMT_CannonSiteCase
 
 		if (probe.IsOpenAs(bare, SKM_EVehiclePart.ENGINE, SKM_ShellPower.Of(SHELL)))
 			return "takes an engine in the empty air";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 席のすぐ後ろに壁があっても、席まで見通せれば撃つか。壁の前に、囲いのない席があることにする
+	protected string CheckWall()
+	{
+		vector to = m_Truck.CoordToParent(Vector(0, 1, 0));
+		vector from = to + m_Truck.VectorToParent(Vector(BARE_M * 2, 0, 0));
+		TraceParam trace = new TraceParam();
+		trace.Start = from;
+		trace.End = to;
+		trace.Flags = TraceFlags.WORLD | TraceFlags.ENTS;
+		trace.LayerMask = EPhysicsLayerDefs.Projectile;
+		float part = GetGame().GetWorld().TraceMove(trace, null);
+		if (part >= 1 || !trace.TraceEnt || !SKM_ArmorLine.IsPartOf(trace.TraceEnt, m_Truck))
+			return "no wall to put a seat in front of";
+
+		vector dir = vector.Direction(from, to).Normalized();
+		SKM_ArmorHit seat = new SKM_ArmorHit();
+		seat.m_ePart = SKM_EVehiclePart.GUNNER;
+		seat.m_vLocal = m_Target.CoordToLocal(from + (to - from) * part - dir * WALL_GAP_M);
+		SKMT_WeakSpotProbe probe = new SKMT_WeakSpotProbe(from, m_Target);
+		SKM_ShellPower power = SKM_ShellPower.Of(SHELL);
+		if (!probe.IsOpen(seat, power))
+			return "refuses a seat because of the wall behind it";
+
+		seat.m_vLocal = m_Target.CoordToLocal(to);
+		if (probe.IsOpen(seat, power))
+			return "takes a seat behind a wall";
+
+		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 面が多すぎて、終わりまで調べきれない線を、抜けるとみないか
+	protected string CheckUnfinished()
+	{
+		BaseCompartmentSlot seat = SKM_GunnerSeat.Find(m_Target);
+		vector from = seat.GetPosition() + m_Target.VectorToParent(Vector(NEAR_M, 0.4, 0));
+		SKM_GunnerSeat gunner = new SKM_GunnerSeat();
+		array<SKM_ArmorHit> open = {};
+		SKM_ArmorLine.s_iSKMT_MaxPlates = FEW_PLATES;
+		gunner.AddOpen(m_Target, from, SKM_ShellPower.Of(SHELL), open);
+		SKM_ArmorLine.s_iSKMT_MaxPlates = 0;
+		if (!open.IsEmpty())
+			return "takes a line that was not followed to its end";
 
 		return string.Empty;
 	}
