@@ -20,8 +20,35 @@ modded class SCR_AIGetAimErrorOffset
 	{
 		super.SKM_MoveAim(shooter);
 		SKMT_WeakSpotCase spotCase = SKMT_WeakSpotCase.Cast(SKMT_Runner.GetCurrentCase());
-		if (spotCase)
-			spotCase.NoteMoveAsked();
+		if (!spotCase)
+			return;
+
+		spotCase.NoteMoveAsked();
+		if (spotCase.WantsSigma(shooter))
+			spotCase.NoteSigma(SKMT_GetSigmaError());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 腕前ごとに、本体のくじを何度も引いて、この Mod が覚えているずれの大きさと比べる
+	//! \return いちばん大きい違いの割合
+	protected float SKMT_GetSigmaError()
+	{
+		array<EAISkill> skills = {EAISkill.NOOB, EAISkill.ROOKIE, EAISkill.REGULAR, EAISkill.VETERAN, EAISkill.EXPERT, EAISkill.CYLON};
+		float worst;
+		foreach (EAISkill skill : skills)
+		{
+			float sum;
+			for (int i = 0; i < SKMT_WeakSpotCase.DRAWS; i++)
+			{
+				sum += Math.Pow(super.GetRandomFactor(skill, 0), 2);
+			}
+
+			float sigma = Math.Sqrt(sum / SKMT_WeakSpotCase.DRAWS);
+			worst = Math.Max(worst, Math.AbsFloat(sigma - SKM_AimSpread.GetSigma(skill)) / Math.Max(SKM_AimSpread.GetSigma(skill), 0.01));
+		}
+
+		m_aSKM_Random.Clear();
+		return worst;
 	}
 
 	//------------------------------------------------------------------------------------------------

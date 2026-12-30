@@ -2,8 +2,17 @@
 class SKM_ArmorJob
 {
 	Vehicle m_Vehicle;
+	// 同じ車種の、ほかの車両。測っている車両が壊れたら、代わりに測る
+	ref array<Vehicle> m_aOthers = {};
 	ResourceName m_sPrefab;
 	ref SKM_ArmorMap m_Map = new SKM_ArmorMap();
+}
+
+//! 出したばかりの車両
+class SKM_FreshVehicle
+{
+	IEntity m_Vehicle;
+	int m_iSpawnedMs;
 }
 
 //! 車種ごとの装甲の表。装甲車両が現れたときに、少しずつ測る。表はメモリにだけ置く。Mod の版が変わると装甲も変わるので、
@@ -12,20 +21,21 @@ class SKM_ArmorMaps
 {
 	// 1本に 0.1 ms ほどかかる (1.9.0.42、2026-12-30)
 	protected static const int LINES_PER_FRAME = 3;
-	// 出した直後は、部品の当たり判定がそろっていないことがある
+	// 出したばかりの BTR-70 は、初めのフレームだけ、線の上の装甲が違った。次のフレームからは変わらない (1.9.0.42、2026-12-30)。
+	// 部品の多い Mod の車両もあるので、余裕をみて待つ
 	protected static const int SPAWN_WAIT_MS = 3000;
 
 	protected static ref map<ResourceName, ref SKM_ArmorMap> s_mReady = new map<ResourceName, ref SKM_ArmorMap>();
 	protected static ref array<ref SKM_ArmorJob> s_aJobs = {};
 	// 出した直後の車両。待つ間に狙われても、まだ測らない
-	protected static ref array<IEntity> s_aFresh = {};
+	protected static ref array<ref SKM_FreshVehicle> s_aFresh = {};
 
 	//------------------------------------------------------------------------------------------------
-	//! ミッションが始まるときに呼ぶ。前のミッションの車両は、もうない。表は、同じ Mod のままなので残す
+	//! ミッションが始まるときに呼ぶ。前のミッションの車両は、もうない。表は、同じ Mod のままなので残す。
+	//! 出したばかりの車両は、消さない。シナリオに置かれた車両が、これより先に現れているかもしれない
 	static void Restart()
 	{
 		s_aJobs.Clear();
-		s_aFresh.Clear();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -35,21 +45,39 @@ class SKM_ArmorMaps
 		if (!Replication.IsServer() || !GetGame().InPlayMode())
 			return;
 
-		s_aFresh.Insert(vehicle);
+		SKM_FreshVehicle fresh = new SKM_FreshVehicle();
+		fresh.m_Vehicle = vehicle;
+		fresh.m_iSpawnedMs = System.GetTickCount();
+		s_aFresh.Insert(fresh);
 		GetGame().GetCallqueue().CallLater(OnSettled, SPAWN_WAIT_MS, false, vehicle);
 	}
 
 	//------------------------------------------------------------------------------------------------
-	// 待つ間に消えた車両は、null で残っている
 	protected static void OnSettled(IEntity vehicle)
 	{
 		for (int i = s_aFresh.Count() - 1; i >= 0; i--)
 		{
-			if (!s_aFresh[i] || s_aFresh[i] == vehicle)
+			if (s_aFresh[i].m_Vehicle == vehicle)
 				s_aFresh.Remove(i);
 		}
 
 		Request(vehicle, false);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 待ち終わりの予約が消えても、測れないままにならないように、時刻でも見る
+	protected static bool IsFresh(notnull IEntity vehicle)
+	{
+		bool found;
+		for (int i = s_aFresh.Count() - 1; i >= 0; i--)
+		{
+			if (!s_aFresh[i].m_Vehicle || System.GetTickCount(s_aFresh[i].m_iSpawnedMs) >= SPAWN_WAIT_MS)
+				s_aFresh.Remove(i);
+			else if (s_aFresh[i].m_Vehicle == vehicle)
+				found = true;
+		}
+
+		return found;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -68,7 +96,7 @@ class SKM_ArmorMaps
 	protected static void Request(IEntity entity, bool urgent)
 	{
 		Vehicle vehicle = Vehicle.Cast(entity);
-		if (!vehicle || !SKM_Settings.Get().m_bVehicle || s_aFresh.Contains(vehicle) || !IsArmored(vehicle) || !IsWhole(vehicle))
+		if (!vehicle || !SKM_Settings.Get().m_bVehicle || IsFresh(vehicle) || !IsArmored(vehicle) || !IsWhole(vehicle))
 			return;
 
 		ResourceName prefab = GetPrefab(vehicle);
@@ -79,6 +107,9 @@ class SKM_ArmorMaps
 		{
 			if (job.m_sPrefab != prefab)
 				continue;
+
+			if (job.m_Vehicle != vehicle && !job.m_aOthers.Contains(vehicle))
+				job.m_aOthers.Insert(vehicle);
 
 			if (urgent && i > 0)
 				s_aJobs.SwapItems(0, i);
@@ -112,7 +143,15 @@ class SKM_ArmorMaps
 		// 壊れた車両は、部品の形が変わる。途中までの結果も捨てて、同じ車種の次の車両で測る
 		if (!job.m_Vehicle || !IsWhole(job.m_Vehicle))
 		{
-			s_aJobs.RemoveOrdered(0);
+			if (job.m_aOthers.IsEmpty())
+			{
+				s_aJobs.RemoveOrdered(0);
+				return;
+			}
+
+			job.m_Vehicle = job.m_aOthers[0];
+			job.m_aOthers.RemoveOrdered(0);
+			job.m_Map = new SKM_ArmorMap();
 			return;
 		}
 
@@ -127,11 +166,8 @@ class SKM_ArmorMaps
 	//------------------------------------------------------------------------------------------------
 	protected static ResourceName GetPrefab(notnull IEntity vehicle)
 	{
-		EntityPrefabData data = vehicle.GetPrefabData();
-		if (!data)
-			return ResourceName.Empty;
-
-		return data.GetPrefabName();
+		// 置いた後に手を加えた車両でも、元の prefab の名前を返す
+		return SCR_ResourceNameUtils.GetPrefabName(vehicle);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -141,7 +177,12 @@ class SKM_ArmorMaps
 		if (!perceivable)
 			return false;
 
-		EAIUnitType type = perceivable.GetUnitType();
+		return IsArmoredType(perceivable.GetUnitType());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	static bool IsArmoredType(EAIUnitType type)
+	{
 		return type == EAIUnitType.UnitType_VehicleMedium || type == EAIUnitType.UnitType_VehicleHeavy;
 	}
 

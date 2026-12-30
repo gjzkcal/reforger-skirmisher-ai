@@ -113,17 +113,16 @@ class SKM_ArmorMap
 	//------------------------------------------------------------------------------------------------
 	//! 狙いがずれることも見込んで、壊したい部品に当たりやすい場所から選ぶ。ずれを見込まず、いちばん壊したい部品だけを見ると、
 	//! 車体の端を狙い、外れる弾が増えた (1.9.0.42、2026-12-30)
+	//! \param open GetOpen で得たもの
 	//! \param shooterLocal 車両から見た、撃つ側の位置
 	//! \param spread 狙いのずれの標準偏差 (m)
-	void GetSpots(vector shooterLocal, notnull SKM_ShellPower power, float spread, int maxSpots, notnull array<SKM_ArmorHit> outSpots)
+	static void GetSpots(notnull array<SKM_ArmorHit> open, vector shooterLocal, float spread, int maxSpots, notnull array<SKM_ArmorHit> outSpots)
 	{
 		outSpots.Clear();
-		array<SKM_ArmorHit> open = {};
-		GetOpen(shooterLocal, power, open);
 		array<float> scores = {};
 		foreach (SKM_ArmorHit hit : open)
 		{
-			scores.Insert(GetScore(hit.m_vLocal, shooterLocal, spread, open));
+			scores.Insert(GetValue(hit.m_vLocal, shooterLocal, spread, open));
 		}
 
 		while (outSpots.Count() < maxSpots)
@@ -149,26 +148,34 @@ class SKM_ArmorMap
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 車両から見た aimLocal を狙ったときの、壊したい部品への当たりやすさ
-	float GetValue(vector aimLocal, vector shooterLocal, notnull SKM_ShellPower power, float spread)
+	//! 撃つ側から見て、装甲を抜けて部品に届く所
+	//! \param broken もう壊れた部品の名前。表は車種ごとなので、車両ごとの壊れ具合は、使うときに受け取る
+	void GetOpen(vector shooterLocal, notnull SKM_ShellPower power, notnull set<string> broken, notnull array<SKM_ArmorHit> outOpen)
 	{
-		array<SKM_ArmorHit> open = {};
-		GetOpen(shooterLocal, power, open);
-		return GetScore(aimLocal, shooterLocal, spread, open);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected void GetOpen(vector shooterLocal, notnull SKM_ShellPower power, notnull array<SKM_ArmorHit> outOpen)
-	{
+		outOpen.Clear();
 		foreach (SKM_ArmorHit hit : m_aSides[GetSide(shooterLocal)])
 		{
-			if (power.Pierces(hit.m_fKinetic, hit.m_fChemical))
+			if (!broken.Contains(hit.m_sZone) && IsFirst(hit, broken) && power.Pierces(hit.m_fKinetic, hit.m_fChemical))
 				outOpen.Insert(hit);
 		}
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected static float GetScore(vector aimLocal, vector shooterLocal, float spread, notnull array<SKM_ArmorHit> open)
+	//! 線の上で、まだ壊れていない同じ種類の部品のうち、いちばん手前か
+	protected static bool IsFirst(notnull SKM_ArmorHit hit, notnull set<string> broken)
+	{
+		foreach (string zone : hit.m_aBefore)
+		{
+			if (!broken.Contains(zone))
+				return false;
+		}
+
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 車両から見た aimLocal を狙ったときの、壊したい部品への当たりやすさ
+	static float GetValue(vector aimLocal, vector shooterLocal, float spread, notnull array<SKM_ArmorHit> open)
 	{
 		vector across = Vector(shooterLocal[2], 0, -shooterLocal[0]).Normalized();
 		float variance = Math.Pow(Math.Max(spread, MIN_SPREAD_M), 2);

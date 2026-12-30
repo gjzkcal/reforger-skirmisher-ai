@@ -3,10 +3,13 @@ enum SKMT_EAmmoStage
 {
 	NONE,
 	HIDDEN,			// 装填中。弾が見えない
-	MIXED,			// 同じ弾倉の、次の弾が弱い
-	NEW_TARGET,		// 弱い弾のまま、別の相手から替わってきた
+	MIXED,			// 弱い弾が先頭の、混ざった弾帯
+	NEW_TARGET,		// 弾が見えないうちに、別の相手から替わってきた
 	SWAPPED,		// 弱い弾だけの弾倉に替わった
-	STRONGER,		// その弾倉で、抜ける弾が見えた
+	STRONGER,		// 先頭は同じ弱い弾で、抜ける弾が混ざった弾倉に替わった
+	REFILLED,		// 弾倉はそのままで、中の弾が、別の弱い弾だけになった
+	KEPT,			// いちばん良い場所ではない所を選んでいる
+	BROKEN,			// 狙っていた部品が壊れた
 	NEW_WEAPON		// 別の武器から替わってきて、弾が見えない
 }
 
@@ -26,6 +29,11 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	protected static const float SAME_M = 0.1;
 	// 装甲を、ほとんど抜けない弾
 	protected static const ResourceName SHELL_WEAK = "{A47C098284929418}Prefabs/Weapons/Ammo/Ammo_25x137/Ammo_25x137_HEIT_M792.et";
+	protected static const ResourceName SHELL_BALL = "{1D9DDE1632F33A9E}Prefabs/Weapons/Ammo/Ammo_545x39_Ball_7N6.et";
+	// 選び直しは2秒ごと。RECHOSEN_MS の間に、これより多ければ、狙うたびに選んでいる
+	protected static const int MAX_CHOOSES = 3;
+	static const int DRAWS = 3000;
+	protected static const float SIGMA_ERROR = 0.1;
 	static const float RANDOM_RIGHT = 1.5;
 	static const float RANDOM_UP = 0.6;
 	static const float FACTOR_DISTANCE = 0.8;
@@ -40,20 +48,31 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	protected SKMT_EAmmoStage m_eStage;
 	protected int m_iStageMs;
 	protected int m_iStageNotes;
+	protected int m_iStageChooses;
+	protected int m_iSecondSpot;
+	protected string m_sZone;
+	protected string m_sBrokenZone;
+	protected bool m_bBrokenOpen;
+	protected bool m_bAverage;
 	protected bool m_bStageMoved;
+	protected bool m_bWantsSigma;
+	protected float m_fSigmaError = -1;
+	protected float m_fRight;
+	protected float m_fSpread;
 	protected ResourceName m_sStrongAmmo;
 	protected int m_iNotedMs = -1;
 	protected bool m_bMoved;
 	protected bool m_bMovedEarly;
 	protected bool m_bMovedOther;
 	protected bool m_bAskedOther;
-	protected ResourceName m_sLentAmmo;
+	protected ref array<ResourceName> m_aLentAmmo = {};
 	protected bool m_bMoveAsked;
 	protected vector m_vError;
 	protected vector m_vAim;
 	protected vector m_vSpot;
 	protected vector m_vFirstSpot;
 	protected ResourceName m_sAmmo;
+	protected ref SKM_ShellPower m_Power;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Run()
@@ -79,19 +98,86 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	//------------------------------------------------------------------------------------------------
 	bool HidesAmmo()
 	{
-		return m_eStage == SKMT_EAmmoStage.HIDDEN || m_eStage == SKMT_EAmmoStage.NEW_WEAPON;
+		return m_eStage == SKMT_EAmmoStage.HIDDEN || m_eStage == SKMT_EAmmoStage.NEW_TARGET || m_eStage == SKMT_EAmmoStage.NEW_WEAPON;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	bool SwapsMagazine()
+	bool IsStaged()
 	{
-		return m_eStage >= SKMT_EAmmoStage.SWAPPED;
+		return m_eStage != SKMT_EAmmoStage.NONE;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	bool KeepsMagazine()
+	bool IsGun(notnull TurretControllerComponent turret)
 	{
-		return m_eStage != SKMT_EAmmoStage.NONE && !SwapsMagazine();
+		return turret == m_Turret;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool TakesNewMagazine(IEntity shooter)
+	{
+		return (m_eStage == SKMT_EAmmoStage.SWAPPED || m_eStage == SKMT_EAmmoStage.STRONGER) && m_iStageNotes == 0 && shooter == m_Gunner;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool TakesSecondSpot(IEntity shooter)
+	{
+		return WantsSecondSpot() && shooter == m_Gunner;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool WantsSecondSpot()
+	{
+		return m_eStage == SKMT_EAmmoStage.KEPT && m_iStageNotes == 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \param index 選んだ場所の順番。どれも選び続けなければ -1
+	//! \param average 本体の点が2つあれば、その平均と比べたか
+	void NoteSecondSpot(int index, bool average)
+	{
+		m_iSecondSpot = index;
+		m_bAverage = average;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool TakesBroken(IEntity shooter)
+	{
+		return m_eStage == SKMT_EAmmoStage.BROKEN && m_iStageNotes == 0 && shooter == m_Gunner;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 選んだ場所の部品
+	void NoteZone(IEntity shooter, string zone)
+	{
+		if (shooter == m_Gunner)
+			m_sZone = zone;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 場所を選ぶときに、当たりやすさに数えた部品
+	void NoteOpen(string zone)
+	{
+		if (m_eStage == SKMT_EAmmoStage.BROKEN && zone == m_sBrokenZone)
+			m_bBrokenOpen = true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void NoteChoose()
+	{
+		m_iStageChooses++;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool WantsSigma(IEntity shooter)
+	{
+		return m_bWantsSigma && m_fSigmaError < 0 && shooter == m_Gunner;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void NoteSigma(float error)
+	{
+		m_fSigmaError = error;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -107,15 +193,18 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 弾倉にあるものの代わりに、撃つことにする弾。なければ空
-	ResourceName GetLentAmmo()
+	//! 弾倉の index 番目の弾の代わりに、入っていることにする弾。なければ空
+	ResourceName GetLentAmmo(int index)
 	{
-		return m_sLentAmmo;
+		if (m_aLentAmmo.IsEmpty())
+			return ResourceName.Empty;
+
+		return m_aLentAmmo[index % m_aLentAmmo.Count()];
 	}
 
 	//------------------------------------------------------------------------------------------------
 	//! 書き換えたクラスが、狙う場所を決めるたびに呼ぶ
-	void NoteAim(IEntity shooter, BaseTarget target, notnull AimPoint point, float spread, bool moved, vector spot, ResourceName ammo)
+	void NoteAim(IEntity shooter, BaseTarget target, notnull AimPoint point, float spread, bool moved, vector spot, ResourceName ammo, SKM_ShellPower power)
 	{
 		if (shooter != m_Gunner || !target || target.GetTargetEntity() != m_Target)
 			return;
@@ -127,10 +216,9 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 			vector other;
 			SKM_WeakSpotAim weakSpot = new SKM_WeakSpotAim();
 			// 三脚の機関銃の弾では抜けず、除く条件が外れても、狙いを移さない。車両の砲の弾を撃つことにして聞く
-			ResourceName lent = m_sLentAmmo;
-			m_sLentAmmo = ammo;
+			m_aLentAmmo = {ammo};
 			m_bMovedOther = weakSpot.Find(m_TripodGunner, target, point, spread, other);
-			m_sLentAmmo = lent;
+			m_aLentAmmo.Clear();
 		}
 
 		m_iNotes++;
@@ -146,6 +234,8 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 		m_vAim = aim;
 		m_vSpot = spot;
 		m_sAmmo = ammo;
+		m_Power = power;
+		m_fSpread = spread;
 		if (moved && m_iMovedMs < 0)
 			m_iMovedMs = m_iClockMs;
 
@@ -161,6 +251,7 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 			return;
 
 		m_iBounds++;
+		m_fRight = right.Length();
 		if (FixesSpread())
 			m_vError = (right * RANDOM_RIGHT + up * RANDOM_UP) * (FACTOR_DISTANCE * FACTOR_WEAPON * FACTOR_LIGHT);
 	}
@@ -228,7 +319,7 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	{
 		if (m_iMovedMs >= 0)
 			Fail("moved for little gain");
-		else if (m_iReadyMs >= 0 && m_iNotedMs - m_iReadyMs >= QUIET_MS && !m_sAmmo.IsEmpty())
+		else if (m_iReadyMs >= 0 && m_iNotedMs - m_iReadyMs >= QUIET_MS && m_Power && m_Power.IsKnown())
 			Finish();
 	}
 
@@ -247,6 +338,12 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 			return;
 		}
 
+		if (m_bWantsSigma)
+		{
+			WatchSigma();
+			return;
+		}
+
 		string wrong = CheckGun();
 		if (wrong != string.Empty)
 		{
@@ -257,7 +354,11 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 		if (m_sName == "WEAKSPOT_COVER")
 			PlaceCover();
 		else if (FixesSpread())
-			Finish();
+		{
+			m_bWantsSigma = true;
+			m_iNotes = 0;
+			GetCombat().SetAISkill(EAISkill.VETERAN);
+		}
 		else
 		{
 			m_sStrongAmmo = m_sAmmo;
@@ -267,15 +368,59 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 場所を選ぶときに渡すずれの幅が、本体のくじの幅と同じか
+	protected void WatchSigma()
+	{
+		// 腕前を替えてから、2回は狙わせる。1回目は、替える前から決めていた途中かもしれない
+		if (m_iNotes < 2 || m_fSigmaError < 0)
+			return;
+
+		float wanted = m_fRight * FACTOR_DISTANCE * FACTOR_WEAPON * FACTOR_LIGHT * SKM_AimSpread.GetSigma(EAISkill.VETERAN);
+		SKMT_Log.Line(string.Format("WEAKSPOT,%1,t=%2,sigma error=%3,spread=%4,wanted=%5", m_sName, m_iClockMs, m_fSigmaError, m_fSpread, wanted));
+		if (m_fSigmaError > SIGMA_ERROR)
+			Fail("the spread of a skill is not the vanilla one");
+		else if (wanted <= 0 || Math.AbsFloat(m_fSpread / wanted - 1) > 0.05)
+			Fail("chose the spot with a wrong spread");
+		else
+			Finish();
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected void StartStage(SKMT_EAmmoStage stage)
 	{
 		m_eStage = stage;
 		m_iStageMs = m_iClockMs;
 		m_iStageNotes = 0;
-		if (stage == SKMT_EAmmoStage.MIXED)
-			m_sLentAmmo = SHELL_WEAK;
-		else if (stage == SKMT_EAmmoStage.STRONGER)
-			m_sLentAmmo = m_sStrongAmmo;
+		m_iStageChooses = 0;
+		if (stage == SKMT_EAmmoStage.MIXED || stage == SKMT_EAmmoStage.STRONGER || stage == SKMT_EAmmoStage.KEPT)
+			m_aLentAmmo = {SHELL_WEAK, m_sStrongAmmo};
+		else if (stage == SKMT_EAmmoStage.SWAPPED)
+			m_aLentAmmo = {SHELL_WEAK};
+		else if (stage == SKMT_EAmmoStage.REFILLED)
+			m_aLentAmmo = {SHELL_BALL};
+		else if (stage == SKMT_EAmmoStage.BROKEN)
+			BreakPart();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void BreakPart()
+	{
+		m_sBrokenZone = m_sZone;
+		array<HitZone> zones = {};
+		HitZoneContainerComponent.Cast(m_Target.FindComponent(HitZoneContainerComponent)).GetAllHitZonesInHierarchy(zones);
+		foreach (HitZone zone : zones)
+		{
+			if (zone.GetName() != m_sBrokenZone)
+				continue;
+
+			zone.SetHealthScaled(0);
+			if (zone.GetDamageState() != EDamageState.DESTROYED)
+				Fail("cannot break the part");
+
+			return;
+		}
+
+		Fail("no part to break");
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -286,7 +431,7 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 
 		string stage = typename.EnumToString(SKMT_EAmmoStage, m_eStage);
 		// 選び直しを待たずに、すぐに決め直すかを見るので、替えた後の1回目で比べる
-		if (m_bStageMoved != KeepsMoving())
+		if (m_eStage != SKMT_EAmmoStage.BROKEN && m_bStageMoved != KeepsMoving())
 		{
 			Fail(string.Format("%1: moved=%2 at the first aim", stage, m_bStageMoved));
 			return;
@@ -294,17 +439,36 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 
 		if (m_eStage <= SKMT_EAmmoStage.MIXED)
 		{
-			if (!m_bMoved || vector.Distance(m_Target.CoordToLocal(m_vSpot), m_vFirstSpot) > SAME_M || m_sAmmo != m_sStrongAmmo)
+			if (!m_bMoved || vector.Distance(m_Target.CoordToLocal(m_vSpot), m_vFirstSpot) > SAME_M)
 			{
 				Fail(stage + ": forgot the spot or the round");
 				return;
 			}
 
-			if (m_iNotedMs - m_iStageMs < RECHOSEN_MS)
+			if (m_iNotedMs - m_iStageMs < RECHOSEN_MS || m_iStageNotes <= MAX_CHOOSES + 1)
 				return;
+
+			if (m_iStageChooses > MAX_CHOOSES)
+			{
+				Fail(string.Format("%1: chose %2 times", stage, m_iStageChooses));
+				return;
+			}
 		}
 
-		SKMT_Log.Line(string.Format("WEAKSPOT,%1,t=%2,stage=%3,moved=%4,ammo=%5", m_sName, m_iClockMs, stage, m_bStageMoved, FilePath.StripPath(m_sAmmo)));
+		if (m_eStage == SKMT_EAmmoStage.KEPT && (m_iSecondSpot <= 0 || !m_bAverage))
+		{
+			Fail(string.Format("KEPT: spot %1, average=%2", m_iSecondSpot, m_bAverage));
+			return;
+		}
+
+		// ほかの部品へ移るか、本体の点へ戻るかは、相手の向きと腕前で変わる
+		if (m_eStage == SKMT_EAmmoStage.BROKEN && (m_iStageChooses == 0 || m_bBrokenOpen || m_bMoved && m_sZone == m_sBrokenZone))
+		{
+			Fail(string.Format("BROKEN: chooses=%1, counts %2=%3, aims at %4", m_iStageChooses, m_sBrokenZone, m_bBrokenOpen, m_sZone));
+			return;
+		}
+
+		SKMT_Log.Line(string.Format("WEAKSPOT,%1,t=%2,stage=%3,moved=%4,ammo=%5,aims=%6,chooses=%7", m_sName, m_iClockMs, stage, m_bStageMoved, FilePath.StripPath(m_sAmmo), m_iStageNotes, m_iStageChooses));
 		if (m_eStage != SKMT_EAmmoStage.NEW_WEAPON)
 			StartStage(m_eStage + 1);
 		else if (!m_bAskedOther)
@@ -317,7 +481,7 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 	//! 今の状態で、狙いを移しているはずか
 	protected bool KeepsMoving()
 	{
-		return m_eStage != SKMT_EAmmoStage.SWAPPED && m_eStage != SKMT_EAmmoStage.NEW_WEAPON;
+		return m_eStage != SKMT_EAmmoStage.SWAPPED && m_eStage != SKMT_EAmmoStage.REFILLED && m_eStage != SKMT_EAmmoStage.NEW_WEAPON;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -333,11 +497,10 @@ class SKMT_WeakSpotCase : SKMT_CannonSiteCase
 		float off = (to - muzzle[2] * reach).Length();
 		SKM_ArmorLine line = new SKM_ArmorLine();
 		line.Trace(muzzle[3] + muzzle[2] * (reach - 10), muzzle[3] + muzzle[2] * (reach + 5), m_Target);
-		SKM_ShellPower power = SKM_ShellPower.Of(m_sAmmo);
 		int open;
 		foreach (SKM_ArmorHit hit : line.m_aHits)
 		{
-			if (power.Pierces(hit.m_fKinetic, hit.m_fChemical))
+			if (m_Power.Pierces(hit.m_fKinetic, hit.m_fChemical))
 				open++;
 		}
 

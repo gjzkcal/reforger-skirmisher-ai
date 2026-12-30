@@ -13,6 +13,21 @@ class SKM_ShellPower
 	protected static ref map<ResourceName, ref SKM_ShellPower> s_mKnown = new map<ResourceName, ref SKM_ShellPower>();
 
 	//------------------------------------------------------------------------------------------------
+	//! 弾帯に混ざった弾を合わせたもの。徹甲弾と成形炸薬弾は、装甲への効き方が違って比べられないので、それぞれの最大を持つ
+	static SKM_ShellPower OfAll(notnull array<ResourceName> ammo)
+	{
+		SKM_ShellPower power = new SKM_ShellPower();
+		foreach (ResourceName round : ammo)
+		{
+			SKM_ShellPower one = Of(round);
+			power.m_fKinetic = Math.Max(power.m_fKinetic, one.m_fKinetic);
+			power.m_fChemical = Math.Max(power.m_fChemical, one.m_fChemical);
+		}
+
+		return power;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	static SKM_ShellPower Of(ResourceName ammo)
 	{
 		SKM_ShellPower power = s_mKnown.Get(ammo);
@@ -32,9 +47,9 @@ class SKM_ShellPower
 	}
 
 	//------------------------------------------------------------------------------------------------
-	float GetBest()
+	bool IsSame(notnull SKM_ShellPower other)
 	{
-		return Math.Max(m_fKinetic, m_fChemical);
+		return m_fKinetic == other.m_fKinetic && m_fChemical == other.m_fChemical;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -96,6 +111,12 @@ class SKM_ShellPower
 		for (int i = 0, count = effects.Count(); i < count; i++)
 		{
 			BaseContainer effect = effects.Get(i);
+			// 弾は、継いだ効果を、消さずに切ることがある
+			bool enabled = true;
+			effect.Get("Enabled", enabled);
+			if (!enabled)
+				continue;
+
 			ResourceName next;
 			if (effect.Get("Prefab", next) || effect.Get("EffectPrefab", next))
 				Read(next, depth + 1);

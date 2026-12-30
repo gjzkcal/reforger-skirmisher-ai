@@ -42,7 +42,7 @@ if [ "$MODE" = "parallel" ]; then
   [ -n "${SKM_SERVER_DIR:-}" ] || { echo "SKM_SERVER_DIR に、専用サーバーのフォルダを設定する"; exit 1; }
   # 既定の分け方は、組の時間がなるべくそろうもの。2026-12-22 に3台で流して、GUNNER が約33分、VEHICLE+VOICE が約31分、
   # BASIC+STAGE が約18分で、1台ずつ流したときの時間とほぼ同じだった。ROAD は約13分、HIDE は約15分 (2026-12-23)、BOUND は約16分、
-  # ENGAGE は約31分 (2026-12-26)。DETOUR は約6分 (2026-12-27)、OWNBUSH は約41分 (2026-12-29)、RELOAD は約6分、AIM は約1分、WEAKSPOT は約3分 (2026-12-30)。ENGAGE と OWNBUSH は、ROAD+HIDE に足すと55分を超えるので、分ける
+  # ENGAGE は約31分 (2026-12-26)。DETOUR は約6分 (2026-12-27)、OWNBUSH は約41分 (2026-12-29)、RELOAD は約6分、AIM は約1分、WEAKSPOT は約4分 (2026-12-30)。ENGAGE と OWNBUSH は、ROAD+HIDE に足すと55分を超えるので、分ける
   SPEC="${2:-GUNNER,VEHICLE+VOICE,BASIC+STAGE+BOUND+DETOUR+RELOAD+AIM+WEAKSPOT,ROAD+HIDE,ENGAGE,OWNBUSH}"
   LIMIT_MIN="${3:-55}"
   IFS=',' read -r -a PARTS <<< "$SPEC"
