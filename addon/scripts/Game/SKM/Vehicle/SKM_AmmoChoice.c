@@ -1,7 +1,7 @@
 //! 車両の砲手に、相手の装甲に合った弾の砲を選ばせる。砲手1人に1つ
 // 本体は、弾の種類ごとに決まった優先度で選び、相手の装甲も、弾の炸薬も見ない。装甲のない車両にも徹甲弾を撃ち、弾が尽きると、
-// 装甲車両に榴弾を撃っていた (1.9.0.42、2026-12-31)。
-// 替えるのは、同じ砲塔の、弾の種類ごとに分かれた砲の間だけ。確かめた車両では、すぐに替わる。1つの砲の弾倉を入れ替えると、
+// 装甲車両に榴弾を撃っていた。ミサイルのある車両では、機関砲で足りる相手にも、先にミサイルを撃っていた (1.9.0.42、2026-12-31)。
+// 替える先は、同じ砲塔の別の砲だけ。確かめた車両では、すぐに替わる。1つの砲の弾倉を入れ替えると、
 // 装填に 35秒かかる車両があり、撃てない時間が延びる
 class SKM_AmmoChoice
 {
@@ -9,6 +9,11 @@ class SKM_AmmoChoice
 	protected static const float KEEP_MS = 5000;
 	// 抜ける所が、いちばん抜ける弾のこの割合より多ければ、抜ける弾とみる。装甲の薄い所が1か所あるだけの弾を、抜けるとは見ない
 	protected static const float MIN_OPEN = 0.5;
+	// 貫通力 1 mm を、炸薬 1 g の何倍の価値とみるか。約 18 より小さいと、戦車砲で、成形炸薬弾で足りる装甲車両に、徹甲弾を使ってしまう
+	protected static const float REACH_WEIGHT = 30;
+	// 値を読めないミサイルの、貫通力 (mm) と炸薬 (g)。どの装甲も抜け、いちばん惜しい弾とみれば、機関砲で十分に足りる相手にだけ、機関砲に替わる
+	protected static const float UNREADABLE_REACH = 100000;
+	protected static const float UNREADABLE_TNT = 1;
 	protected static const int HARMLESS = EAmmoType.SMOKE | EAmmoType.ILLUMINATION | EAmmoType.TRAINING;
 
 	protected BaseTarget m_Target;
@@ -16,6 +21,8 @@ class SKM_AmmoChoice
 	protected BaseWeaponComponent m_Better;
 	protected float m_fChosenMs;
 	protected bool m_bChosenLoaded;
+	// 装甲の表がまだなくて、本体の弾のままにしたか
+	protected bool m_bWaitsForArmor;
 	// 見えている間に、最後に選んだときの、相手から見た自分の位置と、相手の壊れた部品。見えない間は、今の向きも壊れ具合も分からない
 	protected bool m_bSeen;
 	protected vector m_vShooterLocal;
@@ -30,6 +37,13 @@ class SKM_AmmoChoice
 	static bool IsCannon(BaseWeaponComponent weapon)
 	{
 		return weapon && weapon.GetWeaponType() == EWeaponType.WT_AUTOCANNON;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 選び直してよい武器か
+	static bool CanReplace(BaseWeaponComponent weapon)
+	{
+		return IsCannon(weapon) || weapon && weapon.GetWeaponType() == EWeaponType.WT_ROCKETLAUNCHER;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -48,7 +62,7 @@ class SKM_AmmoChoice
 	void Update(float nowMs, notnull IEntity shooter, BaseTarget target, bool isVisible, BaseWeaponComponent plain)
 	{
 		TurretControllerComponent turret;
-		if (target && target.GetTargetEntity() && IsCannon(plain) && Replication.IsServer() && SKM_Settings.Get().m_bVehicle)
+		if (target && target.GetTargetEntity() && CanReplace(plain) && Replication.IsServer() && SKM_Settings.Get().m_bVehicle)
 			turret = SKM_AimSpread.GetTurret(shooter);
 
 		if (!turret)
@@ -65,7 +79,7 @@ class SKM_AmmoChoice
 		bool isSame = target == m_Target && plain == m_Plain;
 		// 見えるまで、装甲車両への弾は選べていない。見えたら、待たずに選ぶ
 		bool isFirstSeen = isVisible && !m_bSeen;
-		if (isSame && !ranOut && !isFirstSeen && nowMs - m_fChosenMs < KEEP_MS)
+		if (isSame && !ranOut && !isFirstSeen && !IsArmorReady(target) && nowMs - m_fChosenMs < KEEP_MS)
 			return;
 
 		if (isVisible)
@@ -80,6 +94,17 @@ class SKM_AmmoChoice
 			m_Better = best;
 
 		m_bChosenLoaded = IsLoaded(best);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 待つ間に、本体が選んだミサイルを撃つので、表ができたら、待たずに選ぶ
+	protected bool IsArmorReady(notnull BaseTarget target)
+	{
+		if (!m_bWaitsForArmor)
+			return false;
+
+		Vehicle vehicle = Vehicle.Cast(target.GetTargetEntity());
+		return vehicle && SKM_ArmorMaps.Find(vehicle);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -122,11 +147,13 @@ class SKM_AmmoChoice
 		m_Plain = null;
 		m_Better = null;
 		m_bSeen = false;
+		m_bWaitsForArmor = false;
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected BaseWeaponComponent Choose(notnull TurretControllerComponent turret, notnull BaseTarget target, notnull BaseWeaponComponent plain)
 	{
+		m_bWaitsForArmor = false;
 		CollectGuns(turret, plain);
 		// 本体が選んだ砲の弾が読めなければ、ほかの弾が良いとも言えない
 		if (m_aGuns.Count() < 2 || !m_aGuns.Contains(plain))
@@ -141,6 +168,7 @@ class SKM_AmmoChoice
 			return plain;
 
 		SKM_ArmorMap armor = SKM_ArmorMaps.Find(vehicle);
+		m_bWaitsForArmor = !armor;
 		if (!armor || !armor.IsUsable())
 			return plain;
 
@@ -150,7 +178,7 @@ class SKM_AmmoChoice
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 同じ砲塔の、弾が入っていて、その弾の設定が読める砲を集める
+	//! 同じ砲塔の、弾が入っていて、その弾の設定が読める砲と、本体が選んだミサイルを集める
 	protected void CollectGuns(notnull TurretControllerComponent turret, notnull BaseWeaponComponent plain)
 	{
 		m_aGuns.Clear();
@@ -164,17 +192,32 @@ class SKM_AmmoChoice
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 本体が選んでいないミサイルには、替えない。近すぎるなど、本体が避けた理由があるかもしれない
 	protected void AddGun(BaseWeaponComponent gun, notnull BaseWeaponComponent plain)
 	{
-		if (!IsCannon(gun) || !gun.GetCurrentMagazine() || !IsHarmful(gun.GetCurrentMagazine()) || (gun != plain && !IsLoaded(gun)))
+		if (!IsCannon(gun) && (!gun || gun != plain) || !gun.GetCurrentMagazine() || !IsHarmful(gun.GetCurrentMagazine()) || (gun != plain && !IsLoaded(gun)))
 			return;
 
 		SKM_ShellPower power = ReadPower(gun);
 		if (!power.IsKnown() && power.m_fTnt <= 0)
-			return;
+		{
+			if (IsCannon(gun))
+				return;
+
+			power = MakeUnreadableMissile();
+		}
 
 		m_aGuns.Insert(gun);
 		m_aPowers.Insert(power);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static SKM_ShellPower MakeUnreadableMissile()
+	{
+		SKM_ShellPower power = new SKM_ShellPower();
+		power.m_fChemical = UNREADABLE_REACH;
+		power.m_fTnt = UNREADABLE_TNT;
+		return power;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -217,10 +260,11 @@ class SKM_AmmoChoice
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 抜ける弾のうち、炸薬がいちばん多い弾。どれも抜けなければ、貫通力がいちばん高い弾。差がなければ、本体が選んだ弾のままにする
+	//! 足りる弾のうち、いちばん弱い弾。強い弾は、それでなければ倒せない相手に残す。どれも抜けなければ、貫通力がいちばん高い弾。
+	//! 差がなければ、本体が選んだ弾のままにする
 	//! \param opens 弾ごとの、装甲を抜ける所の数。装甲のない相手なら null
 	//! \param plain 本体が選んだ弾
-	//! \param isPlainEmpty 本体が選んだ砲が、装填を待っているか。抜ける弾の入った砲があれば、待たずに、そちらを撃つ
+	//! \param isPlainEmpty 本体が選んだ砲が、装填を待っているか。足りる弾の入った砲があれば、待たずに、そちらを撃つ
 	//! \return powers の中の位置
 	protected static int Pick(notnull array<ref SKM_ShellPower> powers, array<int> opens, int plain, bool isPlainEmpty)
 	{
@@ -251,7 +295,7 @@ class SKM_AmmoChoice
 				continue;
 
 			bool isBestWaiting = isPlainEmpty && best == plain;
-			if (isBestWaiting || !IsThrough(opens, best, mostOpen) || power.m_fTnt > powers[best].m_fTnt)
+			if (isBestWaiting || !IsThrough(opens, best, mostOpen) || IsBetter(power, powers[best], !opens))
 				best = i;
 		}
 
@@ -262,5 +306,23 @@ class SKM_AmmoChoice
 	protected static bool IsThrough(array<int> opens, int index, int mostOpen)
 	{
 		return !opens || opens[index] > mostOpen * MIN_OPEN;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! どちらも相手に効くときに、使うのが惜しくない弾か
+	//! \param isSoft 相手に装甲がないか。どの弾でも抜けるので、破片の出る、炸薬のある弾を先にする
+	protected static bool IsBetter(notnull SKM_ShellPower power, notnull SKM_ShellPower other, bool isSoft)
+	{
+		bool explodes = power.m_fTnt > 0;
+		if (isSoft && explodes != (other.m_fTnt > 0))
+			return explodes;
+
+		return GetWorth(power) < GetWorth(other);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static float GetWorth(notnull SKM_ShellPower power)
+	{
+		return power.GetReach() * REACH_WEIGHT + power.m_fTnt;
 	}
 }

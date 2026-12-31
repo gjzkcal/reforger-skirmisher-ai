@@ -17,6 +17,12 @@ modded class SKM_AmmoChoice
 	}
 
 	//------------------------------------------------------------------------------------------------
+	static SKM_ShellPower SKMT_MakeUnreadableMissile()
+	{
+		return MakeUnreadableMissile();
+	}
+
+	//------------------------------------------------------------------------------------------------
 	void SKMT_Force(BaseWeaponComponent plain, BaseWeaponComponent better)
 	{
 		m_Plain = plain;

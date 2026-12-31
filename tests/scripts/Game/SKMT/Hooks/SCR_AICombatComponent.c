@@ -56,6 +56,36 @@ modded class SCR_AICombatComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 本体がこの武器を選んだら、弾を選び直す準備をするか
+	bool SKMT_StartsChoosing(notnull BaseWeaponComponent plain)
+	{
+		SKM_AmmoChoice savedChoice = m_SKM_AmmoChoice;
+		BaseWeaponComponent savedWeapon = m_SelectedWeaponComp;
+		m_SKM_AmmoChoice = null;
+		m_SelectedWeaponComp = plain;
+		SKM_UpdateAmmoChoice();
+		bool started = m_SKM_AmmoChoice != null;
+		m_SKM_AmmoChoice = savedChoice;
+		m_SelectedWeaponComp = savedWeapon;
+		return started;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 本体が選んだ武器の代わりに、別の砲を選んだとき、行動に伝わる武器の種類
+	EWeaponType SKMT_GetTypeWhenReplaced(notnull BaseWeaponComponent plain, notnull BaseWeaponComponent better)
+	{
+		SKM_AmmoChoice savedChoice = m_SKM_AmmoChoice;
+		BaseWeaponComponent savedWeapon = m_SelectedWeaponComp;
+		m_SKM_AmmoChoice = new SKM_AmmoChoice();
+		m_SKM_AmmoChoice.SKMT_Force(plain, better);
+		m_SelectedWeaponComp = plain;
+		EWeaponType type = GetSelectedWeaponType();
+		m_SKM_AmmoChoice = savedChoice;
+		m_SelectedWeaponComp = savedWeapon;
+		return type;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	BaseWeaponComponent SKMT_GetPlainGun()
 	{
 		return m_SelectedWeaponComp;

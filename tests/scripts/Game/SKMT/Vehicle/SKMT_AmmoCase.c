@@ -2,6 +2,8 @@
 class SKMT_AmmoCase : SKMT_CannonSiteCase
 {
 	protected static const ResourceName TARGET_LIGHT = "{259EE7B78C51B624}Prefabs/Vehicles/Wheeled/UAZ469/UAZ469.et";
+	// 車両に付いたミサイルと同じく、武器の種類がロケットランチャーで、弾倉として返るものが、弾そのもの
+	protected static const ResourceName LAUNCHER = "{9C5C20FB0E01E64F}Prefabs/Weapons/Launchers/M72/Launcher_M72A3.et";
 	protected static const int WAIT_MS = 90000;
 	protected static const int SHOTS = 3;
 	// 選び直しは5秒ごと。弾が尽きたときは、待たずに選び直す
@@ -16,6 +18,7 @@ class SKMT_AmmoCase : SKMT_CannonSiteCase
 	protected BaseWeaponComponent m_Piercing;
 	protected BaseWeaponComponent m_Explosive;
 	protected BaseWeaponComponent m_Smoke;
+	protected BaseWeaponComponent m_Missile;
 	protected int m_iPiercingLeft;
 	protected int m_iExplosiveLeft;
 	protected int m_iPiercingShots;
@@ -23,6 +26,8 @@ class SKMT_AmmoCase : SKMT_CannonSiteCase
 	protected int m_iEmptiedMs = -1;
 	protected IEntity m_Walker;
 	protected ChimeraCharacter m_Foe;
+	protected bool m_bSwitched;
+	protected bool m_bKeptOldWays;
 
 	//------------------------------------------------------------------------------------------------
 	override protected bool IsFeatureOn()
@@ -125,7 +130,9 @@ class SKMT_AmmoCase : SKMT_CannonSiteCase
 				Fail("fired piercing shells at a truck");
 			else if (m_iExplosiveShots >= SHOTS && !LeavesPlainGun())
 				Fail("changed the gun the game chose, or does not hand over the better one");
-			else if (m_iExplosiveShots >= SHOTS)
+			else if (m_bKeptOldWays)
+				Fail("fires or aims as with the old gun after changing it");
+			else if (m_iExplosiveShots >= SHOTS && m_bSwitched)
 				EmptyExplosive();
 
 			return;
@@ -144,6 +151,35 @@ class SKMT_AmmoCase : SKMT_CannonSiteCase
 		}
 		else if (m_iClockMs - m_iEmptiedMs > SWITCH_MS)
 			Fail("did not switch when the shells ran out");
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 攻撃の途中で、連射できない武器から替わったところに見せるか。設定を切ったケースでは、替えた砲から、本体が選んだ砲に戻ったところ。1回だけ
+	bool TakeSwitch(notnull SCR_AICombatComponent combat)
+	{
+		if (m_bSwitched || m_sName == "AMMO_ARMORED" || !m_Explosive || combat != GetCombat() || IsFeatureOn() != (combat.SKM_GetReplacement() != null))
+			return false;
+
+		if (combat.SKMT_GetPlainGun() != m_Piercing)
+			return false;
+
+		m_bSwitched = true;
+		return true;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	BaseWeaponComponent GetOldReplacement()
+	{
+		if (IsFeatureOn())
+			return null;
+
+		return m_Explosive;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	void NoteSwitch(bool hasBurst, bool aimsAnew)
+	{
+		m_bKeptOldWays = !hasBurst || !aimsAnew;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -245,8 +281,26 @@ class SKMT_AmmoCase : SKMT_CannonSiteCase
 			Fail("waits with an empty gun when the target is out of sight");
 		else if (AskWithUnreadable(target))
 			Fail("compared shells it cannot read");
-		else if (AskWithSmoke(target))
+		else if (AskWithExtra(target, m_Smoke))
 			Fail("chose smoke");
+		else if (!SpawnMissile())
+			Fail("no loaded missile");
+		else if (!GetCombat().SKMT_StartsChoosing(m_Missile))
+			Fail("does not choose anew when the game chose a missile");
+		else if (GetCombat().SKMT_GetTypeWhenReplaced(m_Missile, m_Piercing) != EWeaponType.WT_AUTOCANNON)
+			Fail("aims the cannon like a missile");
+		else if (AskAboutMissile(target) != m_Piercing)
+			Fail("spent a missile on what the cannon pierces");
+		else if (AskWithExtra(target, m_Missile))
+			Fail("chose a missile the game did not choose");
+		else if (AskAboutMissileOnly(target))
+			Fail("dropped the missile for shells that cannot pierce");
+		else if (AskAboutUnreadableMissile(target) != m_Piercing)
+			Fail("spent a missile it cannot read on what the cannon pierces");
+		else if (AskAboutUnreadableMissileOnly(target))
+			Fail("dropped a missile it cannot read for shells that cannot pierce");
+		else if (!ChoosesWhenMeasured(target))
+			Fail("does not choose as soon as the armor is known");
 		else if (AskWithoutArmor(target))
 			Fail("chose without knowing the armor");
 		else if (AskWithoutPiercing(target))
@@ -400,12 +454,79 @@ class SKMT_AmmoCase : SKMT_CannonSiteCase
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 本体の一覧に出ない煙幕の発射機を、砲塔の砲に加えても、選ばないか
-	protected BaseWeaponComponent AskWithSmoke(notnull BaseTarget target)
+	protected bool SpawnMissile()
+	{
+		IEntity launcher = SpawnAt(LAUNCHER, OnGround(m_Shooter.CoordToParent(Vector(SPARE_M, 0, 0))));
+		if (!launcher)
+			return false;
+
+		m_Missile = BaseWeaponComponent.Cast(launcher.FindComponent(BaseWeaponComponent));
+		return m_Missile && m_Missile.GetCurrentMagazine() && m_Missile.GetCurrentMagazine().GetAmmoCount() > 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 本体がミサイルを選んだことにして、機能のクラスに聞く
+	protected BaseWeaponComponent AskAboutMissile(notnull BaseTarget target)
+	{
+		SKM_AmmoChoice.s_SKMT_Extra = m_Missile;
+		BaseWeaponComponent better = Ask(m_Gunner, target, m_Missile);
+		SKM_AmmoChoice.s_SKMT_Extra = null;
+		return better;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 徹甲弾がなく、残りが、抜けない榴弾だけのとき
+	protected BaseWeaponComponent AskAboutMissileOnly(notnull BaseTarget target)
+	{
+		int left = m_Piercing.GetCurrentMagazine().GetAmmoCount();
+		m_Piercing.GetCurrentMagazine().SetAmmoCount(0);
+		BaseWeaponComponent better = AskAboutMissile(target);
+		m_Piercing.GetCurrentMagazine().SetAmmoCount(left);
+		return better;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected BaseWeaponComponent AskAboutUnreadableMissile(notnull BaseTarget target)
+	{
+		SKM_AmmoChoice.s_SKMT_Unreadable = m_Missile;
+		BaseWeaponComponent better = AskAboutMissile(target);
+		SKM_AmmoChoice.s_SKMT_Unreadable = null;
+		return better;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected BaseWeaponComponent AskAboutUnreadableMissileOnly(notnull BaseTarget target)
+	{
+		SKM_AmmoChoice.s_SKMT_Unreadable = m_Missile;
+		BaseWeaponComponent better = AskAboutMissileOnly(target);
+		SKM_AmmoChoice.s_SKMT_Unreadable = null;
+		return better;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 装甲の表ができるまでは選ばず、できたら、次に選び直す時を待たずに選ぶか
+	protected bool ChoosesWhenMeasured(notnull BaseTarget target)
+	{
+		SKM_ArmorMap armor = SKM_ArmorMaps.SKMT_Take(m_Target);
+		SKM_AmmoChoice choice = new SKM_AmmoChoice();
+		float nowMs = GetGame().GetWorld().GetWorldTime();
+		int before = SKM_AmmoChoice.s_iSKMT_Choices;
+		choice.Update(nowMs, m_Gunner, target, true, m_Explosive);
+		choice.Update(nowMs, m_Gunner, target, true, m_Explosive);
+		bool waited = !choice.GetBetter(m_Explosive) && SKM_AmmoChoice.s_iSKMT_Choices - before == 1;
+		SKM_ArmorMaps.SKMT_Put(m_Target, armor);
+		choice.Update(nowMs, m_Gunner, target, true, m_Explosive);
+		choice.Update(nowMs, m_Gunner, target, true, m_Explosive);
+		return waited && choice.GetBetter(m_Explosive) == m_Piercing && SKM_AmmoChoice.s_iSKMT_Choices - before == 2;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 砲塔の砲に加えて、ほかの砲を空にしても、選ばないか
+	protected BaseWeaponComponent AskWithExtra(notnull BaseTarget target, notnull BaseWeaponComponent extra)
 	{
 		int left = m_Explosive.GetCurrentMagazine().GetAmmoCount();
 		m_Explosive.GetCurrentMagazine().SetAmmoCount(0);
-		SKM_AmmoChoice.s_SKMT_Extra = m_Smoke;
+		SKM_AmmoChoice.s_SKMT_Extra = extra;
 		BaseWeaponComponent better = AskWhenEmpty(target, m_Piercing);
 		SKM_AmmoChoice.s_SKMT_Extra = null;
 		m_Explosive.GetCurrentMagazine().SetAmmoCount(left);
@@ -481,7 +602,9 @@ class SKMT_AmmoCase : SKMT_CannonSiteCase
 	{
 		if (m_iExplosiveShots > 0)
 			Fail("changed shells while switched off");
-		else if (m_iPiercingShots >= SHOTS)
+		else if (m_bKeptOldWays)
+			Fail("fires or aims as with the old gun after going back");
+		else if (m_iPiercingShots >= SHOTS && m_bSwitched)
 			Finish();
 	}
 }

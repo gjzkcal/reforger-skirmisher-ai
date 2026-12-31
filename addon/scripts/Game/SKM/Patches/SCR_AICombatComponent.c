@@ -53,7 +53,7 @@ modded class SCR_AICombatComponent
 	{
 		if (!m_SKM_AmmoChoice)
 		{
-			if (!m_SelectedTarget || !SKM_AmmoChoice.IsCannon(m_SelectedWeaponComp))
+			if (!m_SelectedTarget || !SKM_AmmoChoice.CanReplace(m_SelectedWeaponComp))
 				return;
 
 			m_SKM_AmmoChoice = new SKM_AmmoChoice();
@@ -87,6 +87,25 @@ modded class SCR_AICombatComponent
 
 		outWeaponComp = better;
 		outMuzzleId = 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体は、ミサイルなら、車両の弱点とされた点を狙う。機関砲に替えたら、機関砲の狙い方にさせる
+	override EWeaponType GetSelectedWeaponType()
+	{
+		EWeaponType type = super.GetSelectedWeaponType();
+		BaseWeaponComponent better = SKM_GetReplacement();
+		if (better)
+			return better.GetWeaponType();
+
+		return type;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return 本体が選んだ武器の代わりに、今、使っている砲。なければ null
+	BaseWeaponComponent SKM_GetReplacement()
+	{
+		return SKM_GetBetterGun(m_SelectedWeaponComp);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -155,7 +174,7 @@ modded class SCR_AICombatComponent
 			return false;
 
 		// 待っているのは、本体が選んだ砲の装填。弾の入った別の砲を使うなら、待たずに撃てる
-		return !SKM_GetBetterGun(m_SelectedWeaponComp);
+		return !SKM_GetReplacement();
 	}
 
 	//------------------------------------------------------------------------------------------------

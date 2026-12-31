@@ -39,13 +39,19 @@ class SKM_ShellPower
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 砲塔に付いたミサイルでは、弾倉として返るものがミサイル自体で、中の弾の名前は空になる (1.9.0.42、2026-12-31)
 	static SKM_ShellPower OfMagazine(notnull BaseMagazineComponent magazine)
 	{
 		array<ResourceName> rounds = {};
 		for (int i = 0, max = magazine.GetMaxAmmoCount(); i < max; i++)
 		{
-			rounds.Insert(magazine.GetAmmoType(i));
+			ResourceName round = magazine.GetAmmoType(i);
+			if (!round.IsEmpty())
+				rounds.Insert(round);
 		}
+
+		if (rounds.IsEmpty())
+			return Of(SCR_ResourceNameUtils.GetPrefabName(magazine.GetOwner()));
 
 		return OfAll(rounds);
 	}
