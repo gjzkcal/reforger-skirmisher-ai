@@ -17,6 +17,10 @@ class SKMT_AmmoRulesCase : SKMT_Case
 		CheckTnt(SHELL_PIERCING, 0);
 		CheckTnt(SHELL_EXPLOSIVE, EXPLOSIVE_G);
 		CheckTnt(WARHEAD_NO_FACTOR, NO_FACTOR_G);
+		// 徹甲弾3発に、榴弾1発。読めなかった所は、数に入れない
+		float mixed = SKM_ShellPower.OfAll({SHELL_PIERCING, SHELL_PIERCING, ResourceName.Empty, SHELL_EXPLOSIVE, SHELL_PIERCING}).m_fTnt;
+		if (Math.AbsFloat(mixed - EXPLOSIVE_G / 4) > 0.01)
+			m_sWrong = "wrong average in a mixed belt";
 
 		// 0 が徹甲弾、1 が成形炸薬弾、2 が榴弾
 		array<ref SKM_ShellPower> powers = {MakePower(600, 0, 0), MakePower(10, 480, 2600), MakePower(5, 0, 5000)};
@@ -28,6 +32,15 @@ class SKMT_AmmoRulesCase : SKMT_Case
 		CheckPick("enough openings", powers, {10, 6, 1}, 0, false, 1);
 		CheckPick("none pierces", powers, {0, 0, 0}, 2, false, 0);
 		CheckPick("only one pierces", powers, {3, 0, 0}, 1, false, 0);
+		// どれも抜けないなら、装填を待ってでも、いちばん抜けやすい弾を撃つ
+		CheckPick("none pierces, reloading", powers, {0, 0, 0}, 0, true, 0);
+		CheckPick("no armor, reloading", powers, null, 2, true, 1);
+
+		array<ref SKM_ShellPower> chemical = {MakePower(100, 0, 0), MakePower(10, 480, 2600)};
+		CheckPick("none pierces, the shaped charge is the strongest", chemical, {0, 0}, 0, false, 1);
+
+		array<ref SKM_ShellPower> three = {MakePower(600, 0, 0), MakePower(10, 480, 5000), MakePower(10, 480, 2600)};
+		CheckPick("reloading, two others pierce", three, {5, 5, 5}, 0, true, 1);
 
 		array<ref SKM_ShellPower> same = {MakePower(60, 0, 0), MakePower(60, 0, 0)};
 		CheckPick("same shells", same, {5, 5}, 1, false, 1);

@@ -14,8 +14,12 @@ class SKM_AmmoChoice
 	protected BaseTarget m_Target;
 	protected BaseWeaponComponent m_Plain;
 	protected BaseWeaponComponent m_Better;
-	protected float m_fChosenMs = -1;
+	protected float m_fChosenMs;
 	protected bool m_bChosenLoaded;
+	// 見えている間に、最後に選んだときの、相手から見た自分の位置と、相手の壊れた部品。見えない間は、今の向きも壊れ具合も分からない
+	protected bool m_bSeen;
+	protected vector m_vShooterLocal;
+	protected ref set<string> m_aBroken = new set<string>();
 
 	protected ref array<BaseWeaponComponent> m_aGuns = {};
 	protected ref array<ref SKM_ShellPower> m_aPowers = {};
@@ -39,30 +43,56 @@ class SKM_AmmoChoice
 
 	//------------------------------------------------------------------------------------------------
 	//! 本体が目標と武器を見直すたびに呼ぶ
+	//! \param isVisible 砲手から、今、相手が見えているか
 	//! \param plain 本体が選んだ武器
-	void Update(float nowMs, notnull IEntity shooter, BaseTarget target, BaseWeaponComponent plain)
+	void Update(float nowMs, notnull IEntity shooter, BaseTarget target, bool isVisible, BaseWeaponComponent plain)
 	{
-		if (!target || !target.GetTargetEntity() || !IsCannon(plain) || !Replication.IsServer() || !SKM_Settings.Get().m_bVehicle || !SKM_AimSpread.IsVehicleGunner(shooter))
+		TurretControllerComponent turret;
+		if (target && target.GetTargetEntity() && IsCannon(plain) && Replication.IsServer() && SKM_Settings.Get().m_bVehicle)
+			turret = SKM_AimSpread.GetTurret(shooter);
+
+		if (!turret)
 		{
 			Forget();
 			return;
 		}
 
+		if (target != m_Target)
+			m_bSeen = false;
+
 		// 選んだ時から空の砲では、待っても変わらないので、急がない
 		bool ranOut = m_bChosenLoaded && !IsLoaded(GetBetterOr(plain));
 		bool isSame = target == m_Target && plain == m_Plain;
-		if (isSame && !ranOut && m_fChosenMs >= 0 && nowMs - m_fChosenMs < KEEP_MS)
+		// 見えるまで、装甲車両への弾は選べていない。見えたら、待たずに選ぶ
+		bool isFirstSeen = isVisible && !m_bSeen;
+		if (isSame && !ranOut && !isFirstSeen && nowMs - m_fChosenMs < KEEP_MS)
 			return;
+
+		if (isVisible)
+			Look(shooter, target);
 
 		m_Target = target;
 		m_Plain = plain;
 		m_fChosenMs = nowMs;
 		m_Better = null;
-		BaseWeaponComponent best = Choose(shooter, target, plain);
+		BaseWeaponComponent best = Choose(turret, target, plain);
 		if (best != plain)
 			m_Better = best;
 
 		m_bChosenLoaded = IsLoaded(best);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Look(notnull IEntity shooter, notnull BaseTarget target)
+	{
+		m_bSeen = true;
+		m_aBroken.Clear();
+		Vehicle vehicle = Vehicle.Cast(target.GetTargetEntity());
+		if (!vehicle)
+			return;
+
+		m_vShooterLocal = vehicle.CoordToLocal(shooter.GetOrigin());
+		SKM_WeakSpotAim.GetBroken(vehicle, m_aBroken);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -91,13 +121,13 @@ class SKM_AmmoChoice
 		m_Target = null;
 		m_Plain = null;
 		m_Better = null;
-		m_fChosenMs = -1;
+		m_bSeen = false;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected BaseWeaponComponent Choose(notnull IEntity shooter, notnull BaseTarget target, notnull BaseWeaponComponent plain)
+	protected BaseWeaponComponent Choose(notnull TurretControllerComponent turret, notnull BaseTarget target, notnull BaseWeaponComponent plain)
 	{
-		CollectGuns(shooter, plain);
+		CollectGuns(turret, plain);
 		// 本体が選んだ砲の弾が読めなければ、ほかの弾が良いとも言えない
 		if (m_aGuns.Count() < 2 || !m_aGuns.Contains(plain))
 			return plain;
@@ -107,7 +137,7 @@ class SKM_AmmoChoice
 			return m_aGuns[Pick(m_aPowers, null, m_aGuns.Find(plain), !IsLoaded(plain))];
 
 		Vehicle vehicle = Vehicle.Cast(target.GetTargetEntity());
-		if (!vehicle || !SKM_ArmorMaps.IsArmoredType(type))
+		if (!vehicle || !m_bSeen || !SKM_ArmorMaps.IsArmoredType(type))
 			return plain;
 
 		SKM_ArmorMap armor = SKM_ArmorMaps.Find(vehicle);
@@ -115,36 +145,42 @@ class SKM_AmmoChoice
 			return plain;
 
 		array<int> opens = {};
-		CountOpen(armor, vehicle.CoordToLocal(shooter.GetOrigin()), opens);
+		CountOpen(armor, opens);
 		return m_aGuns[Pick(m_aPowers, opens, m_aGuns.Find(plain), !IsLoaded(plain))];
 	}
 
 	//------------------------------------------------------------------------------------------------
 	//! 同じ砲塔の、弾が入っていて、その弾の設定が読める砲を集める
-	protected void CollectGuns(notnull IEntity shooter, notnull BaseWeaponComponent plain)
+	protected void CollectGuns(notnull TurretControllerComponent turret, notnull BaseWeaponComponent plain)
 	{
 		m_aGuns.Clear();
 		m_aPowers.Clear();
-		BaseCompartmentSlot seat = ChimeraCharacter.Cast(shooter).GetCompartmentAccessComponent().GetCompartment();
-		TurretControllerComponent turret = TurretControllerComponent.Cast(seat.GetController());
-		if (!turret || !turret.GetWeaponManager())
-			return;
-
 		array<BaseWeaponComponent> guns = {};
 		turret.GetWeaponManager().GetWeapons(guns);
 		foreach (BaseWeaponComponent slot : guns)
 		{
-			BaseWeaponComponent gun = GetGun(slot);
-			if (!IsCannon(gun) || !gun.GetCurrentMagazine() || !IsHarmful(gun.GetCurrentMagazine()) || (gun != plain && !IsLoaded(gun)))
-				continue;
-
-			SKM_ShellPower power = SKM_ShellPower.OfMagazine(gun.GetCurrentMagazine());
-			if (!power.IsKnown() && power.m_fTnt <= 0)
-				continue;
-
-			m_aGuns.Insert(gun);
-			m_aPowers.Insert(power);
+			AddGun(GetGun(slot), plain);
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void AddGun(BaseWeaponComponent gun, notnull BaseWeaponComponent plain)
+	{
+		if (!IsCannon(gun) || !gun.GetCurrentMagazine() || !IsHarmful(gun.GetCurrentMagazine()) || (gun != plain && !IsLoaded(gun)))
+			return;
+
+		SKM_ShellPower power = ReadPower(gun);
+		if (!power.IsKnown() && power.m_fTnt <= 0)
+			return;
+
+		m_aGuns.Insert(gun);
+		m_aPowers.Insert(power);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected SKM_ShellPower ReadPower(notnull BaseWeaponComponent gun)
+	{
+		return SKM_ShellPower.OfMagazine(gun.GetCurrentMagazine());
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -166,20 +202,16 @@ class SKM_AmmoChoice
 	{
 		array<BaseMuzzleComponent> muzzles = {};
 		gun.GetMuzzlesList(muzzles);
-		if (muzzles.IsEmpty())
-			return false;
-
-		return muzzles[0].GetAmmoCount() > 0 || (muzzles[0].IsChamberingPossible() && muzzles[0].IsCurrentBarrelChambered());
+		return !muzzles.IsEmpty() && SKM_ReloadHold.IsLoaded(muzzles[0]);
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 撃つ側の向きから、それぞれの弾が、装甲を抜けて部品に届く所の数。壊れた部品は除かない。壊れるたびに、弾を替えることになる
-	protected void CountOpen(notnull SKM_ArmorMap armor, vector shooterLocal, notnull array<int> outCounts)
+	//! 撃つ側の向きから、それぞれの弾が、装甲を抜けて、まだ壊れていない部品に届く所の数
+	protected void CountOpen(notnull SKM_ArmorMap armor, notnull array<int> outCounts)
 	{
-		set<string> broken = new set<string>();
 		foreach (SKM_ShellPower power : m_aPowers)
 		{
-			armor.GetOpen(shooterLocal, power, broken, m_aOpen);
+			armor.GetOpen(m_vShooterLocal, power, m_aBroken, m_aOpen);
 			outCounts.Insert(m_aOpen.Count());
 		}
 	}

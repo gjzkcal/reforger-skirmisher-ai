@@ -15,42 +15,39 @@ class SKM_ShellPower
 	protected static ref map<ResourceName, ref SKM_ShellPower> s_mKnown = new map<ResourceName, ref SKM_ShellPower>();
 
 	//------------------------------------------------------------------------------------------------
-	//! 弾帯に混ざった弾を合わせたもの。徹甲弾と成形炸薬弾は、装甲への効き方が違って比べられないので、それぞれの最大を持つ
+	//! 弾帯に混ざった弾を合わせたもの。徹甲弾と成形炸薬弾は、装甲への効き方が違って比べられないので、それぞれの最大を持つ。
+	//! 炸薬は、1発あたりの平均。炸薬のない弾が混ざった弾帯を、榴弾だけの弾帯と同じには見ない
+	//! \param ammo 弾倉の弾を、並んだ順に。同じ弾が何度あってもよい。読めなかった所は、空でよい
 	static SKM_ShellPower OfAll(notnull array<ResourceName> ammo)
 	{
 		SKM_ShellPower power = new SKM_ShellPower();
+		int count;
 		foreach (ResourceName round : ammo)
 		{
+			if (round.IsEmpty())
+				continue;
+
 			SKM_ShellPower one = Of(round);
 			power.m_fKinetic = Math.Max(power.m_fKinetic, one.m_fKinetic);
 			power.m_fChemical = Math.Max(power.m_fChemical, one.m_fChemical);
+			power.m_fTnt += one.m_fTnt;
+			count++;
 		}
 
+		power.m_fTnt = power.m_fTnt / Math.Max(count, 1);
 		return power;
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 弾倉の中の弾を合わせたもの。炸薬は、1発あたりの平均。炸薬のない弾が混ざった弾帯を、榴弾だけの弾帯と同じには見ない
 	static SKM_ShellPower OfMagazine(notnull BaseMagazineComponent magazine)
 	{
 		array<ResourceName> rounds = {};
-		float tnt;
-		int count;
 		for (int i = 0, max = magazine.GetMaxAmmoCount(); i < max; i++)
 		{
-			ResourceName round = magazine.GetAmmoType(i);
-			if (round.IsEmpty())
-				continue;
-
-			tnt += Of(round).m_fTnt;
-			count++;
-			if (!rounds.Contains(round))
-				rounds.Insert(round);
+			rounds.Insert(magazine.GetAmmoType(i));
 		}
 
-		SKM_ShellPower power = OfAll(rounds);
-		power.m_fTnt = tnt / Math.Max(count, 1);
-		return power;
+		return OfAll(rounds);
 	}
 
 	//------------------------------------------------------------------------------------------------

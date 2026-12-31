@@ -59,7 +59,8 @@ modded class SCR_AICombatComponent
 			m_SKM_AmmoChoice = new SKM_AmmoChoice();
 		}
 
-		m_SKM_AmmoChoice.Update(GetGame().GetWorld().GetWorldTime(), GetOwner(), m_SelectedTarget, m_SelectedWeaponComp);
+		bool isVisible = m_SelectedTarget && IsTargetVisible(m_SelectedTarget);
+		m_SKM_AmmoChoice.Update(GetGame().GetWorld().GetWorldTime(), GetOwner(), m_SelectedTarget, isVisible, m_SelectedWeaponComp);
 	}
 
 	//------------------------------------------------------------------------------------------------
