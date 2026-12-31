@@ -93,11 +93,19 @@ modded class SCR_AICombatComponent
 	// 本体は、ミサイルなら、車両の弱点とされた点を狙う。機関砲に替えたら、機関砲の狙い方にさせる
 	override EWeaponType GetSelectedWeaponType()
 	{
-		BaseWeaponComponent better = SKM_GetBetterGun(m_SelectedWeaponComp);
+		EWeaponType type = super.GetSelectedWeaponType();
+		BaseWeaponComponent better = SKM_GetReplacement();
 		if (better)
 			return better.GetWeaponType();
 
-		return super.GetSelectedWeaponType();
+		return type;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return 本体が選んだ武器の代わりに、今、使っている砲。なければ null
+	BaseWeaponComponent SKM_GetReplacement()
+	{
+		return SKM_GetBetterGun(m_SelectedWeaponComp);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -166,7 +174,7 @@ modded class SCR_AICombatComponent
 			return false;
 
 		// 待っているのは、本体が選んだ砲の装填。弾の入った別の砲を使うなら、待たずに撃てる
-		return !SKM_GetBetterGun(m_SelectedWeaponComp);
+		return !SKM_GetReplacement();
 	}
 
 	//------------------------------------------------------------------------------------------------

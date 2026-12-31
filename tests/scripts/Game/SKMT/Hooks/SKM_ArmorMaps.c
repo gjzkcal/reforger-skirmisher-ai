@@ -19,6 +19,22 @@ modded class SKM_ArmorMaps
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 表を取り上げて、まだ測っていないことにする。SKMT_Put で戻す
+	static SKM_ArmorMap SKMT_Take(notnull IEntity vehicle)
+	{
+		SKM_ArmorMap armor = s_mReady.Get(GetPrefab(vehicle));
+		s_mReady.Remove(GetPrefab(vehicle));
+		return armor;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	static void SKMT_Put(notnull IEntity vehicle, notnull SKM_ArmorMap armor)
+	{
+		s_aJobs.Clear();
+		s_mReady.Set(GetPrefab(vehicle), armor);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	static bool SKMT_IsMeasuring()
 	{
 		return !s_aJobs.IsEmpty();

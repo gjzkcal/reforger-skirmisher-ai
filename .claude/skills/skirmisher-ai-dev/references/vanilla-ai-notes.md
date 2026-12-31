@@ -223,6 +223,7 @@
 - 装甲を抜けて席に届いた徹甲弾は、ほとんどの場合、座っている兵士を倒す。届きにくいのは、後ろから撃つ BTR-70 と、T-90M の砲塔の席 [実測。2026-12-30]
 - 席から席へ移すときは、`GetInVehicle` に、車両ではなく、席の持ち主 (`slot.GetOwner()`) を渡す。砲塔の席は、車両の子の物が持つ (`SCR_CompartmentAccessComponent.MoveInVehicleOwner`) [確認。実測。2026-12-30]
 - 機関砲と戦車砲の弾の種類は、弾倉ではなく、砲で分かれている。LAV-25、Mod の M1A1、K17、タイフーンは、同じ砲塔に、弾の種類ごとの砲 (どれも `WT_AUTOCANNON`) を持つ。砲の切り替えは 0.15〜0.2秒。1つの砲の弾倉の入れ替えは `TurretControllerComponent.GetReloadDuration()` で、LAV-25 と M1A1 は 35秒 [確認。実測。2026-12-31、1.9.0.42]
+- 撃つ行動 (`SCR_AIUpdateTargetAttackData`) は、連射できる武器か (`m_bWeaponHasBurstOrAuto`) と、狙う点の種類を、攻撃の始めに1回だけ決める。途中で武器を差し替えると、前の武器のものが残る [コード。2027-01-01、1.9.0.42]
 - 本体は、相手の種類 (歩兵、装甲のない車両、装甲車両) と、弾の優先度で、武器を選ぶ。装甲の厚さも、炸薬の量も見ない。LAV-25 は、UAZ にも BTR-70 にも徹甲弾を撃ち、60発を撃ち切ると榴弾に替えた。歩兵には、LAV-25、M1A1、T-90M、BTR-70 が機関銃、K17 とタイフーンが榴弾 [実測。2026-12-31、1.9.0.42]
 - `BaseWeaponManagerComponent.GetWeapons` が砲塔で返すのは、武器を付ける場所 (`WeaponSlotComponent`)。戦闘のコンポーネントが選んだ武器 (`m_SelectedWeaponComp`) は、そこに付いた武器 (`slot.GetWeaponEntity()` の `BaseWeaponComponent`) のほうで、そのまま比べると一致しない。`GetWeaponsSlots` は、`GetWeapons` に出ない煙幕の発射機も返した (LAV-25) [実測。2026-12-31、1.9.0.42]
 - LAV-25 の煙幕の発射機は、武器の種類が `WT_AUTOCANNON` で、弾頭に炸薬 (`ChargeWeight` 15) がある。煙幕かは、弾倉の `MagazineUIInfo.GetAmmoTypeFlags()` で分かる。専用サーバーでも読める [確認。実測。2026-12-31、1.9.0.42]

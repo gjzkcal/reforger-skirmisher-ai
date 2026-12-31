@@ -42,8 +42,12 @@ class SKMT_AmmoRulesCase : SKMT_Case
 		array<ref SKM_ShellPower> chemical = {MakePower(100, 0, 0), MakePower(10, 480, 2600)};
 		CheckPick("none pierces, the shaped charge is the strongest", chemical, {0, 0}, 0, false, 1);
 
-		array<ref SKM_ShellPower> three = {MakePower(600, 0, 0), MakePower(10, 480, 5000), MakePower(10, 480, 2600)};
-		CheckPick("reloading, two others pierce", three, {5, 5, 5}, 0, true, 2);
+		array<ref SKM_ShellPower> three = {MakePower(600, 0, 0), MakePower(10, 480, 2600), MakePower(10, 480, 5000)};
+		CheckPick("reloading, two others pierce", three, {5, 5, 5}, 0, true, 1);
+
+		// 貫通力が少し低くても、炸薬がずっと多ければ、強い弾とみる
+		array<ref SKM_ShellPower> heavy = {MakePower(600, 0, 0), MakePower(10, 480, 5000)};
+		CheckPick("much more explosive", heavy, {5, 5}, 1, false, 0);
 
 		CheckMissile();
 
@@ -74,6 +78,18 @@ class SKMT_AmmoRulesCase : SKMT_Case
 		// 装甲のない相手には、貫通力だけの弾より、炸薬のある弾
 		CheckPick("missile, no armor, no explosive shells", noExplosive, null, 1, false, 1);
 		CheckPick("reloading, no armor, only piercing shells are left", noExplosive, null, 1, true, 0);
+
+		// 機関砲の弾より弱いロケットは、残しておく理由がない
+		array<ref SKM_ShellPower> weakRocket = {MakePower(50, 0, 35), MakePower(0, 0, 670)};
+		CheckPick("a rocket weaker than the cannon", weakRocket, null, 1, false, 1);
+
+		array<ref SKM_ShellPower> unreadable = {MakePower(65, 0, 0), MakePower(5, 0, 75), SKM_AmmoChoice.SKMT_MakeUnreadableMissile()};
+		CheckPick("unreadable missile, no armor", unreadable, null, MISSILE, false, EXPLOSIVE);
+		CheckPick("unreadable missile, the cannon pierces", unreadable, {10, 0, 12}, MISSILE, false, CANNON);
+		CheckPick("unreadable missile, the cannon has few openings", unreadable, {5, 0, 12}, MISSILE, false, MISSILE);
+
+		array<ref SKM_ShellPower> unreadableOnly = {MakePower(65, 0, 0), SKM_AmmoChoice.SKMT_MakeUnreadableMissile()};
+		CheckPick("unreadable missile, no armor, no explosive shells", unreadableOnly, null, 1, false, 1);
 	}
 
 	//------------------------------------------------------------------------------------------------
