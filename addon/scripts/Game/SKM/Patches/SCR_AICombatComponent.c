@@ -1,9 +1,10 @@
 //! 兵士の戦闘のコンポーネント。撃たれたことを、分隊の警戒の段階と、乗っている車両の記録に伝える。自分のそばの茂み越しに、敵を見る。
-//! 自動装填の砲の砲手に、装填の間も、目標を保たせる
+//! 自動装填の砲の砲手に、装填の間も、目標を保たせる。車両の砲手に、相手の装甲に合った弾の砲を選ばせる
 modded class SCR_AICombatComponent
 {
 	protected ref SKM_OwnBushSight m_SKM_OwnBush;
 	protected ref SKM_ReloadHold m_SKM_ReloadHold;
+	protected ref SKM_AmmoChoice m_SKM_AmmoChoice;
 
 	//------------------------------------------------------------------------------------------------
 	override protected void Event_OnDamage(BaseDamageContext damageContext)
@@ -44,6 +45,57 @@ modded class SCR_AICombatComponent
 		SKM_UpdateOwnBush();
 		SKM_PostponeWhileReloading();
 		super.EvaluateWeaponAndTarget(outWeaponEvent, outSelectedTargetChanged, outPrevTarget, outCurrentTarget, outRetreatTargetChanged, outCompartmentChanged);
+		SKM_UpdateAmmoChoice();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void SKM_UpdateAmmoChoice()
+	{
+		if (!m_SKM_AmmoChoice)
+		{
+			if (!m_SelectedTarget || !SKM_AmmoChoice.IsCannon(m_SelectedWeaponComp))
+				return;
+
+			m_SKM_AmmoChoice = new SKM_AmmoChoice();
+		}
+
+		m_SKM_AmmoChoice.Update(GetGame().GetWorld().GetWorldTime(), GetOwner(), m_SelectedTarget, m_SelectedWeaponComp);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 本体が控えた武器は書き換えない。書き換えると、本体が選び直すたびに、武器が替わったと数えられる
+	override void GetSelectedWeaponAndMagazine(out BaseWeaponComponent outWeaponComp, out int outMuzzleId, out BaseMagazineComponent outMagazineComp)
+	{
+		super.GetSelectedWeaponAndMagazine(outWeaponComp, outMuzzleId, outMagazineComp);
+		BaseWeaponComponent better = SKM_GetBetterGun(outWeaponComp);
+		if (!better)
+			return;
+
+		outWeaponComp = better;
+		outMuzzleId = 0;
+		outMagazineComp = better.GetCurrentMagazine();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void GetSelectedWeapon(out BaseWeaponComponent outWeaponComp, out int outMuzzleId)
+	{
+		super.GetSelectedWeapon(outWeaponComp, outMuzzleId);
+		BaseWeaponComponent better = SKM_GetBetterGun(outWeaponComp);
+		if (!better)
+			return;
+
+		outWeaponComp = better;
+		outMuzzleId = 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return 本体が選んだ砲の代わりに使う砲。なければ null
+	protected BaseWeaponComponent SKM_GetBetterGun(BaseWeaponComponent plain)
+	{
+		if (!m_SKM_AmmoChoice || !plain)
+			return null;
+
+		return m_SKM_AmmoChoice.GetBetter(plain);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -98,7 +150,11 @@ modded class SCR_AICombatComponent
 	//------------------------------------------------------------------------------------------------
 	bool SKM_IsWaitingForReload()
 	{
-		return m_SKM_ReloadHold && m_SKM_ReloadHold.IsWaiting(GetGame().GetWorld().GetWorldTime(), m_CompartmentAccess.GetCompartment());
+		if (!m_SKM_ReloadHold || !m_SKM_ReloadHold.IsWaiting(GetGame().GetWorld().GetWorldTime(), m_CompartmentAccess.GetCompartment()))
+			return false;
+
+		// 待っているのは、本体が選んだ砲の装填。弾の入った別の砲を使うなら、待たずに撃てる
+		return !SKM_GetBetterGun(m_SelectedWeaponComp);
 	}
 
 	//------------------------------------------------------------------------------------------------

@@ -28,7 +28,7 @@ Skirmisher AI makes AI soldiers move and fight with more caution. It adds no ite
 
 WHAT CHANGES
 
-Vehicles: The crew of an unarmed vehicle no longer gets out just because it notices an enemy. It stays in until the vehicle or someone in it is shot. Smoke alone no longer makes a crew get out; it leaves when the vehicle is about to catch fire. When an armed vehicle can no longer move, its gunner usually stays at the gun while the enemy is near. In tanks with an autoloader, which only other mods add, the gunner keeps aiming at an armored vehicle while the next round is loaded. Vehicle gunners also miss some modded vehicles by less, and aim at the ammunition, gunner's seat, fuel or engine of an armored vehicle when they have a clearly better chance of hitting it.
+Vehicles: The crew of an unarmed vehicle no longer gets out just because it notices an enemy. It stays in until the vehicle or someone in it is shot. Smoke alone no longer makes a crew get out; it leaves when the vehicle is about to catch fire. When an armed vehicle can no longer move, its gunner usually stays at the gun while the enemy is near. In tanks with an autoloader, which only other mods add, the gunner keeps aiming at an armored vehicle while the next round is loaded. Vehicle gunners also miss some modded vehicles by less, and aim at the ammunition, gunner's seat, fuel or engine of an armored vehicle when they have a clearly better chance of hitting it. If their vehicle has a separate gun for each type of shell, they pick the shell that suits the target's armor.
 
 Voice: Squads stay quiet until the enemy is likely to know where they are. Cries of pain are not affected.
 

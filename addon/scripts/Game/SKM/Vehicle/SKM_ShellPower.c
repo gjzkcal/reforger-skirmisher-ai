@@ -1,9 +1,11 @@
-//! 弾が抜ける装甲の厚さ (mm)。弾の設定から読み、弾の種類ごとに覚える
+//! 弾が抜ける装甲の厚さ (mm) と、炸薬の量。弾の設定から読み、弾の種類ごとに覚える
 class SKM_ShellPower
 {
 	// 装甲は、徹甲弾と成形炸薬弾で、効き方の倍率が違う
 	float m_fKinetic;
 	float m_fChemical;
+	// TNT に換算した炸薬の量 (g)。炸薬の種類で威力が違うので、重さでは比べない
+	float m_fTnt;
 
 	// 弾頭の prefab から、装甲を抜く噴流の prefab までの、参照の深さ (1.9.0.42、2026-12-30)
 	protected static const int MAX_DEPTH = 3;
@@ -28,6 +30,30 @@ class SKM_ShellPower
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 弾倉の中の弾を合わせたもの。炸薬は、1発あたりの平均。炸薬のない弾が混ざった弾帯を、榴弾だけの弾帯と同じには見ない
+	static SKM_ShellPower OfMagazine(notnull BaseMagazineComponent magazine)
+	{
+		array<ResourceName> rounds = {};
+		float tnt;
+		int count;
+		for (int i = 0, max = magazine.GetMaxAmmoCount(); i < max; i++)
+		{
+			ResourceName round = magazine.GetAmmoType(i);
+			if (round.IsEmpty())
+				continue;
+
+			tnt += Of(round).m_fTnt;
+			count++;
+			if (!rounds.Contains(round))
+				rounds.Insert(round);
+		}
+
+		SKM_ShellPower power = OfAll(rounds);
+		power.m_fTnt = tnt / Math.Max(count, 1);
+		return power;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	static SKM_ShellPower Of(ResourceName ammo)
 	{
 		SKM_ShellPower power = s_mKnown.Get(ammo);
@@ -44,6 +70,12 @@ class SKM_ShellPower
 	bool IsKnown()
 	{
 		return m_fKinetic > 0 || m_fChemical > 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	float GetReach()
+	{
+		return Math.Max(m_fKinetic, m_fChemical);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -116,6 +148,11 @@ class SKM_ShellPower
 			effect.Get("Enabled", enabled);
 			if (!enabled)
 				continue;
+
+			// 係数が書かれていない弾頭では、読むと 1 が返る (1.9.0.42、2026-12-31)。ゲームの計算に合わせて、そのまま使う
+			float charge, factor;
+			if (effect.Get("ChargeWeight", charge) && effect.Get("TntEquivalent", factor))
+				m_fTnt += charge * factor;
 
 			ResourceName next;
 			if (effect.Get("Prefab", next) || effect.Get("EffectPrefab", next))
