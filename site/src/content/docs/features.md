@@ -26,6 +26,7 @@ The voice and vehicle features, taking cover before opening fire, and getting ar
 | The crew gets out when the vehicle starts to smoke | The crew stays in until the vehicle is about to catch fire |
 | Everyone gets out of a vehicle that can no longer move, including the gunner | The gunner of an armed vehicle stays at the gun while the enemy is near. The others get out and carry on |
 | Vehicle gunners aim at fixed points on an armored vehicle, whichever way it faces | They aim at its ammunition, gunner's seat, fuel or engine when their round can get through the armor there and that spot is clearly easier to hit |
+| While their own vehicle moves or turns quickly, gunners fire before the gun points at the target, and some shots go far off to the side | They wait until the gun points near the target |
 | The gunner of a tank with an autoloader drops the target after every shot and has to aim again | The gunner keeps aiming at an armored vehicle while the next round is loaded |
 | Vehicle gunners often miss by wide margins when the target vehicle has very large aim points | Their aim strays no further than it would against a base game vehicle |
 
@@ -34,6 +35,8 @@ A gunner who stays in a vehicle that can no longer move is told to get out when 
 The crew leaves as in the base game if the driver is wounded, or if the AI cannot drive the vehicle, such as a helicopter.
 
 When vehicle gunners pick the gunner's seat, they do so whether or not anyone is in it, because they cannot tell from outside.
+
+Gunners do not wait like this in aircraft, or when the target itself crosses quickly in front of them.
 
 The last two rows only matter with mods that add vehicles. The base game has no tank with an autoloader, and none of its vehicles has such large aim points.
 

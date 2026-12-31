@@ -14,6 +14,7 @@ The first number goes up only when you may have to change your server settings. 
 - **Vehicles:** Gunners of tanks with an autoloader keep aiming at an armored vehicle while the next round is loaded. They no longer drop the target after every shot, so they fire again a little sooner. The base game has no such tank, so you will only notice this with mods that add one.
 - **Vehicles:** Gunners in vehicles no longer miss by wide margins as often when they shoot at certain vehicles from other mods, such as some tanks. Accuracy against the base game's vehicles, and against soldiers, does not change.
 - **Vehicles:** Gunners in vehicles aim at the ammunition, gunner's seat, fuel or engine of an armored vehicle when their round can reach it and that spot is clearly easier to hit than the one they would normally aim at. You will notice it most when they shoot at the side of a vehicle.
+- **Vehicles:** Gunners wait until the gun points near the target before they fire while their own vehicle is moving or turning quickly. They no longer waste as many shots that go far off to the side.
 
 ## [0.1.0] - 2026-12-28
 

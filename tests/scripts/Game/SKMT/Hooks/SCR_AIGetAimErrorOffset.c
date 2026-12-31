@@ -2,6 +2,8 @@
 //! 本体の車両には、大きすぎる点がないので、上限を下げて、本体の点を大きすぎる点に見せる
 modded class SCR_AIGetAimErrorOffset
 {
+	protected bool m_bSKMT_Asking;
+
 	//------------------------------------------------------------------------------------------------
 	override void GetTargetAngularBounds(IEntity shooter, AimPoint targetAimpoint, out vector sizeVectorX, out vector sizeVectorY, out float angularSize, out float distance)
 	{
@@ -13,6 +15,22 @@ modded class SCR_AIGetAimErrorOffset
 		SKMT_WeakSpotCase spotCase = SKMT_WeakSpotCase.Cast(SKMT_Runner.GetCurrentCase());
 		if (spotCase)
 			spotCase.NoteBounds(shooter, m_SKM_Target, sizeVectorX, sizeVectorY);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override float GetTolerance(IEntity observer, IEntity target, float angularSize, float distance, EWeaponType weaponType)
+	{
+		float tolerance = super.GetTolerance(observer, target, angularSize, distance, weaponType);
+		// ケースは、値を作ってここを呼び直す。そのときは、控えない
+		SKMT_MovingFireCase movingCase = SKMT_MovingFireCase.Cast(SKMT_Runner.GetCurrentCase());
+		if (movingCase && !m_bSKMT_Asking)
+		{
+			m_bSKMT_Asking = true;
+			movingCase.NoteTolerance(this, observer, target, angularSize, distance, weaponType, tolerance);
+			m_bSKMT_Asking = false;
+		}
+
+		return tolerance;
 	}
 
 	//------------------------------------------------------------------------------------------------

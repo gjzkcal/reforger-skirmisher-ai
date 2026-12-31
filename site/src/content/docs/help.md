@@ -28,6 +28,7 @@ Vehicles, road avoidance, squads with players, and larger numbers of AI have not
 - **No role-based behaviour.** The mod adds nothing specific for machine gunners, anti-tank soldiers or medics.
 - **Soldiers in a bush do not notice new enemies through it.** They see through the bush only after they have noticed the enemy, as described under [Engagement](../features/#engagement).
 - **Gunners do not always stay or fire.** In a disabled vehicle, a gunner may leave the gun when the enemy is where the gun cannot turn, as in the base game. In rare cases a gunner stays but does not fire.
+- **Gunners hardly fire while their vehicle spins.** If a vehicle keeps turning faster than its turret can, the gun never points at the target, so the gunner holds fire.
 - **Some soldiers can still get stuck.** The mod cannot lead a soldier out of a place that needs climbing or a ladder, and may fail at long walls or when a soldier is caught on an object.
 - **New waypoints may have to wait.** An AI squad that is hiding, or preparing to open fire, finishes that before it follows a waypoint added by the scenario or a Game Master. Forced orders are followed at once.
 

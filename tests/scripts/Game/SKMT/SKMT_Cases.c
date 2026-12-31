@@ -70,6 +70,9 @@ class SKMT_Cases
 		if (InGroup("RELOAD", name))
 			return new SKMT_ReloadCase();
 
+		if (name.StartsWith("AIM_TURN"))
+			return new SKMT_MovingFireCase();
+
 		if (InGroup("AIM", name))
 			return new SKMT_AimCase();
 
@@ -234,7 +237,7 @@ class SKMT_Cases
 		else if (group == "RELOAD")
 			list = {"RELOAD_KEEP", "RELOAD_OFF", "RELOAD_DRY", "RELOAD_AGAIN", "RELOAD_REFILL", "RELOAD_SWING", "RELOAD_ROCKING", "RELOAD_TILT", "RELOAD_KILLED", "RELOAD_EMPTIED", "RELOAD_LEFT", "RELOAD_MOVED", "RELOAD_ORDER", "RELOAD_BOARD", "RELOAD_HEAL", "RELOAD_STAY", "RELOAD_HIDDEN", "RELOAD_SPARE", "RELOAD_LIGHT", "RELOAD_BELT"};
 		else if (group == "AIM")
-			list = {"AIM_CAP", "AIM_OFF", "AIM_NORMAL"};
+			list = {"AIM_CAP", "AIM_OFF", "AIM_NORMAL", "AIM_TURN", "AIM_TURN_OFF"};
 		else if (group == "WEAKSPOT")
 			list = {"ARMORMAP_POWER", "ARMORMAP_RULES", "ARMORMAP_LINE", "ARMORMAP_LIGHT", "ARMORMAP_WRECK", "ARMORMAP_QUEUE", "WEAKSPOT_SIDE", "WEAKSPOT_GUNNER", "WEAKSPOT_SPREAD", "WEAKSPOT_FRONT", "WEAKSPOT_COVER", "WEAKSPOT_OFF"};
 		else if (group == "GUNNER")

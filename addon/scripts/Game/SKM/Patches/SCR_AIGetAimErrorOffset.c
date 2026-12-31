@@ -1,5 +1,6 @@
 //! 狙う場所と、狙いのずれを決める処理。車両の銃座から、狙う点が大きすぎる車両を撃つときに、点の大きさを抑える。
-//! 装甲車両を撃つときは、壊したい部品か砲手の席にずっと当たりやすい場所があれば、狙いをそこへ移す
+//! 装甲車両を撃つときは、壊したい部品か砲手の席にずっと当たりやすい場所があれば、狙いをそこへ移す。
+//! 自分の車体が速く動いている間は、砲が目標を向くまで、撃つのを待たせる
 modded class SCR_AIGetAimErrorOffset
 {
 	protected BaseTarget m_SKM_Target;
@@ -69,6 +70,17 @@ modded class SCR_AIGetAimErrorOffset
 		m_vSKM_Right = sizeVectorX;
 		m_vSKM_Up = sizeVectorY;
 		m_fSKM_Distance = distance;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 許す角度は、本体が少し速いとみるときと同じ、ふだんの2倍 (angularSize の半分の2倍) までにする
+	override float GetTolerance(IEntity observer, IEntity target, float angularSize, float distance, EWeaponType weaponType)
+	{
+		float tolerance = super.GetTolerance(observer, target, angularSize, distance, weaponType);
+		if (tolerance < MAXIMAL_TOLERANCE || distance < CLOSE_RANGE_THRESHOLD || !SKM_MovingFire.IsCausedByOwnHull(observer, target))
+			return tolerance;
+
+		return Math.Min(tolerance, Math.Max(angularSize * GetWeaponTypeFactor(weaponType), SKM_MovingFire.MIN_TOLERANCE_DEG));
 	}
 
 	//------------------------------------------------------------------------------------------------
