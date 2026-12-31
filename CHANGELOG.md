@@ -15,6 +15,7 @@ The first number goes up only when you may have to change your server settings. 
 - **Vehicles:** Gunners in vehicles no longer miss by wide margins as often when they shoot at certain vehicles from other mods, such as some tanks. Accuracy against the base game's vehicles, and against soldiers, does not change.
 - **Vehicles:** Gunners in vehicles aim at the ammunition, gunner's seat, fuel or engine of an armored vehicle when their round can reach it and that spot is clearly easier to hit than the one they would normally aim at. You will notice it most when they shoot at the side of a vehicle.
 - **Vehicles:** Gunners pick the shell that suits the target when their vehicle has a separate gun for each type of shell, such as the LAV-25. They fire explosive shells at vehicles without armor and at armor those shells can get through, and armor-piercing shells at anything tougher.
+- **Vehicles:** Gunners save their missiles for tough targets. If a cannon on the same turret can deal with the target, they use the cannon instead. The base game has no vehicle with both, so you will only notice this with mods that add one.
 
 ## [0.1.0] - 2026-12-28
 

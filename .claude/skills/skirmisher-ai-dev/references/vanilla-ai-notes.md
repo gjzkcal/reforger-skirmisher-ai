@@ -229,6 +229,9 @@
 - 弾頭の炸薬は、`ExplosionDamageContainer` の `ChargeWeight` (g) と `TntEquivalent` (TNT に換算する係数)。係数が書かれていない弾頭 (RGD-5 など) で `BaseContainer.Get` を呼ぶと、1 が返る [実測。2026-12-31、1.9.0.42]
 - `GetSelectedWeapon` と `GetSelectedWeaponAndMagazine` を書き換えて、別の武器を返すと、撃つ行動の Behavior Tree が気づき、武器を切り替える。`EvaluateWeaponAndTarget` の `outWeaponEvent` を立てる必要はない [確認。実測。2026-12-31、1.9.0.42]
 - 武装のない車両の運転手は、撃たれると降りる。車両を狙うテストでは、運転手の AI を止めないと、砲手は、降りた運転手を機関銃で撃ち始める [実測。2026-12-31]
+- 砲塔に付いたミサイル (`WT_ROCKETLAUNCHER`) と、手持ちの M72 では、`GetCurrentMagazine()` が返すものは、弾そのもの。`GetAmmoType(0)` は空で、持ち主 (`GetOwner()`) の prefab から弾の値を読める。Mod の K17 では、4発を撃ち切ると弾倉が null になり、本体は 0.3秒ほどで機関砲に替えた [実測。2026-12-31、1.9.0.42]
+- 本体の AI は、車両を 700 m までしか狙わない (`SCR_AICombatComponent.TARGET_MAX_DISTANCE_VEHICLE`)。それより遠いと、分隊の制圧射撃 (`SCR_AISuppressGroupClusterBehavior`) だけで撃つ [確認。実測。2026-12-31、1.9.0.42]
+- 車両のどこを狙うか (`ResolveAimpointTypes`) は、`GetSelectedWeaponType()` で決まる。ロケットランチャーなら `WEAK`、ほかは `NORMAL` の点が先。選んだ武器を差し替えるときは、これも差し替える [確認。2026-12-31]
 
 ## 負荷
 

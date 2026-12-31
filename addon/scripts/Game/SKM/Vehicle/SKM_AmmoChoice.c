@@ -1,7 +1,7 @@
 //! 車両の砲手に、相手の装甲に合った弾の砲を選ばせる。砲手1人に1つ
 // 本体は、弾の種類ごとに決まった優先度で選び、相手の装甲も、弾の炸薬も見ない。装甲のない車両にも徹甲弾を撃ち、弾が尽きると、
-// 装甲車両に榴弾を撃っていた (1.9.0.42、2026-12-31)。
-// 替えるのは、同じ砲塔の、弾の種類ごとに分かれた砲の間だけ。確かめた車両では、すぐに替わる。1つの砲の弾倉を入れ替えると、
+// 装甲車両に榴弾を撃っていた。ミサイルのある車両では、機関砲で足りる相手にも、先にミサイルを撃っていた (1.9.0.42、2026-12-31)。
+// 替える先は、同じ砲塔の別の砲だけ。確かめた車両では、すぐに替わる。1つの砲の弾倉を入れ替えると、
 // 装填に 35秒かかる車両があり、撃てない時間が延びる
 class SKM_AmmoChoice
 {
@@ -9,6 +9,8 @@ class SKM_AmmoChoice
 	protected static const float KEEP_MS = 5000;
 	// 抜ける所が、いちばん抜ける弾のこの割合より多ければ、抜ける弾とみる。装甲の薄い所が1か所あるだけの弾を、抜けるとは見ない
 	protected static const float MIN_OPEN = 0.5;
+	// 貫通力 1 mm を、炸薬 1 g の何倍の価値とみるか。約 18 より小さいと、戦車砲で、成形炸薬弾で足りる装甲車両に、徹甲弾を使ってしまう
+	protected static const float REACH_WEIGHT = 30;
 	protected static const int HARMLESS = EAmmoType.SMOKE | EAmmoType.ILLUMINATION | EAmmoType.TRAINING;
 
 	protected BaseTarget m_Target;
@@ -33,6 +35,13 @@ class SKM_AmmoChoice
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! 選び直してよい武器か
+	static bool CanReplace(BaseWeaponComponent weapon)
+	{
+		return IsCannon(weapon) || weapon && weapon.GetWeaponType() == EWeaponType.WT_ROCKETLAUNCHER;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 煙幕の発射機にも、武器の種類が機関砲で、煙を散らす炸薬のあるものがある (LAV-25。1.9.0.42、2026-12-31)。炸薬の量だけでは、
 	//! 榴弾と見分けられない
 	static bool IsHarmful(notnull BaseMagazineComponent magazine)
@@ -48,7 +57,7 @@ class SKM_AmmoChoice
 	void Update(float nowMs, notnull IEntity shooter, BaseTarget target, bool isVisible, BaseWeaponComponent plain)
 	{
 		TurretControllerComponent turret;
-		if (target && target.GetTargetEntity() && IsCannon(plain) && Replication.IsServer() && SKM_Settings.Get().m_bVehicle)
+		if (target && target.GetTargetEntity() && CanReplace(plain) && Replication.IsServer() && SKM_Settings.Get().m_bVehicle)
 			turret = SKM_AimSpread.GetTurret(shooter);
 
 		if (!turret)
@@ -164,9 +173,10 @@ class SKM_AmmoChoice
 	}
 
 	//------------------------------------------------------------------------------------------------
+	// 本体が選んでいないミサイルには、替えない。近すぎるなど、本体が避けた理由があるかもしれない
 	protected void AddGun(BaseWeaponComponent gun, notnull BaseWeaponComponent plain)
 	{
-		if (!IsCannon(gun) || !gun.GetCurrentMagazine() || !IsHarmful(gun.GetCurrentMagazine()) || (gun != plain && !IsLoaded(gun)))
+		if (!IsCannon(gun) && (!gun || gun != plain) || !gun.GetCurrentMagazine() || !IsHarmful(gun.GetCurrentMagazine()) || (gun != plain && !IsLoaded(gun)))
 			return;
 
 		SKM_ShellPower power = ReadPower(gun);
@@ -217,10 +227,11 @@ class SKM_AmmoChoice
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! 抜ける弾のうち、炸薬がいちばん多い弾。どれも抜けなければ、貫通力がいちばん高い弾。差がなければ、本体が選んだ弾のままにする
+	//! 足りる弾のうち、いちばん弱い弾。強い弾は、それでなければ倒せない相手に残す。どれも抜けなければ、貫通力がいちばん高い弾。
+	//! 差がなければ、本体が選んだ弾のままにする
 	//! \param opens 弾ごとの、装甲を抜ける所の数。装甲のない相手なら null
 	//! \param plain 本体が選んだ弾
-	//! \param isPlainEmpty 本体が選んだ砲が、装填を待っているか。抜ける弾の入った砲があれば、待たずに、そちらを撃つ
+	//! \param isPlainEmpty 本体が選んだ砲が、装填を待っているか。足りる弾の入った砲があれば、待たずに、そちらを撃つ
 	//! \return powers の中の位置
 	protected static int Pick(notnull array<ref SKM_ShellPower> powers, array<int> opens, int plain, bool isPlainEmpty)
 	{
@@ -251,7 +262,7 @@ class SKM_AmmoChoice
 				continue;
 
 			bool isBestWaiting = isPlainEmpty && best == plain;
-			if (isBestWaiting || !IsThrough(opens, best, mostOpen) || power.m_fTnt > powers[best].m_fTnt)
+			if (isBestWaiting || !IsThrough(opens, best, mostOpen) || IsBetter(power, powers[best], !opens))
 				best = i;
 		}
 
@@ -262,5 +273,23 @@ class SKM_AmmoChoice
 	protected static bool IsThrough(array<int> opens, int index, int mostOpen)
 	{
 		return !opens || opens[index] > mostOpen * MIN_OPEN;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! どちらも相手に効くときに、使うのが惜しくない弾か
+	//! \param isSoft 相手に装甲がないか。どの弾でも抜けるので、破片の出る、炸薬のある弾を先にする
+	protected static bool IsBetter(notnull SKM_ShellPower power, notnull SKM_ShellPower other, bool isSoft)
+	{
+		bool explodes = power.m_fTnt > 0;
+		if (isSoft && explodes != (other.m_fTnt > 0))
+			return explodes;
+
+		return GetWorth(power) < GetWorth(other);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected static float GetWorth(notnull SKM_ShellPower power)
+	{
+		return power.GetReach() * REACH_WEIGHT + power.m_fTnt;
 	}
 }

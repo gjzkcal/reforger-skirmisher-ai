@@ -38,7 +38,7 @@ When vehicle gunners pick the gunner's seat, they do so whether or not anyone is
 
 The last two rows only matter with mods that add vehicles. The base game has no tank with an autoloader, and none of its vehicles has such large aim points.
 
-Gunners can only choose between shells in vehicles that have a separate gun for each type, such as the LAV-25 and some vehicles from other mods. They still use machine guns or missiles whenever the base game would.
+Gunners can only choose between shells in vehicles that have a separate gun for each type, such as the LAV-25 and some vehicles from other mods. They still use machine guns whenever the base game would. If a mod adds a vehicle with a cannon and missiles on the same turret, the gunner saves the missiles for targets the cannon cannot deal with.
 
 Gunners aim and pick shells as in the base game for a short while after a new type of armored vehicle appears, and they aim as in the base game when no better spot is in reach, as is often the case from the front.
 
