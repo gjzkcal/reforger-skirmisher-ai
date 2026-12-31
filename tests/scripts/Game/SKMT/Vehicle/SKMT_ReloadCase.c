@@ -213,9 +213,8 @@ class SKMT_ReloadCase : SKMT_CannonSiteCase
 			return;
 		}
 
-		BaseWeaponComponent weapon;
-		int muzzle;
-		GetCombat().GetSelectedWeapon(weapon, muzzle);
+		// 装填を待つかは、本体が選んだ砲で決まる。装甲のない相手には、機能が、別の弾の砲に替えて撃たせている
+		BaseWeaponComponent weapon = GetCombat().SKMT_GetPlainGun();
 		BaseTarget target = GetCombat().GetCurrentTarget();
 		if (!target || target.GetTargetEntity() != m_Target || !weapon || weapon.GetWeaponType() != EWeaponType.WT_AUTOCANNON || !IsAttacking())
 			return;

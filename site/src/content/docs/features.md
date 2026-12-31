@@ -26,6 +26,7 @@ The voice and vehicle features, taking cover before opening fire, and getting ar
 | The crew gets out when the vehicle starts to smoke | The crew stays in until the vehicle is about to catch fire |
 | Everyone gets out of a vehicle that can no longer move, including the gunner | The gunner of an armed vehicle stays at the gun while the enemy is near. The others get out and carry on |
 | Vehicle gunners aim at fixed points on an armored vehicle, whichever way it faces | They aim at its ammunition, gunner's seat, fuel or engine when their round can get through the armor there and that spot is clearly easier to hit |
+| Vehicle gunners fire the same type of shell first at trucks and at armored vehicles | They fire explosive shells at vehicles without armor and at armor those shells can get through, and armor-piercing shells at anything tougher |
 | The gunner of a tank with an autoloader drops the target after every shot and has to aim again | The gunner keeps aiming at an armored vehicle while the next round is loaded |
 | Vehicle gunners often miss by wide margins when the target vehicle has very large aim points | Their aim strays no further than it would against a base game vehicle |
 
@@ -37,7 +38,9 @@ When vehicle gunners pick the gunner's seat, they do so whether or not anyone is
 
 The last two rows only matter with mods that add vehicles. The base game has no tank with an autoloader, and none of its vehicles has such large aim points.
 
-Gunners aim as in the base game for a short while after a new type of armored vehicle appears, and when no better spot is in reach, as is often the case from the front.
+Gunners can only choose between shells in vehicles that have a separate gun for each type, such as the LAV-25 and some vehicles from other mods. They still use machine guns or missiles whenever the base game would.
+
+Gunners aim and pick shells as in the base game for a short while after a new type of armored vehicle appears, and they aim as in the base game when no better spot is in reach, as is often the case from the front.
 
 ## Voice
 

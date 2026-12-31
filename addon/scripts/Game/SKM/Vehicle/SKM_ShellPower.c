@@ -1,9 +1,11 @@
-//! 弾が抜ける装甲の厚さ (mm)。弾の設定から読み、弾の種類ごとに覚える
+//! 弾が抜ける装甲の厚さ (mm) と、炸薬の量。弾の設定から読み、弾の種類ごとに覚える
 class SKM_ShellPower
 {
 	// 装甲は、徹甲弾と成形炸薬弾で、効き方の倍率が違う
 	float m_fKinetic;
 	float m_fChemical;
+	// TNT に換算した炸薬の量 (g)。炸薬の種類で威力が違うので、重さでは比べない
+	float m_fTnt;
 
 	// 弾頭の prefab から、装甲を抜く噴流の prefab までの、参照の深さ (1.9.0.42、2026-12-30)
 	protected static const int MAX_DEPTH = 3;
@@ -13,18 +15,39 @@ class SKM_ShellPower
 	protected static ref map<ResourceName, ref SKM_ShellPower> s_mKnown = new map<ResourceName, ref SKM_ShellPower>();
 
 	//------------------------------------------------------------------------------------------------
-	//! 弾帯に混ざった弾を合わせたもの。徹甲弾と成形炸薬弾は、装甲への効き方が違って比べられないので、それぞれの最大を持つ
+	//! 弾帯に混ざった弾を合わせたもの。徹甲弾と成形炸薬弾は、装甲への効き方が違って比べられないので、それぞれの最大を持つ。
+	//! 炸薬は、1発あたりの平均。炸薬のない弾が混ざった弾帯を、榴弾だけの弾帯と同じには見ない
+	//! \param ammo 弾倉の弾を、並んだ順に。同じ弾が何度あってもよい。読めなかった所は、空でよい
 	static SKM_ShellPower OfAll(notnull array<ResourceName> ammo)
 	{
 		SKM_ShellPower power = new SKM_ShellPower();
+		int count;
 		foreach (ResourceName round : ammo)
 		{
+			if (round.IsEmpty())
+				continue;
+
 			SKM_ShellPower one = Of(round);
 			power.m_fKinetic = Math.Max(power.m_fKinetic, one.m_fKinetic);
 			power.m_fChemical = Math.Max(power.m_fChemical, one.m_fChemical);
+			power.m_fTnt += one.m_fTnt;
+			count++;
 		}
 
+		power.m_fTnt = power.m_fTnt / Math.Max(count, 1);
 		return power;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	static SKM_ShellPower OfMagazine(notnull BaseMagazineComponent magazine)
+	{
+		array<ResourceName> rounds = {};
+		for (int i = 0, max = magazine.GetMaxAmmoCount(); i < max; i++)
+		{
+			rounds.Insert(magazine.GetAmmoType(i));
+		}
+
+		return OfAll(rounds);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -44,6 +67,12 @@ class SKM_ShellPower
 	bool IsKnown()
 	{
 		return m_fKinetic > 0 || m_fChemical > 0;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	float GetReach()
+	{
+		return Math.Max(m_fKinetic, m_fChemical);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -116,6 +145,11 @@ class SKM_ShellPower
 			effect.Get("Enabled", enabled);
 			if (!enabled)
 				continue;
+
+			// 係数が書かれていない弾頭では、読むと 1 が返る (1.9.0.42、2026-12-31)。ゲームの計算に合わせて、そのまま使う
+			float charge, factor;
+			if (effect.Get("ChargeWeight", charge) && effect.Get("TntEquivalent", factor))
+				m_fTnt += charge * factor;
 
 			ResourceName next;
 			if (effect.Get("Prefab", next) || effect.Get("EffectPrefab", next))

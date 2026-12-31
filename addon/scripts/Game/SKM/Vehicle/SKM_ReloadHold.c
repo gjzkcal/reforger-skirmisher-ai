@@ -163,7 +163,7 @@ class SKM_ReloadHold
 
 	//------------------------------------------------------------------------------------------------
 	// 薬室に送られた弾が、残弾に入らない砲だと、装填が済んでも、空に見えるおそれがある。確かめた戦車では、起きていない (1.9.0.42、2026-12-30)
-	protected bool IsLoaded(notnull BaseMuzzleComponent muzzle)
+	static bool IsLoaded(notnull BaseMuzzleComponent muzzle)
 	{
 		return muzzle.GetAmmoCount() > 0 || (muzzle.IsChamberingPossible() && muzzle.IsCurrentBarrelChambered());
 	}

@@ -46,7 +46,7 @@ class SKM_WeakSpotAim
 
 		TurretControllerComponent turret;
 		if (vehicle && SKM_ArmorMaps.IsArmored(vehicle))
-			turret = GetTurret(shooter);
+			turret = SKM_AimSpread.GetTurret(shooter);
 
 		// 相手が替わっても、弾は忘れない。装填の間は、弾が見えない
 		if (!turret || vehicle != m_Target)
@@ -116,9 +116,7 @@ class SKM_WeakSpotAim
 		array<ResourceName> rounds = {};
 		for (int i = 0, count = magazine.GetMaxAmmoCount(); i < count; i++)
 		{
-			ResourceName round = GetAmmo(magazine, i);
-			if (!round.IsEmpty() && !rounds.Contains(round))
-				rounds.Insert(round);
+			rounds.Insert(GetAmmo(magazine, i));
 		}
 
 		return SKM_ShellPower.OfAll(rounds);
@@ -200,7 +198,7 @@ class SKM_WeakSpotAim
 
 	//------------------------------------------------------------------------------------------------
 	//! もう壊れた部品。煙や、動けなくなった車両から、撃つ側にも分かるものとして扱う
-	protected void GetBroken(notnull Vehicle vehicle, notnull set<string> outBroken)
+	static void GetBroken(notnull Vehicle vehicle, notnull set<string> outBroken)
 	{
 		HitZoneContainerComponent container = HitZoneContainerComponent.Cast(vehicle.FindComponent(HitZoneContainerComponent));
 		if (!container)
@@ -280,20 +278,6 @@ class SKM_WeakSpotAim
 		}
 
 		return false;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected TurretControllerComponent GetTurret(notnull IEntity shooter)
-	{
-		if (!SKM_AimSpread.IsVehicleGunner(shooter))
-			return null;
-
-		BaseCompartmentSlot seat = ChimeraCharacter.Cast(shooter).GetCompartmentAccessComponent().GetCompartment();
-		TurretControllerComponent turret = TurretControllerComponent.Cast(seat.GetController());
-		if (!turret || !turret.GetWeaponManager())
-			return null;
-
-		return turret;
 	}
 
 	//------------------------------------------------------------------------------------------------

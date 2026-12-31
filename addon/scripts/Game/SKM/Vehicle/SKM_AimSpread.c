@@ -31,6 +31,21 @@ class SKM_AimSpread
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! \return 車両の銃座の砲手が使う砲塔。砲手でないか、武器のない砲塔なら null
+	static TurretControllerComponent GetTurret(notnull IEntity shooter)
+	{
+		if (!IsVehicleGunner(shooter))
+			return null;
+
+		BaseCompartmentSlot seat = ChimeraCharacter.Cast(shooter).GetCompartmentAccessComponent().GetCompartment();
+		TurretControllerComponent turret = TurretControllerComponent.Cast(seat.GetController());
+		if (!turret || !turret.GetWeaponManager())
+			return null;
+
+		return turret;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 腕前ごとの、狙いのずれの大きさ。本体の GetRandomFactor が使う値で、外から読めない (1.9.0.42、2026-12-30)
 	static float GetSigma(EAISkill skill)
 	{

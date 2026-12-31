@@ -33,7 +33,32 @@ modded class SCR_AICombatComponent
 		if (changed.ShouldKeep(nowMs, m_SelectedTarget, loaded, 0, seat, m_WeaponTargetSelector) || changed.IsWaiting(nowMs, seat))
 			return "waits with a loaded gun";
 
+		return SKMT_ProbeOtherGun(loaded);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! 本体が選んだ砲の装填中に、弾の入った別の砲を使うなら、待たせないか
+	protected string SKMT_ProbeOtherGun(notnull BaseWeaponComponent loaded)
+	{
+		if (!SKM_IsWaitingForReload())
+			return "does not wait without another gun";
+
+		SKM_AmmoChoice saved = m_SKM_AmmoChoice;
+		SKM_AmmoChoice forced = new SKM_AmmoChoice();
+		forced.SKMT_Force(m_SelectedWeaponComp, loaded);
+		m_SKM_AmmoChoice = forced;
+		bool isWaiting = SKM_IsWaitingForReload();
+		m_SKM_AmmoChoice = saved;
+		if (isWaiting)
+			return "waits although another gun is chosen";
+
 		return string.Empty;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	BaseWeaponComponent SKMT_GetPlainGun()
+	{
+		return m_SelectedWeaponComp;
 	}
 
 	//------------------------------------------------------------------------------------------------
