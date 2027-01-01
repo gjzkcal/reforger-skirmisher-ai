@@ -22,6 +22,7 @@ modded class SCR_AIUpdateTargetAttackData
 			m_bSKMT_AimsAnew = false;
 		}
 
+		int ammoBefore = m_iSKM_CrowdAmmo;
 		int tree = super.ResolveFireTree(target, visible, weaponReady, fireRate);
 		if (isSwitched)
 			ammoCase.NoteSwitch(m_bWeaponHasBurstOrAuto, m_bSKMT_AimsAnew);
@@ -29,6 +30,10 @@ modded class SCR_AIUpdateTargetAttackData
 		SKMT_ReloadCase reloadCase = SKMT_ReloadCase.Cast(SKMT_Runner.GetCurrentCase());
 		if (reloadCase)
 			reloadCase.NoteFireTree(m_CombatComponent, tree == FIRE_TREE_SINGLE || tree == FIRE_TREE_BURST || tree == FIRE_TREE_SUPPRESSIVE);
+
+		SKMT_CrowdCase crowdCase = SKMT_CrowdCase.Cast(SKMT_Runner.GetCurrentCase());
+		if (crowdCase)
+			crowdCase.NoteFireTree(m_CombatComponent, tree == FIRE_TREE_SINGLE || tree == FIRE_TREE_BURST || tree == FIRE_TREE_SUPPRESSIVE, m_iSKM_CrowdAmmo < ammoBefore);
 
 		return tree;
 	}

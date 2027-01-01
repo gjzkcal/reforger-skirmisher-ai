@@ -1,5 +1,6 @@
 //! 兵士の戦闘のコンポーネント。撃たれたことを、分隊の警戒の段階と、乗っている車両の記録に伝える。自分のそばの茂み越しに、敵を見る。
-//! 自動装填の砲の砲手に、装填の間も、目標を保たせる。車両の砲手に、相手の装甲に合った弾の砲を選ばせる
+//! 自動装填の砲の砲手に、装填の間も、目標を保たせる。車両の砲手に、相手の装甲に合った弾の砲を選ばせ、
+//! 固まっている歩兵には、戦車の主砲を撃たせる
 modded class SCR_AICombatComponent
 {
 	protected ref SKM_OwnBushSight m_SKM_OwnBush;
@@ -53,7 +54,8 @@ modded class SCR_AICombatComponent
 	{
 		if (!m_SKM_AmmoChoice)
 		{
-			if (!m_SelectedTarget || !SKM_AmmoChoice.CanReplace(m_SelectedWeaponComp))
+			// 歩兵の機関銃手にも、ここまでは当てはまるので、砲塔の砲手かも見る
+			if (!m_SelectedTarget || !SKM_AmmoChoice.CanReplaceFor(m_SelectedTarget, m_SelectedWeaponComp) || !SKM_AimSpread.GetTurret(GetOwner()))
 				return;
 
 			m_SKM_AmmoChoice = new SKM_AmmoChoice();
@@ -99,6 +101,43 @@ modded class SCR_AICombatComponent
 			return better.GetWeaponType();
 
 		return type;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 制圧射撃は、敵のいるあたりを、横に広く散らして撃つ。主砲では、どこに落ちるか決まらず、味方が近くにいても撃つ
+	// (1.9.0.42、2027-01-01)。敵を見ていれば、目標を選んで撃つ行動が、主砲を使うかを決める
+	override void EvaluateSuppressionWeapon(EAIUnitType targetUnitType, float distanceToTarget, out BaseWeaponComponent outWeaponComp, out int outMuzzleId, out BaseMagazineComponent outMagazineComp)
+	{
+		super.EvaluateSuppressionWeapon(targetUnitType, distanceToTarget, outWeaponComp, outMuzzleId, outMagazineComp);
+		if (!SKM_CrowdFire.IsMainGun(outWeaponComp) || SKM_IsOrderedToSuppress() || !Replication.IsServer() || !SKM_Settings.Get().m_bVehicle)
+			return;
+
+		TurretControllerComponent turret = SKM_AimSpread.GetTurret(GetOwner());
+		if (!turret)
+			return;
+
+		outWeaponComp = SKM_AmmoChoice.FindMachineGun(turret);
+		outMuzzleId = -1;
+		outMagazineComp = null;
+		if (!outWeaponComp)
+			return;
+
+		outMuzzleId = 0;
+		outMagazineComp = outWeaponComp.GetCurrentMagazine();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 命令された場所への制圧射撃は、本体のとおりに撃たせる
+	protected bool SKM_IsOrderedToSuppress()
+	{
+		return m_Utility && SKM_IsOrderToSuppress(m_Utility.GetCurrentAction());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 分隊が自分で始める制圧射撃は、別のクラス (1.9.0.42、2027-01-01 に、本体のスクリプトで確かめた)
+	static bool SKM_IsOrderToSuppress(AIActionBase action)
+	{
+		return SCR_AISuppressBehavior.Cast(action) && !SCR_AISuppressGroupClusterBehavior.Cast(action);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -175,6 +214,32 @@ modded class SCR_AICombatComponent
 
 		// 待っているのは、本体が選んだ砲の装填。弾の入った別の砲を使うなら、待たずに撃てる
 		return !SKM_GetReplacement();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return 固まっている歩兵を主砲で撃つときの、弾の爆発の範囲 (m)。そうでなければ 0
+	float SKM_GetCrowdRange()
+	{
+		if (!m_SKM_AmmoChoice)
+			return 0;
+
+		return m_SKM_AmmoChoice.GetCrowdRange();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! \return 固まっている歩兵を主砲で撃っていなければ、null
+	SKM_CrowdAim SKM_GetCrowdAim()
+	{
+		if (SKM_GetCrowdRange() <= 0)
+			return null;
+
+		return m_SKM_AmmoChoice.GetCrowdAim();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool SKM_IsUnsafeToFire()
+	{
+		return m_SKM_AmmoChoice && m_SKM_AmmoChoice.IsUnsafe();
 	}
 
 	//------------------------------------------------------------------------------------------------
