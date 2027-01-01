@@ -268,4 +268,35 @@ class SKMT_CannonSiteCase : SKMT_Case
 	{
 		return SCR_AICombatComponent.Cast(m_Gunner.FindComponent(SCR_AICombatComponent));
 	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void GetSpares(notnull array<IEntity> spares)
+	{
+		array<InventoryStorageManagerComponent> managers = {m_Turret.GetInventoryManager(), InventoryStorageManagerComponent.Cast(m_Shooter.FindComponent(InventoryStorageManagerComponent))};
+		foreach (InventoryStorageManagerComponent manager : managers)
+		{
+			if (!manager)
+				continue;
+
+			array<IEntity> items = {};
+			manager.GetItems(items);
+			foreach (IEntity item : items)
+			{
+				BaseMagazineComponent magazine = BaseMagazineComponent.Cast(item.FindComponent(BaseMagazineComponent));
+				if (magazine && !magazine.IsUsed() && !spares.Contains(item))
+					spares.Insert(item);
+			}
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void RemoveSpares()
+	{
+		array<IEntity> spares = {};
+		GetSpares(spares);
+		foreach (IEntity spare : spares)
+		{
+			SCR_EntityHelper.DeleteEntityAndChildren(spare);
+		}
+	}
 }

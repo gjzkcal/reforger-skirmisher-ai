@@ -29,6 +29,17 @@ modded class SCR_AIGetAimErrorOffset
 	}
 
 	//------------------------------------------------------------------------------------------------
+	override protected vector SKM_GetLowered(float rise)
+	{
+		vector offset = super.SKM_GetLowered(rise);
+		SKMT_CrowdCase crowdCase = SKMT_CrowdCase.Cast(SKMT_Runner.GetCurrentCase());
+		if (crowdCase)
+			crowdCase.NoteMiss(offset - Vector(0, rise, 0), (m_vSKM_Right * m_aSKM_Random[0] + m_vSKM_Up * m_aSKM_Random[1]) * SKM_GetScale());
+
+		return offset;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! 腕前ごとに、本体のくじを何度も引いて、この Mod が覚えているずれの大きさと比べる
 	//! \return いちばん大きい違いの割合
 	protected float SKMT_GetSigmaError()

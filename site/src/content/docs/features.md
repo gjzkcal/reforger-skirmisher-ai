@@ -27,6 +27,7 @@ The voice and vehicle features, taking cover before opening fire, and getting ar
 | Everyone gets out of a vehicle that can no longer move, including the gunner | The gunner of an armed vehicle stays at the gun while the enemy is near. The others get out and carry on |
 | Vehicle gunners aim at fixed points on an armored vehicle, whichever way it faces | They aim at its ammunition, gunner's seat, fuel or engine when their round can get through the armor there and that spot is clearly easier to hit |
 | Vehicle gunners fire the same type of shell first at trucks and at armored vehicles | They fire explosive shells at vehicles without armor and at armor those shells can get through, and armor-piercing shells at anything tougher |
+| Tank gunners fire the machine gun at infantry in the open, however many there are | They fire the main gun when one shell can hit three or more enemies and no friendly troops are near |
 | The gunner of a tank with an autoloader drops the target after every shot and has to aim again | The gunner keeps aiming at an armored vehicle while the next round is loaded |
 | Vehicle gunners often miss by wide margins when the target vehicle has very large aim points | Their aim strays no further than it would against a base game vehicle |
 
@@ -36,9 +37,15 @@ The crew leaves as in the base game if the driver is wounded, or if the AI canno
 
 When vehicle gunners pick the gunner's seat, they do so whether or not anyone is in it, because they cannot tell from outside.
 
-The last two rows only matter with mods that add vehicles. The base game has no tank with an autoloader, and none of its vehicles has such large aim points.
+The last three rows only matter with mods that add vehicles. The base game has no tanks, and none of its vehicles has such large aim points.
 
-Gunners can only choose between shells in vehicles that have a separate gun for each type, such as the LAV-25 and some vehicles from other mods. They still use machine guns whenever the base game would. If a mod adds a vehicle with a cannon and missiles on the same turret, the gunner saves the missiles for targets the cannon cannot deal with.
+A tank gunner counts enemies on foot who are in sight or were seen in the last 10 seconds. Enemies behind a bush count, but not those behind something solid that stops the blast. How far a shell reaches depends on its explosive charge and fragments, and the gunner does not fire the main gun while friendly troops, including players, are within twice that distance. Friendly troops inside an armored vehicle do not count. Infantry more than 250 m away still gets the machine gun. The gunner keeps a quarter of each type of shell for vehicles and goes back to the machine gun once the rest is gone. If the machine gun is completely out of ammunition, the gunner uses the main gun on any infantry, as in the base game, but still not near friendly troops.
+
+When a squad decides to lay down suppressive fire, its tank gunners use the machine gun, and do not take part if it is empty. If you order them to suppress a spot, they pick their weapon as in the base game.
+
+Some tanks from other mods keep all their shells in one gun. Their gunners use the main gun on infantry only when an explosive shell is already loaded, and they do not keep any back for vehicles.
+
+Gunners can only choose between shells in vehicles that have a separate gun for each type, such as the LAV-25 and some vehicles from other mods. If a mod adds a vehicle with a cannon and missiles on the same turret, the gunner saves the missiles for targets the cannon cannot deal with.
 
 Gunners aim and pick shells as in the base game for a short while after a new type of armored vehicle appears, and they aim as in the base game when no better spot is in reach, as is often the case from the front.
 
